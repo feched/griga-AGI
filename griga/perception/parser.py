@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from griga.config import Config, load_config
@@ -23,6 +24,7 @@ from griga.perception.models import (
     USER_NAME_LABEL,
     Markers,
     Mention,
+    ParseError,
     ParseResult,
     Polarity,
     SpeechAct,
@@ -219,6 +221,16 @@ _NAME_VERBS = frozenset({"звать", "называть", "называться
 
 _PROPERTY_POS = frozenset({"ADJF", "ADJS", "COMP", "PRTF", "PRTS"})
 
+# Модальные глаголы, после которых инфинитив вводит рассказ (M12 фаза 5).
+_MODAL_LEMMAS = frozenset({"хотеть", "мочь", "собираться", "намереваться"})
+# Вопрос о непонимании: «ты/тебе» + «понять/понятно».
+_UNDERSTANDING_LEMMAS = frozenset(
+    {"понять", "понимать", "понятный", "понятно"}
+)
+_SECOND_PERSON_FORMS = frozenset(
+    {"ты", "тебе", "тебя", "тобой", "твой", "твоя", "твое", "твои"}
+)
+
 
 def _strip_terminal(text: str) -> str:
     return _TERMINAL_RE.sub("", text.strip())
@@ -261,18 +273,32 @@ class PerceptionParser:
     # --- публичный вход ------------------------------------------------
 
     def parse(self, text: str) -> ParseResult:
-        normalized = " ".join(text.replace("\u00a0", " ").split())
-        if not normalized:
+        raw = " ".join(text.replace("\u00a0", " ").split())
+        if not raw:
             return ParseResult(text=text, markers=Markers(speech_act=SpeechAct.UNKNOWN))
 
+        # Опечатки исправляем до синтаксиса: «рассказтть» → «рассказать»
+        # (M12 фаза 5). Слова, которых нет в словаре, остаются как есть.
+        normalized = self.morph.correct_words(raw)
+
         sentences = _split_sentences(normalized)
-        markers = self._build_markers(normalized, sentences)
+        first_tree = (
+            self.syntax.parse(sentences[0])
+            if self.syntax is not None and sentences
+            else None
+        )
+        markers = self._build_markers(normalized, sentences, first_tree)
 
         mentions: list[Mention] = []
         statements: list[Statement] = []
 
-        for sentence in sentences:
+        for index, sentence in enumerate(sentences):
             is_question = sentence.rstrip().endswith("?")
+            # «Хочу рассказать…» и «что тебе не понятно?» — намерения,
+            # а не факты: синтаксис не должен писать их в граф.
+            intent_only = index == 0 and (
+                markers.narrative_start or markers.explain_failure
+            )
 
             # Связка через тире обрабатывается до синтаксиса: это структура
             # «X — это Y», «X — часть Y», «X — зелёная».
@@ -281,10 +307,18 @@ class PerceptionParser:
             )
             if dash_statements:
                 mentions.extend(dash_mentions)
-                statements.extend(dash_statements)
+                if not intent_only:
+                    statements.extend(dash_statements)
                 continue
 
-            tree = self.syntax.parse(sentence) if self.syntax is not None else None
+            if index == 0 and first_tree is not None:
+                tree = first_tree
+            else:
+                tree = (
+                    self.syntax.parse(sentence)
+                    if self.syntax is not None
+                    else None
+                )
             if tree is None:
                 sentence_mentions, sentence_statements = self._parse_heuristic(
                     sentence, markers, is_question
@@ -297,10 +331,19 @@ class PerceptionParser:
             copula_mentions, copula_statements = self._parse_copula(
                 sentence, markers, is_question
             )
+            if not copula_statements and "," in sentence:
+                # «Близки, но не совсем, день это промежуток времени»:
+                # вводная часть перед последней запятой — не факт.
+                tail = sentence.rsplit(",", 1)[-1].strip()
+                if tail and tail != sentence:
+                    copula_mentions, copula_statements = self._parse_copula(
+                        tail, markers, is_question
+                    )
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
-            statements.extend(sentence_statements)
-            statements.extend(copula_statements)
+            if not intent_only:
+                statements.extend(sentence_statements)
+                statements.extend(copula_statements)
 
             # «Что такое чёрная дыра?» — термин из прилагательного и
             # существительного ищем как единый концепт (DEBT-211).
@@ -308,18 +351,24 @@ class PerceptionParser:
             if term is not None:
                 mentions.append(term)
 
+        deduped_statements = self._dedupe_statements(statements)
+        error = self._parse_error(raw, markers, deduped_statements)
         return ParseResult(
             text=normalized,
             nodes=tuple(self._dedupe_mentions(mentions)),
-            statements=tuple(self._dedupe_statements(statements)),
+            statements=tuple(deduped_statements),
             markers=markers,
             sentences=sentences,
+            error=error,
         )
 
     # --- маркеры -------------------------------------------------------
 
     def _build_markers(
-        self, text: str, sentences: tuple[str, ...]
+        self,
+        text: str,
+        sentences: tuple[str, ...],
+        tree: SyntaxTree | None = None,
     ) -> Markers:
         lowered = normalize_word(text)
         words = _WORD_RE.findall(lowered)
@@ -346,6 +395,12 @@ class PerceptionParser:
         definition = any(
             _DEFINITION_RE.match(sentence) for sentence in sentences
         )
+        narrative_start = self._is_narrative_start(
+            sentences[0] if sentences else text, tree
+        )
+        explain_failure = bool(is_question) and self._is_explain_failure(
+            sentences[0] if sentences else text
+        )
 
         if greeting is not None:
             speech_act = SpeechAct.GREETING
@@ -371,7 +426,93 @@ class PerceptionParser:
             modality=modality,
             correction=correction,
             definition=definition,
+            narrative_start=narrative_start,
+            explain_failure=explain_failure,
         )
+
+    # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
+
+    def _is_narrative_start(
+        self, sentence: str, tree: SyntaxTree | None
+    ) -> bool:
+        """«Хочу рассказать…» — модальный глагол + инфинитив без объекта.
+
+        Это не список фраз, а структура: модальная вершина и зависимый
+        от неё инфинитив (UDPipe: ``xcomp`` с ``VerbForm=Inf``).
+        """
+        if tree is not None:
+            for verb in tree.verbs:
+                lemma = self.morph.normal_form(verb.form)
+                if lemma not in _MODAL_LEMMAS:
+                    continue
+                if any(child.deprel == "obj" for child in verb.children):
+                    continue
+                if any(
+                    child.deprel == "xcomp"
+                    and child.is_verb
+                    and child.feats.get("VerbForm") == "Inf"
+                    for child in verb.children
+                ):
+                    return True
+            return False
+
+        words = _WORD_RE.findall(sentence)
+        for index, word in enumerate(words):
+            if self.morph.normal_form(word) not in _MODAL_LEMMAS:
+                continue
+            for following in words[index + 1 :]:
+                pos = self.morph.pos(following)
+                if pos == "INFN":
+                    return True
+                if pos in {"NOUN", "ADJF", "PRON"}:
+                    break
+        return False
+
+    def _is_explain_failure(self, sentence: str) -> bool:
+        """«Что тебе не понятно?» — вопрос о непонимании (M12 фаза 5)."""
+        words = _WORD_RE.findall(sentence)
+        has_second_person = any(
+            normalize_word(word) in _SECOND_PERSON_FORMS for word in words
+        )
+        if not has_second_person:
+            return False
+        return any(
+            self.morph.normal_form(word) in _UNDERSTANDING_LEMMAS
+            or normalize_word(word) in _UNDERSTANDING_LEMMAS
+            for word in words
+        )
+
+    def _parse_error(
+        self,
+        raw_text: str,
+        markers: Markers,
+        statements: tuple[Statement, ...],
+    ) -> ParseError | None:
+        """Возвращает причину, по которой реплика не дала факта."""
+        if statements:
+            return None
+        if (
+            markers.is_greeting
+            or markers.emotion is not None
+            or markers.speech_act is SpeechAct.COMMAND
+            or markers.speech_act is SpeechAct.UNKNOWN
+            or markers.definition
+            or markers.narrative_start
+            or markers.explain_failure
+        ):
+            return None
+
+        for word in _WORD_RE.findall(raw_text):
+            if self.morph.word_is_known(word):
+                continue
+            if self.morph.correct_typo(word) is not None:
+                continue
+            return ParseError(
+                reason="unknown_word",
+                raw_text=raw_text,
+                word=word,
+            )
+        return ParseError(reason="no_fact", raw_text=raw_text)
 
     def _detect_greeting(self, sentences: tuple[str, ...]) -> str | None:
         if not sentences:
@@ -791,6 +932,111 @@ class PerceptionParser:
                 return True
         return False
 
+    # --- именная часть сказуемого: составные термины (M12 фаза 5) ------
+
+    def _is_genitive(self, mention: Mention) -> bool:
+        case = str(mention.features.get("Case") or "").casefold()
+        if case:
+            return case in {"gen", "gent", "genitive"}
+        return self.morph.case(mention.form) == "gent"
+
+    def _nominal_predicate(
+        self,
+        right: list[Mention],
+        right_text: str,
+        *,
+        sentence: str,
+        polarity: Polarity,
+        is_question: bool,
+    ) -> tuple[Mention | None, list[Statement], list[Mention]]:
+        """Собирает именную часть сказуемого из цепочки слов.
+
+        Возвращает ``(главный_объект, дополнительные_факты, упоминания)``.
+        Правила структурные:
+
+        - прилагательное перед существительным — свойство;
+        - родительный падеж после существительного — ``part_of``;
+        - если прилагательных нет, существительное + родительный падеж
+          склеиваются в составной термин («промежуток времени»);
+        - остальные зависимые слова попадают в описание узла.
+        """
+        concepts = [
+            (index, mention)
+            for index, mention in enumerate(right)
+            if mention.is_concept
+        ]
+        if not concepts:
+            prop = next((item for item in right if item.is_property), None)
+            return prop, [], []
+
+        head_index, head = concepts[0]
+        properties = [
+            item for item in right[:head_index] if item.is_property
+        ]
+        after = right[head_index + 1 :]
+        extra: list[Statement] = []
+        extra_mentions: list[Mention] = []
+
+        for prop in properties:
+            extra.append(
+                self._statement(
+                    head,
+                    RelationType.HAS_PROPERTY,
+                    prop,
+                    "свойство",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                )
+            )
+
+        has_dependents = bool(properties or after)
+        description = right_text.strip() if has_dependents else None
+
+        # «Промежуток времени» — устойчивый составной термин: склеиваем
+        # существительное с зависимым родительным падежом. Если перед
+        # существительным есть прилагательное, термин не склеиваем:
+        # «конкретный промежуток времени» — это свойство + part_of.
+        if (
+            not properties
+            and after
+            and after[0].is_concept
+            and self._is_genitive(after[0])
+        ):
+            dependent = after[0]
+            features = dict(head.features)
+            if description:
+                features["description"] = description
+            merged = Mention(
+                lemma=f"{head.lemma} {dependent.form}",
+                form=f"{head.form} {dependent.form}",
+                pos="NOUN",
+                node_type=NodeType.CONCEPT,
+                features=features,
+            )
+            return merged, extra, [merged]
+
+        for dependent in after:
+            if dependent.is_concept and self._is_genitive(dependent):
+                extra.append(
+                    self._statement(
+                        head,
+                        RelationType.PART_OF,
+                        dependent,
+                        "часть",
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                    )
+                )
+
+        if description:
+            head = replace(
+                head, features={**head.features, "description": description}
+            )
+            extra_mentions.append(head)
+        return head, extra, extra_mentions
+
     # --- связки через тире --------------------------------------------
 
     def _parse_dash(
@@ -805,7 +1051,8 @@ class PerceptionParser:
             return [], []
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
-        right = self._phrase_mentions(match.group("right"))
+        right_text = match.group("right")
+        right = self._phrase_mentions(right_text)
         subject = next((item for item in left if item.is_concept), None)
         if subject is None or not right:
             return left + right, []
@@ -831,35 +1078,35 @@ class PerceptionParser:
                         sentence=sentence,
                     )
                 )
-        else:
-            obj = next((item for item in right if item.is_concept), None)
-            prop = next((item for item in right if item.is_property), None)
-            if obj is not None:
-                statements.append(
-                    self._statement(
-                        subject,
-                        RelationType.IS_A,
-                        obj,
-                        "это",
-                        polarity=polarity,
-                        is_question=is_question,
-                        sentence=sentence,
-                    )
-                )
-            elif prop is not None:
-                statements.append(
-                    self._statement(
-                        subject,
-                        RelationType.HAS_PROPERTY,
-                        prop,
-                        "свойство",
-                        polarity=polarity,
-                        is_question=is_question,
-                        sentence=sentence,
-                    )
-                )
+            return left + right, statements
 
-        return left + right, statements
+        obj, extra, extra_mentions = self._nominal_predicate(
+            right,
+            right_text,
+            sentence=sentence,
+            polarity=polarity,
+            is_question=is_question,
+        )
+        if obj is not None:
+            relation = (
+                RelationType.IS_A
+                if obj.is_concept
+                else RelationType.HAS_PROPERTY
+            )
+            statements.append(
+                self._statement(
+                    subject,
+                    relation,
+                    obj,
+                    "это" if obj.is_concept else "свойство",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                )
+            )
+            statements.extend(extra)
+
+        return left + extra_mentions + right, statements
 
     # --- именное сказуемое без тире -----------------------------------
 
@@ -885,7 +1132,8 @@ class PerceptionParser:
             return [], []
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
-        right = self._phrase_mentions(match.group("right"))
+        right_text = match.group("right")
+        right = self._phrase_mentions(right_text)
         subjects = [item for item in left if item.is_concept]
         if len(subjects) != 1 or not right:
             return left + right, []
@@ -908,33 +1156,33 @@ class PerceptionParser:
                 is_question=is_question,
                 sentence=sentence,
             )
-        else:
-            obj = next((item for item in right if item.is_concept), None)
-            prop = next((item for item in right if item.is_property), None)
-            if obj is not None:
-                statement = self._statement(
-                    subjects[0],
-                    RelationType.IS_A,
-                    obj,
-                    "это",
-                    polarity=polarity,
-                    is_question=is_question,
-                    sentence=sentence,
-                )
-            elif prop is not None:
-                statement = self._statement(
-                    subjects[0],
-                    RelationType.HAS_PROPERTY,
-                    prop,
-                    "свойство",
-                    polarity=polarity,
-                    is_question=is_question,
-                    sentence=sentence,
-                )
-            else:
-                return left + right, []
+            return left + right, [statement]
 
-        return left + right, [statement]
+        obj, extra, extra_mentions = self._nominal_predicate(
+            right,
+            right_text,
+            sentence=sentence,
+            polarity=polarity,
+            is_question=is_question,
+        )
+        if obj is None:
+            return left + right, []
+
+        relation = (
+            RelationType.IS_A
+            if obj.is_concept
+            else RelationType.HAS_PROPERTY
+        )
+        statement = self._statement(
+            subjects[0],
+            relation,
+            obj,
+            "это" if obj.is_concept else "свойство",
+            polarity=polarity,
+            is_question=is_question,
+            sentence=sentence,
+        )
+        return left + extra_mentions + right, [statement, *extra]
 
     # --- эвристический fallback (UDPipe недоступен) --------------------
 
@@ -967,6 +1215,17 @@ class PerceptionParser:
         # «Что такое …?» — вопрос об определении, а не проверка свойства
         # (DEBT-211): прилагательное входит в термин.
         if is_question and markers.definition:
+            return mentions, []
+
+        # Именную связку «X это Y» разбирает _parse_copula. Эвристика
+        # не должна добавлять второй, неверный факт (M12 фаза 5):
+        # иначе «день это промежуток времени от … солнца» даст
+        # «день — это солнце».
+        copula = _COPULA_RE.match(_strip_terminal(sentence))
+        if copula is not None and not any(
+            self.morph.pos(word) in {"VERB", "INFN"}
+            for word in _WORD_RE.findall(copula.group("left"))
+        ):
             return mentions, []
 
         verb_index = next(
@@ -1261,7 +1520,22 @@ class PerceptionParser:
             if mention.lemma in _PART_LEMMAS:
                 continue
             key = (mention.lemma.casefold(), mention.node_type)
-            seen.setdefault(key, mention)
+            existing = seen.get(key)
+            if existing is None:
+                seen[key] = mention
+            elif (
+                "description" in mention.features
+                and "description" not in existing.features
+            ):
+                # Описание собирается в именной части сказуемого, но
+                # синтаксис мог встретить тот же узел раньше (M12 фаза 5).
+                seen[key] = replace(
+                    existing,
+                    features={
+                        **existing.features,
+                        "description": mention.features["description"],
+                    },
+                )
         return list(seen.values())
 
     def _dedupe_statements(

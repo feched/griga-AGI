@@ -588,6 +588,76 @@
       "weight": 0.4
     },
     {
+      "id": "narrative_start",
+      "intent": "начать_рассказ",
+      "template": "Расскажи, я слушаю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "narrative_start_alt",
+      "intent": "начать_рассказ",
+      "template": "Давай, расскажи подробнее.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.9
+    },
+    {
+      "id": "narrative_start_topic",
+      "intent": "начать_рассказ",
+      "template": "Расскажи, как прошёл {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "explain_unknown_word",
+      "intent": "объяснить_непонимание",
+      "template": "Я не знаю слова «{WORD}». Возможно, это опечатка?",
+      "graph_pattern": {},
+      "slots": {
+        "WORD": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "explain_unknown_word_alt",
+      "intent": "объяснить_непонимание",
+      "template": "Слово «{WORD}» мне незнакомо. Напиши его иначе?",
+      "graph_pattern": {},
+      "slots": {
+        "WORD": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 0.9
+    },
+    {
+      "id": "explain_no_fact",
+      "intent": "объяснить_непонимание",
+      "template": "В этой фразе я не нашёл факта, который можно записать. Расскажи иначе?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "explain_all_clear",
+      "intent": "объяснить_непонимание",
+      "template": "Мне всё понятно. Продолжай, я слушаю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "explain_generic",
+      "intent": "объяснить_непонимание",
+      "template": "Я не смог разобрать эту фразу. Попробуй сказать иначе.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.8
+    },
+    {
       "id": "refuse_action",
       "intent": "отказать",
       "template": "В v0.1 я не выполняю действия и не пишу код. Могу поговорить и запомнить факты.",

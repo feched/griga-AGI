@@ -8,6 +8,7 @@ pymorphy2 точнее для русских глаголов (UDPipe иногд
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pymorphy2
@@ -71,6 +72,10 @@ _PREPOSITION_CASE = {
 }
 
 
+_ALPHABET = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
+_CORRECTION_WORD_RE = re.compile(r"[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)?")
+
+
 def case_for_preposition(preposition: str | None) -> str:
     if not preposition:
         return "accusative"
@@ -88,6 +93,7 @@ class Morphology:
     def __init__(self) -> None:
         self._morph = pymorphy2.MorphAnalyzer()
         self._cache: dict[str, Any] = {}
+        self._known_cache: dict[str, bool] = {}
 
     def parse(self, word: str):
         key = normalize_word(word)
@@ -137,6 +143,95 @@ class Morphology:
 
     def is_function(self, word: str) -> bool:
         return self.pos(word) in _FUNCTION_POS
+
+    # --- опечатки (M12 фаза 5) ----------------------------------------
+
+    def word_is_known(self, word: str) -> bool:
+        """Есть ли слово в словаре pymorphy2 (без догадок по аналогии)."""
+        norm = normalize_word(word)
+        cached = self._known_cache.get(norm)
+        if cached is None:
+            cached = bool(self._morph.word_is_known(norm))
+            self._known_cache[norm] = cached
+        return cached
+
+    @staticmethod
+    def _edit_candidates(word: str) -> set[str]:
+        """Все варианты на расстоянии одной правки (Левенштейн)."""
+        splits = [(word[:index], word[index:]) for index in range(len(word) + 1)]
+        candidates: set[str] = set()
+        for left, right in splits:
+            if right:
+                # удаление
+                candidates.add(left + right[1:])
+            if len(right) > 1:
+                # перестановка соседних букв
+                candidates.add(left + right[1] + right[0] + right[2:])
+            for letter in _ALPHABET:
+                if right:
+                    # замена
+                    candidates.add(left + letter + right[1:])
+                # вставка
+                candidates.add(left + letter + right)
+        candidates.discard(word)
+        return candidates
+
+    def correct_typo(self, word: str) -> str | None:
+        """Возвращает исправленное слово для опечатки или ``None``.
+
+        Правило не опирается на список слов: если pymorphy2 не знает
+        слово, ищем ближайшее известное на расстоянии одной правки.
+        Имена собственные не трогаем, если исходное слово написано со
+        строчной буквы.
+        """
+        norm = normalize_word(word)
+        if len(norm) < 5 or self.word_is_known(norm):
+            return None
+        if "-" in norm:
+            return None
+
+        known = [
+            candidate
+            for candidate in self._edit_candidates(norm)
+            if self.word_is_known(candidate)
+        ]
+        if not known:
+            return None
+
+        if not word[:1].isupper():
+            not_names = [
+                candidate
+                for candidate in known
+                if not self.is_proper_word(candidate)
+            ]
+            if not_names:
+                known = not_names
+
+        def rank(candidate: str) -> tuple[bool, bool, int]:
+            return (
+                candidate[:1] == norm[:1],
+                candidate[-1:] == norm[-1:],
+                abs(len(candidate) - len(norm)),
+            )
+
+        best = max(known, key=rank)
+        return self._match_case(word, best)
+
+    @staticmethod
+    def _match_case(original: str, corrected: str) -> str:
+        if original[:1].isupper() and corrected[:1].islower():
+            return corrected[:1].upper() + corrected[1:]
+        return corrected
+
+    def correct_words(self, text: str) -> str:
+        """Исправляет опечатки в тексте, сохраняя пунктуацию и регистр."""
+
+        def replace(match: re.Match[str]) -> str:
+            word = match.group(0)
+            corrected = self.correct_typo(word)
+            return corrected or word
+
+        return _CORRECTION_WORD_RE.sub(replace, text)
 
     def is_imperative(self, word: str) -> bool:
         tag = self.tag(word)

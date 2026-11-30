@@ -136,11 +136,17 @@ def _ensure_node(
     *,
     source: str | None = None,
 ) -> tuple[Node | None, bool]:
+    description = mention.features.get("description")
     existing = graph.find_node(mention.lemma, mention.node_type, owner_id)
     if existing is not None:
+        if description and not existing.metadata.get("description"):
+            existing.metadata["description"] = description
+            graph.storage.save_node(existing)
         return existing, False
 
     metadata = {"pos": mention.pos, "form": mention.form}
+    if description:
+        metadata["description"] = description
     if source:
         metadata["source"] = source
 

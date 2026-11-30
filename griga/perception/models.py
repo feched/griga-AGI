@@ -106,6 +106,24 @@ class Statement:
 
 
 @dataclass(frozen=True)
+class ParseError:
+    """Почему реплику не удалось превратить в факт (M12 фаза 5).
+
+    ``reason`` — машинная причина: ``unknown_word`` (слова нет в словаре
+    и опечатку не исправить) или ``no_fact`` (слова знакомы, но факта в
+    предложении нет). ``word`` — исходное написание проблемного слова.
+    """
+
+    reason: str
+    raw_text: str
+    word: str | None = None
+
+    @property
+    def is_unknown_word(self) -> bool:
+        return self.reason == "unknown_word"
+
+
+@dataclass(frozen=True)
 class Markers:
     """Диалоговые маркеры реплики (ADR-002)."""
 
@@ -119,6 +137,10 @@ class Markers:
     modality: str | None = None
     correction: bool = False
     definition: bool = False
+    # «Хочу рассказать, как прошёл мой день» — модальный глагол + инфинитив.
+    narrative_start: bool = False
+    # «Что конкретно тебе не понятно?» — вопрос о непонимании.
+    explain_failure: bool = False
 
     @property
     def is_greeting(self) -> bool:
@@ -138,6 +160,7 @@ class ParseResult:
     statements: tuple[Statement, ...] = ()
     markers: Markers = Markers()
     sentences: tuple[str, ...] = ()
+    error: ParseError | None = None
 
     # --- удобные срезы ------------------------------------------------
 

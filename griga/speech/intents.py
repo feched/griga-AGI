@@ -35,6 +35,8 @@ class Intent(str, Enum):
     ACKNOWLEDGE = "запомнить_факт"
     CLARIFY = "уточнить"
     REFUSE = "отказать"
+    NARRATIVE_START = "начать_рассказ"
+    EXPLAIN_FAILURE = "объяснить_непонимание"
 
 
 @dataclass(frozen=True)
@@ -237,6 +239,20 @@ def choose_intent(
 
     if markers.emotion is not None:
         return IntentDecision(Intent.EMPATHIZE, reason="emotion")
+
+    # «Что конкретно тебе не понятно?» — вопрос о нашем непонимании,
+    # а не обычный вопрос по графу (M12 фаза 5).
+    if markers.explain_failure:
+        return IntentDecision(
+            Intent.EXPLAIN_FAILURE, reason="question about understanding"
+        )
+
+    # «Хочу рассказать, как прошёл мой день» — начало рассказа, а не
+    # факт для графа (M12 фаза 5).
+    if markers.narrative_start:
+        return IntentDecision(
+            Intent.NARRATIVE_START, reason="modal verb + infinitive"
+        )
 
     if markers.is_question:
         # «Что такое X?» — определение ищется только по исходящим is_a:

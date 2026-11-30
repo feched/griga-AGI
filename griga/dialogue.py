@@ -18,7 +18,7 @@ from griga.config import Config, load_config
 from griga.graph.graph import KnowledgeGraph
 from griga.learning import EdgeChange, Forgetting, HebbLearner
 from griga.perception import AppliedParse, PerceptionParser, apply_parse
-from griga.perception.models import ParseResult
+from griga.perception.models import ParseError, ParseResult, SpeechAct
 from griga.shell.actions import Action, WRITE_FACT
 from griga.shell.shell import Anomaly, SafetyShell
 from griga.speech.generator import (
@@ -78,6 +78,7 @@ class Dialogue:
 
         self.turn_index = 0
         self.last_response: str | None = None
+        self.last_error: ParseError | None = None
         self.history: list[tuple[str, str]] = []
         self.learning_log: list[EdgeChange] = []
 
@@ -122,6 +123,7 @@ class Dialogue:
                 recent_responses=tuple(
                     response for _, response in self.history[-5:]
                 ),
+                last_error=self.last_error,
             ),
             owner_id=self.owner_id,
         )
@@ -134,6 +136,19 @@ class Dialogue:
             forgotten = result.changes
             self.learning_log.extend(learned)
             self.learning_log.extend(forgotten)
+
+        # Ошибка разбора живёт до первого понятного хода; вопрос
+        # «что тебе не понятно?» читает её до обновления состояния.
+        if parse.error is not None:
+            self.last_error = parse.error
+        elif (
+            parse.statements
+            or parse.markers.narrative_start
+            or parse.markers.is_greeting
+            or parse.markers.emotion is not None
+            or parse.markers.speech_act is SpeechAct.COMMAND
+        ):
+            self.last_error = None
 
         self.history.append((text, generated.text))
         self.last_response = generated.text

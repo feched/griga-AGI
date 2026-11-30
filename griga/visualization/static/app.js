@@ -77,7 +77,7 @@ function updateStats(data) {
 }
 
 function updateLegend(data) {
-  const types = Array.from(new Set(data.nodes.map((node) => node.type)));
+  const types = Array.from(new Set(data.nodes.map((node) => node.group)));
   const list = document.getElementById("legend");
   list.innerHTML = "";
   const ordered = types.length ? types : Object.keys(TYPE_LABELS);
@@ -155,23 +155,25 @@ function render(data) {
   node
     .append("circle")
     .attr("r", (item) => radiusFor(item))
-    .attr("fill", (item) => colorFor(item.type))
+    .attr("fill", (item) => colorFor(item.group))
     .attr("fill-opacity", (item) => (item.active ? 0.95 : 0.55))
     .attr("stroke", (item) => (item.active ? "#ffffff" : "rgba(10,15,30,0.9)"))
     .attr("stroke-width", (item) => (item.active ? 2.5 : 1.5))
     .append("title")
-    .text(
-      (item) =>
-        `${item.name} · ${TYPE_LABELS[item.type] || item.type}` +
-        (item.active ? ` · A=${item.activation.toFixed(2)}` : "")
-    );
+    .text((item) => {
+      const typeLabel = TYPE_LABELS[item.group] || item.group;
+      const parts = [item.label];
+      if (typeLabel && typeLabel !== item.label) parts.push(typeLabel);
+      if (item.active) parts.push(`A=${item.activation.toFixed(2)}`);
+      return parts.join(" · ");
+    });
 
   node
     .append("text")
     .attr("class", "node-label")
     .attr("dy", (item) => radiusFor(item) + 14)
     .attr("text-anchor", "middle")
-    .text((item) => item.name);
+    .text((item) => item.label);
 
   let dragged = false;
   node.on("click", (event, item) => {
@@ -180,7 +182,7 @@ function render(data) {
       return;
     }
     event.stopPropagation();
-    activate(item.name);
+    activate(item.label);
   });
 
   simulation.on("tick", () => {

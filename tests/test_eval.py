@@ -56,10 +56,12 @@ def test_seed_graph_writes_facts(graph):
 
     nodes, edges = seed_graph(graph, corpus)
 
-    assert nodes == 23
-    assert edges == 18
-    assert graph.node_count == 23
-    assert graph.edge_count == 18
+    # «живой организм» и «разумное существо» раскладываются на
+    # прилагательное-свойство и существительное (M12 фаза 5).
+    assert nodes == 25
+    assert edges == 20
+    assert graph.node_count == 25
+    assert graph.edge_count == 20
 
 
 def test_eval_passes_all_twenty_questions(graph):

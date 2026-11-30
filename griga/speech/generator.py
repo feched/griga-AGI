@@ -18,6 +18,7 @@ from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
     USER_LEMMA,
     USER_NAME_LABEL,
+    ParseError,
     ParseResult,
     Statement,
 )
@@ -76,6 +77,7 @@ class TurnContext:
     last_response: str | None = None
     turn_index: int = 0
     recent_responses: tuple[str, ...] = ()
+    last_error: ParseError | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,17 @@ class Generator:
                 emotion_adv=_EMOTION_ADVERBS.get(emotion or ""),
             )
 
+        if decision.intent is Intent.NARRATIVE_START:
+            values: dict[str, SlotValue] = {}
+            if decision.topic is not None:
+                values["X"] = self._slot_from_node(decision.topic)
+            return self._simple_candidates(
+                Intent.NARRATIVE_START, values=values
+            )
+
+        if decision.intent is Intent.EXPLAIN_FAILURE:
+            return self._explain_candidates(context)
+
         if decision.intent is Intent.ACKNOWLEDGE:
             return self._acknowledge_candidates(result, owner_id)
 
@@ -338,6 +351,44 @@ class Generator:
                 priority.get(item.construction.id, 99),
                 -item.construction.weight,
             )
+        )
+        return candidates
+
+    def _explain_candidates(
+        self,
+        context: TurnContext,
+    ) -> list[_Candidate]:
+        """Ответ на «Что тебе не понятно?» из последней ошибки парсера."""
+        error = context.last_error
+        values: dict[str, SlotValue] = {}
+        if error is not None and error.is_unknown_word and error.word:
+            values["WORD"] = SlotValue(
+                lemma=error.word,
+                text=error.word,
+            )
+            order = [
+                "explain_unknown_word",
+                "explain_unknown_word_alt",
+                "explain_generic",
+            ]
+        elif error is not None:
+            order = ["explain_no_fact", "explain_generic"]
+        else:
+            order = ["explain_all_clear", "explain_generic"]
+
+        candidates: list[_Candidate] = []
+        for construction in by_intent(
+            self.constructions, Intent.EXPLAIN_FAILURE
+        ):
+            if not construction.slot_names.issubset(values):
+                continue
+            candidates.append(
+                _Candidate(construction=construction, values=values)
+            )
+
+        priority = {name: index for index, name in enumerate(order)}
+        candidates.sort(
+            key=lambda item: priority.get(item.construction.id, 99)
         )
         return candidates
 
@@ -1068,6 +1119,17 @@ class Generator:
         words = lemma.split()
         if len(words) <= 1:
             return self.morph.inflect_noun(lemma, case)
+
+        # «Промежуток времени»: вершина стоит первой, зависимый
+        # родительный падеж не склоняется вместе с ней (M12 фаза 5).
+        if (
+            len(words) == 2
+            and self.morph.is_noun(words[0])
+            and self.morph.is_noun(words[-1])
+            and self.morph.case(words[-1]) == "gent"
+        ):
+            head = self.morph.inflect_noun(words[0], case)
+            return f"{head} {words[-1]}"
 
         head = words[-1]
         gender = self.morph.gender(head)

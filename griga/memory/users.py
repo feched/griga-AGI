@@ -26,7 +26,10 @@ class User:
 
     @property
     def node_name(self) -> str:
-        return f"пользователь {self.name}"
+        # Не «пользователь пользователь», если имя по умолчанию.
+        if self.name.strip().casefold() == DEFAULT_USER_NAME:
+            return DEFAULT_USER_NAME
+        return f"{DEFAULT_USER_NAME} {self.name.strip()}"
 
 
 def _as_user(row: dict) -> User:
@@ -74,6 +77,7 @@ class UserDirectory:
 
         existing = self.find(clean)
         if existing is not None:
+            self._repair_user_node(existing)
             return existing
 
         user = User(
@@ -84,6 +88,27 @@ class UserDirectory:
         self.storage.save_user(user.id, user.name, user.metadata)
         self._ensure_user_node(user)
         return user
+
+    def _repair_user_node(self, user: User) -> None:
+        """Чинит старое имя «пользователь пользователь» (M12 фаза 5)."""
+        expected = user.node_name
+        nodes = self.storage.load_all_nodes(
+            user.id, include_global=False
+        )
+        for node in nodes:
+            if node.node_type is not NodeType.USER:
+                continue
+            if node.name == expected:
+                return
+            # Не создаём дубль, если правильное имя уже занято.
+            if any(
+                other.name == expected and other.id != node.id
+                for other in nodes
+            ):
+                return
+            node.name = expected
+            self.storage.save_node(node)
+            return
 
     def _ensure_user_node(self, user: User) -> Node:
         """Создаёт личный узел-центр подграфа, если его ещё нет."""

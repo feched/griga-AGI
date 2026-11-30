@@ -28,8 +28,12 @@ class NodeView:
     active: bool = False
 
     def to_dict(self) -> dict[str, Any]:
+        # D3-контракт: id + label (только имя) + group (тип). Поля
+        # name/type оставлены для обратной совместимости JSON-экспорта.
         return {
             "id": self.id,
+            "label": self.name,
+            "group": self.type,
             "name": self.name,
             "type": self.type,
             "owner_id": self.owner_id,
