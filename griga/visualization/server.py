@@ -49,22 +49,41 @@ class VisualizerServer:
         *,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        live: bool = True,
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
         self.spreader = Spreader(graph, self.config)
         self.host = host
         self.port = port
+        # Живой режим: перечитываем граф из хранилища на каждый запрос,
+        # чтобы окно графа видело реплики, написанные из другого процесса
+        # (ADR-015 §5).
+        self.live = live
         self.memory: WorkingMemory | None = None
         self.last_query: str | None = None
+        self.reload_error: str | None = None
+
+    def _reload(self) -> None:
+        if not self.live:
+            return
+        try:
+            self.graph.reload()
+            self.reload_error = None
+        except Exception as exc:  # noqa: BLE001 - показываем старый граф
+            self.reload_error = str(exc)
 
     def snapshot(self) -> GraphSnapshot:
+        self._reload()
         meta: dict[str, Any] = {}
         if self.last_query is not None:
             meta["last_query"] = self.last_query
+        if self.reload_error is not None:
+            meta["reload_error"] = self.reload_error
         return build_snapshot(self.graph, self.memory, meta=meta)
 
     def activate(self, name: str) -> GraphSnapshot | None:
+        self._reload()
         node = snapshot_for_node(self.graph, name)
         if node is None:
             return None

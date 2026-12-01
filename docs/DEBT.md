@@ -45,7 +45,7 @@ ADR и кодом.
 | DEBT-105 | Конкурентный доступ: один процесс, нет блокировок и координации | `storage` | P2 | open |
 | DEBT-106 | Парсер: UDPipe-модель не в git, fallback слабее, нет coreference/анафоры | `griga/perception/` | P2 | open |
 | DEBT-107 | Нет метрик и структурных логов (latency, размер волны, ошибки) | observability | P2 | open |
-| DEBT-108 | Визуализатор только read-only, без live-обновления и фильтров | `griga/visualization/` | P3 | open |
+| DEBT-108 | Визуализатор только read-only, без фильтров и стриминга: live-режим опрашивает весь граф раз в ~2.5 с | `griga/visualization/` | P3 | open |
 | DEBT-109 | Eval гоняется только в памяти; нет прогона на PostgreSQL и регрессионного гейта | `eval/`, `griga/evaluation/` | P2 | open |
 | DEBT-110 | Нет CI (GitHub Actions), линтера и type-check в пайплайне | infra | P2 | open |
 | DEBT-111 | `pymorphy2` даёт `DeprecationWarning`; Python 3.10 требует `tomli` | deps | P3 | open |

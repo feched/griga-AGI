@@ -22,11 +22,14 @@ from griga.config import Config, load_config
 DEFAULT_USER_NAME = "пользователь"
 INTERFACES_DIR = Path(__file__).resolve().parent.parent.parent / "interfaces"
 
+# Фоновый визуализатор живёт, пока жив процесс CLI.
+_ACTIVE_VISUALIZER = None
+
 HELP_LINES = (
     ("/help", "эта справка"),
     ("/status", "узлы, рёбра, ходы, последнее намерение"),
     ("/history [N]", "последние N событий audit-log (по умолчанию 10)"),
-    ("/graph", "открыть D3-визуализатор активного графа"),
+    ("/graph", "открыть живой D3-визуализатор (не блокирует чат)"),
     ("/export [путь]", "сохранить снимок графа в JSON"),
     ("/user <имя>", "переключиться на личный подграф пользователя"),
     ("/verbose on|off", "показывать трассировку ответа"),
@@ -150,15 +153,43 @@ def _export_snapshot(graph, path: str | None) -> Path:
     return target
 
 
+def _visualizer_is_running(url: str) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(
+            url + "api/health", timeout=1.5
+        ) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
 def _open_visualizer(graph, cfg: Config) -> None:
+    global _ACTIVE_VISUALIZER
+
+    import webbrowser
+
     from griga.visualization import VisualizerServer
 
+    url = "http://127.0.0.1:8765/"
+    if _visualizer_is_running(url):
+        webbrowser.open(url)
+        print(f"Визуализатор уже запущен: {url}")
+        return
+
     server = VisualizerServer(graph, cfg)
-    print("Визуализатор: http://127.0.0.1:8765  (Ctrl+C — вернуться в чат)")
     try:
-        server.serve_forever(open_browser=True)
-    except KeyboardInterrupt:
-        print("\nВизуализатор остановлен.")
+        # Фоновый сервер, чтобы чат и граф работали одновременно.
+        _ACTIVE_VISUALIZER = server.start_background()
+    except OSError as exc:
+        print(f"Не удалось запустить визуализатор: {exc}")
+        return
+    webbrowser.open(server.url())
+    print(
+        f"Визуализатор: {server.url()} "
+        "(обновляется сам, чат можно продолжать)"
+    )
 
 
 def _clear_screen() -> None:

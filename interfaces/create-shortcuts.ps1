@@ -20,6 +20,19 @@ if (Test-Path $pythonIcon) {
 $shortcut.Save()
 Write-Host "Shortcut: $shortcutPath"
 
+# --- Griga Graph -------------------------------------------------------
+$graphShortcutPath = Join-Path $desktop 'Griga Graph.lnk'
+$graphShortcut = $shell.CreateShortcut($graphShortcutPath)
+$graphShortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$graphShortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'interfaces\start-graph.ps1') + '"'
+$graphShortcut.WorkingDirectory = $root
+$graphShortcut.Description = 'Griga AGI v0.1 - live D3 graph (works next to the CLI)'
+if (Test-Path $pythonIcon) {
+    $graphShortcut.IconLocation = $pythonIcon + ',0'
+}
+$graphShortcut.Save()
+Write-Host "Shortcut: $graphShortcutPath"
+
 # --- Griga Docs (Obsidian vault) --------------------------------------
 $docs = Join-Path $root 'docs'
 if (Test-Path $docs) {

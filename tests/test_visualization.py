@@ -168,6 +168,18 @@ def test_server_reset_clears_activation(running_server):
     assert payload["meta"].get("last_query") is None
 
 
+def test_server_graph_is_live(running_server):
+    server, base = running_server
+    _, before = get_json(f"{base}/api/graph")
+
+    server.graph.add_node(Node("новый узел"))
+    _, after = get_json(f"{base}/api/graph")
+
+    assert after["meta"]["node_count"] == before["meta"]["node_count"] + 1
+    assert "новый узел" in {node["name"] for node in after["nodes"]}
+    assert "reload_error" not in after["meta"]
+
+
 def test_server_serves_index_and_assets(running_server):
     _, base = running_server
 

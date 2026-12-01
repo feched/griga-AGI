@@ -30,6 +30,13 @@ const nodeLayer = container.append("g");
 let width = 800;
 let height = 600;
 let simulation = null;
+// Живой режим: сохраняем позиции узлов между опросами и не дёргаем
+// раскладку, если граф не изменился.
+let positions = new Map();
+let lastSignature = "";
+let loading = false;
+let dragging = false;
+const POLL_INTERVAL_MS = 2500;
 
 const zoom = d3
   .zoom()
@@ -74,10 +81,44 @@ function updateStats(data) {
     data.threshold ? data.threshold.toFixed(2) : "—";
   document.getElementById("stat-topk").textContent = data.top_k || "—";
 
+  const updated = document.getElementById("stat-updated");
+  if (updated) {
+    const at = data.generated_at ? new Date(data.generated_at) : null;
+    updated.textContent =
+      at && !Number.isNaN(at.getTime())
+        ? at.toLocaleTimeString("ru-RU")
+        : "—";
+  }
+
   const query = document.getElementById("last-query");
   query.textContent = meta.last_query
     ? `активация от «${meta.last_query}»`
     : "нет активации";
+}
+
+function signatureFor(data) {
+  const nodes = data.nodes
+    .map((item) =>
+      [
+        item.id,
+        item.label,
+        item.group,
+        item.active ? 1 : 0,
+        (item.activation || 0).toFixed(3),
+      ].join(":")
+    )
+    .sort();
+  const edges = data.edges
+    .map((item) =>
+      [
+        item.id,
+        item.active ? 1 : 0,
+        (item.weight || 0).toFixed(3),
+        item.label || "",
+      ].join(":")
+    )
+    .sort();
+  return `${nodes.join("|")}||${edges.join("|")}`;
 }
 
 function updateLegend(data) {
@@ -99,10 +140,21 @@ function updateLegend(data) {
 
 function render(data) {
   updateStats(data);
-  updateLegend(data);
   document.getElementById("empty").hidden = data.nodes.length > 0;
 
+  // Ничего не изменилось — не перезапускаем раскладку каждые 2.5 с.
+  const signature = signatureFor(data);
+  if (signature === lastSignature) return;
+  lastSignature = signature;
+
+  updateLegend(data);
+
   if (simulation) {
+    simulation.nodes().forEach((item) => {
+      if (Number.isFinite(item.x) && Number.isFinite(item.y)) {
+        positions.set(item.id, { x: item.x, y: item.y });
+      }
+    });
     simulation.stop();
     simulation = null;
   }
@@ -110,7 +162,15 @@ function render(data) {
   nodeLayer.selectAll("*").remove();
   if (!data.nodes.length) return;
 
-  const nodes = data.nodes.map((node) => ({ ...node }));
+  const nodes = data.nodes.map((node) => {
+    const saved = positions.get(node.id);
+    return saved ? { ...node, x: saved.x, y: saved.y } : { ...node };
+  });
+  const currentIds = new Set(nodes.map((node) => node.id));
+  for (const id of positions.keys()) {
+    if (!currentIds.has(id)) positions.delete(id);
+  }
+  const hadPositions = nodes.some((item) => Number.isFinite(item.x));
   const links = data.edges.map((edge) => ({ ...edge }));
 
   simulation = d3
@@ -131,6 +191,11 @@ function render(data) {
     )
     .force("x", d3.forceX(width / 2).strength(0.03))
     .force("y", d3.forceY(height / 2).strength(0.03));
+
+  if (hadPositions) {
+    // Старые узлы остаются на местах, новые подстраиваются мягко.
+    simulation.alpha(0.25).restart();
+  }
 
   const link = linkLayer
     .selectAll("line")
@@ -200,12 +265,19 @@ function render(data) {
       "transform",
       (item) => `translate(${item.x},${item.y})`
     );
+
+    nodes.forEach((item) => {
+      if (Number.isFinite(item.x) && Number.isFinite(item.y)) {
+        positions.set(item.id, { x: item.x, y: item.y });
+      }
+    });
   });
 
   function dragBehavior(sim) {
     return d3
       .drag()
       .on("start", (event, item) => {
+        dragging = true;
         dragged = false;
         if (!event.active) sim.alphaTarget(0.25).restart();
         item.fx = item.x;
@@ -217,6 +289,7 @@ function render(data) {
         item.fy = event.y;
       })
       .on("end", (event, item) => {
+        dragging = false;
         if (!event.active) sim.alphaTarget(0);
         item.fx = null;
         item.fy = null;
@@ -240,12 +313,17 @@ async function fetchJson(url, options) {
 }
 
 async function load(url = "/api/graph") {
+  if (loading) return;
+  loading = true;
   try {
     const data = await fetchJson(url);
-    showError("");
+    const reloadError = data.meta && data.meta.reload_error;
+    showError(reloadError ? `Граф не обновился: ${reloadError}` : "");
     render(data);
   } catch (error) {
     showError(`Не удалось загрузить граф: ${error.message}`);
+  } finally {
+    loading = false;
   }
 }
 
@@ -295,3 +373,10 @@ window.addEventListener("resize", () => {
 
 measure();
 load();
+
+// Живой режим: граф в окне обновляется сам, пока идёт диалог в другом
+// окне. Пока вкладка скрыта или тащат узел — опрос пропускаем.
+window.setInterval(() => {
+  if (document.hidden || dragging) return;
+  load();
+}, POLL_INTERVAL_MS);
