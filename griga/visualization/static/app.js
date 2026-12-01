@@ -7,6 +7,8 @@ const TYPE_COLORS = {
   intent: "#60a5fa",
   construction: "#f472b6",
   user: "#f87171",
+  self: "#38bdf8",
+  event: "#fb923c",
 };
 
 const TYPE_LABELS = {
@@ -16,6 +18,8 @@ const TYPE_LABELS = {
   intent: "намерение",
   construction: "конструкция",
   user: "пользователь",
+  self: "Гриша",
+  event: "событие",
 };
 
 const svg = d3.select("#graph");

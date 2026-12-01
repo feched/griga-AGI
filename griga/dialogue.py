@@ -16,9 +16,16 @@ from dataclasses import dataclass
 
 from griga.config import Config, load_config
 from griga.graph.graph import KnowledgeGraph
+from griga.graph.node import Node, NodeType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
 from griga.perception import AppliedParse, PerceptionParser, apply_parse
-from griga.perception.models import ParseError, ParseResult, SpeechAct
+from griga.perception.models import (
+    SELF_LEMMA,
+    SELF_NAME,
+    ParseError,
+    ParseResult,
+    SpeechAct,
+)
 from griga.shell.actions import Action, WRITE_FACT
 from griga.shell.shell import Anomaly, SafetyShell
 from griga.speech.generator import (
@@ -26,6 +33,7 @@ from griga.speech.generator import (
     Generator,
     TurnContext,
 )
+from griga.speech.intents import Intent
 from griga.thinking.spreader import Spreader, WorkingMemory
 
 
@@ -65,6 +73,7 @@ class Dialogue:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
+        self._ensure_self_node()
         self.parser = parser or PerceptionParser(self.config)
         self.generator = generator or Generator(self.graph, self.config)
         self.spreader = Spreader(self.graph, self.config)
@@ -81,6 +90,19 @@ class Dialogue:
         self.last_error: ParseError | None = None
         self.history: list[tuple[str, str]] = []
         self.learning_log: list[EdgeChange] = []
+
+    def _ensure_self_node(self) -> Node:
+        """Сид-узел [Гриша]: «ты/тебе/тебя» в речи пользователя (M13)."""
+        existing = self.graph.find_node(SELF_LEMMA, NodeType.SELF)
+        if existing is not None:
+            return existing
+        return self.graph.add_node(
+            Node(
+                SELF_NAME,
+                NodeType.SELF,
+                metadata={"pos": "PROPN", "form": SELF_NAME, "self": "true"},
+            )
+        )
 
     def turn(self, text: str) -> TurnResult:
         parse = self.parser.parse(text)
@@ -139,7 +161,10 @@ class Dialogue:
 
         # Ошибка разбора живёт до первого понятного хода; вопрос
         # «что тебе не понятно?» читает её до обновления состояния.
-        if parse.error is not None:
+        if (
+            parse.error is not None
+            and generated.intent is not Intent.ANSWER_SELF
+        ):
             self.last_error = parse.error
         elif (
             parse.statements
@@ -147,6 +172,7 @@ class Dialogue:
             or parse.markers.is_greeting
             or parse.markers.emotion is not None
             or parse.markers.speech_act is SpeechAct.COMMAND
+            or generated.intent is Intent.ANSWER_SELF
         ):
             self.last_error = None
 

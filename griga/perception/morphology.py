@@ -8,6 +8,7 @@ pymorphy2 точнее для русских глаголов (UDPipe иногд
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any
 
@@ -190,6 +191,24 @@ class Morphology:
         if "-" in norm:
             return None
 
+        def rank(candidate: str) -> tuple[bool, bool, int]:
+            return (
+                candidate[:1] == norm[:1],
+                candidate[-1:] == norm[-1:],
+                abs(len(candidate) - len(norm)),
+            )
+
+        # Повтор буквы: «пппрошло» → «прошло», «генееральную» →
+        # «генеральную». Это структурная правка, а не список слов.
+        collapsed = [
+            candidate
+            for candidate in self._run_collapse_candidates(norm)
+            if self.word_is_known(candidate)
+        ]
+        if collapsed:
+            best = max(collapsed, key=rank)
+            return self._match_case(word, best)
+
         known = [
             candidate
             for candidate in self._edit_candidates(norm)
@@ -207,15 +226,27 @@ class Morphology:
             if not_names:
                 known = not_names
 
-        def rank(candidate: str) -> tuple[bool, bool, int]:
-            return (
-                candidate[:1] == norm[:1],
-                candidate[-1:] == norm[-1:],
-                abs(len(candidate) - len(norm)),
-            )
-
         best = max(known, key=rank)
         return self._match_case(word, best)
+
+    @staticmethod
+    def _run_collapse_candidates(word: str) -> set[str]:
+        """Варианты с схлопнутыми повторами: каждая серия — 1 или 2 буквы."""
+        runs = list(re.finditer(r"(.)\1+", word))
+        if not runs:
+            return set()
+        variants: set[str] = set()
+        for lengths in itertools.product((1, 2), repeat=len(runs)):
+            parts: list[str] = []
+            position = 0
+            for run, length in zip(runs, lengths):
+                parts.append(word[position : run.start()])
+                parts.append(run.group(1) * length)
+                position = run.end()
+            parts.append(word[position:])
+            variants.add("".join(parts))
+        variants.discard(word)
+        return variants
 
     @staticmethod
     def _match_case(original: str, corrected: str) -> str:

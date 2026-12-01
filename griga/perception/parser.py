@@ -20,8 +20,13 @@ from griga.config import Config, load_config
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
 from griga.perception.models import (
+    EVENT_LABEL,
+    EVENT_OBJECT_LABEL,
+    EVENT_TIME_LABEL,
+    SELF_LEMMA,
     USER_LEMMA,
     USER_NAME_LABEL,
+    EventInfo,
     Markers,
     Mention,
     ParseError,
@@ -228,8 +233,98 @@ _UNDERSTANDING_LEMMAS = frozenset(
     {"понять", "понимать", "понятный", "понятно"}
 )
 _SECOND_PERSON_FORMS = frozenset(
-    {"ты", "тебе", "тебя", "тобой", "твой", "твоя", "твое", "твои"}
+    {
+        "ты",
+        "тебе",
+        "тебя",
+        "тобой",
+        "твой",
+        "твоя",
+        "твое",
+        "твои",
+        "твоего",
+        "твоему",
+        "твоим",
+        "твоей",
+        "твою",
+        "твоих",
+        "твоими",
+        "твоем",
+    }
 )
+
+# Глаголы речи: «хочу рассказать…», «давай я расскажу…» — это начало
+# рассказа, а не факт для графа (M13). Не список фраз, а класс глаголов.
+_NARRATIVE_VERBS = frozenset(
+    {
+        "рассказать",
+        "рассказывать",
+        "описать",
+        "описывать",
+        "поведать",
+        "поделиться",
+        "сообщить",
+        "говорить",
+    }
+)
+
+# Время события (M13): наречия и часы.
+_TEMPORAL_ADVERBS = frozenset(
+    {
+        "сегодня",
+        "вчера",
+        "завтра",
+        "сейчас",
+        "утром",
+        "днем",
+        "вечером",
+        "ночью",
+        "позавчера",
+        "послезавтра",
+        "раньше",
+        "позже",
+        "потом",
+    }
+)
+_CLOCK_RE = re.compile(r"^\d{1,2}(?::\d{2})?$")
+
+# Время суток: «в обед», «утром» — часть события, а не объект (M13).
+_TIME_OF_DAY = frozenset(
+    {"утро", "день", "вечер", "ночь", "обед", "полдень", "полночь"}
+)
+
+# Глаголы, которые не описывают событие: связки, модальные, речь,
+# называние. Список — это класс служебных глаголов, а не фразы.
+_EVENT_EXCLUDED_LEMMAS = (
+    frozenset(
+        {
+            "быть",
+            "являться",
+            "становиться",
+            "стать",
+            "называться",
+            "звать",
+            "называть",
+            "хотеть",
+            "мочь",
+            "собираться",
+            "намереваться",
+            "уметь",
+        }
+    )
+    | _NARRATIVE_VERBS
+    | _ATTRIBUTION_LEMMAS
+)
+
+
+def _normalize_clock(value: str) -> str:
+    """«12» → «12:00», «12:30» остаётся как есть (M13)."""
+    value = normalize_word(value)
+    if ":" in value:
+        return value
+    if value.isdigit() and 0 <= int(value) <= 23:
+        return f"{int(value):02d}:00"
+    return value
 
 
 def _strip_terminal(text: str) -> str:
@@ -291,6 +386,7 @@ class PerceptionParser:
 
         mentions: list[Mention] = []
         statements: list[Statement] = []
+        events: list[EventInfo] = []
 
         for index, sentence in enumerate(sentences):
             is_question = sentence.rstrip().endswith("?")
@@ -320,13 +416,17 @@ class PerceptionParser:
                     else None
                 )
             if tree is None:
-                sentence_mentions, sentence_statements = self._parse_heuristic(
-                    sentence, markers, is_question
-                )
+                (
+                    sentence_mentions,
+                    sentence_statements,
+                    sentence_events,
+                ) = self._parse_heuristic(sentence, markers, is_question)
             else:
-                sentence_mentions, sentence_statements = self._parse_tree(
-                    sentence, tree, markers, is_question
-                )
+                (
+                    sentence_mentions,
+                    sentence_statements,
+                    sentence_events,
+                ) = self._parse_tree(sentence, tree, markers, is_question)
 
             copula_mentions, copula_statements = self._parse_copula(
                 sentence, markers, is_question
@@ -339,11 +439,20 @@ class PerceptionParser:
                     copula_mentions, copula_statements = self._parse_copula(
                         tail, markers, is_question
                     )
+            if not copula_statements and "," in sentence:
+                # «Утро это время суток, обычно с 4:00 до 12:00»:
+                # определение стоит до первой запятой (M13).
+                head = sentence.split(",", 1)[0].strip()
+                if head and head != sentence:
+                    copula_mentions, copula_statements = self._parse_copula(
+                        head, markers, is_question
+                    )
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
             if not intent_only:
                 statements.extend(sentence_statements)
                 statements.extend(copula_statements)
+                events.extend(sentence_events)
 
             # «Что такое чёрная дыра?» — термин из прилагательного и
             # существительного ищем как единый концепт (DEBT-211).
@@ -360,6 +469,7 @@ class PerceptionParser:
             markers=markers,
             sentences=sentences,
             error=error,
+            events=tuple(events),
         )
 
     # --- маркеры -------------------------------------------------------
@@ -435,37 +545,66 @@ class PerceptionParser:
     def _is_narrative_start(
         self, sentence: str, tree: SyntaxTree | None
     ) -> bool:
-        """«Хочу рассказать…» — модальный глагол + инфинитив без объекта.
+        """Начало рассказа, а не факт-событие (M13).
 
-        Это не список фраз, а структура: модальная вершина и зависимый
-        от неё инфинитив (UDPipe: ``xcomp`` с ``VerbForm=Inf``).
+        Два структурных случая, оба только в первом лице:
+
+        - модальный глагол + инфинитив **глагола речи**: «хочу
+          рассказать, как прошёл день»;
+        - личный глагол речи с придаточным: «давай я расскажу, как
+          прошло утро».
+
+        «Собираюсь устроить уборку» сюда не попадает: «устроить» — не
+        глагол речи, значит это факт-действие.
         """
+        if sentence.strip().endswith("?"):
+            return False
+
         if tree is not None:
             for verb in tree.verbs:
+                if verb.feats.get("Person") != "1":
+                    continue
                 lemma = self.morph.normal_form(verb.form)
-                if lemma not in _MODAL_LEMMAS:
-                    continue
-                if any(child.deprel == "obj" for child in verb.children):
-                    continue
-                if any(
-                    child.deprel == "xcomp"
-                    and child.is_verb
-                    and child.feats.get("VerbForm") == "Inf"
-                    for child in verb.children
+                if lemma in _MODAL_LEMMAS:
+                    for child in verb.children:
+                        if (
+                            child.deprel == "xcomp"
+                            and child.is_verb
+                            and child.feats.get("VerbForm") == "Inf"
+                            and self.morph.normal_form(child.form)
+                            in _NARRATIVE_VERBS
+                        ):
+                            return True
+                if (
+                    lemma in _NARRATIVE_VERBS
+                    and verb.feats.get("VerbForm") == "Fin"
+                    and any(
+                        child.deprel in {"ccomp", "advcl", "xcomp"}
+                        for child in verb.children
+                    )
                 ):
                     return True
             return False
 
         words = _WORD_RE.findall(sentence)
         for index, word in enumerate(words):
-            if self.morph.normal_form(word) not in _MODAL_LEMMAS:
+            if self.morph.feature(word, "person") != "1per":
                 continue
-            for following in words[index + 1 :]:
-                pos = self.morph.pos(following)
-                if pos == "INFN":
+            lemma = self.morph.normal_form(word)
+            if lemma in _MODAL_LEMMAS:
+                for following in words[index + 1 :]:
+                    pos = self.morph.pos(following)
+                    if pos == "INFN":
+                        return (
+                            self.morph.normal_form(following)
+                            in _NARRATIVE_VERBS
+                        )
+                    if pos in {"NOUN", "ADJF"}:
+                        break
+            if lemma in _NARRATIVE_VERBS and self.morph.pos(word) == "VERB":
+                rest = words[index + 1 :]
+                if any(self.morph.pos(item) == "VERB" for item in rest):
                     return True
-                if pos in {"NOUN", "ADJF", "PRON"}:
-                    break
         return False
 
     def _is_explain_failure(self, sentence: str) -> bool:
@@ -659,6 +798,20 @@ class PerceptionParser:
         )
 
     @staticmethod
+    def _is_second_person(token: SyntaxToken) -> bool:
+        if normalize_word(token.form) in _SECOND_PERSON_FORMS:
+            return True
+        return token.is_pronoun and token.feats.get("Person") == "2"
+
+    def _is_second_person_word(self, word: str) -> bool:
+        if normalize_word(word) in _SECOND_PERSON_FORMS:
+            return True
+        return (
+            self.morph.is_pronoun(word)
+            and self.morph.feature(word, "person") == "2per"
+        )
+
+    @staticmethod
     def _user_mention() -> Mention:
         return Mention(
             lemma=USER_LEMMA,
@@ -667,6 +820,178 @@ class PerceptionParser:
             node_type=NodeType.CONCEPT,
             features={"person": "1"},
         )
+
+    @staticmethod
+    def _self_mention() -> Mention:
+        """«Ты/тебе/тебя» — сам Гриша, отдельный узел типа self (M13)."""
+        return Mention(
+            lemma=SELF_LEMMA,
+            form="ты",
+            pos="PRON",
+            node_type=NodeType.SELF,
+            features={"person": "2"},
+        )
+
+    @staticmethod
+    def _event_mention(event: EventInfo) -> Mention:
+        """Узел ``[Событие: проснулся]`` (M13)."""
+        return Mention(
+            lemma=event.action_form,
+            form=event.action_form,
+            pos="VERB",
+            node_type=NodeType.EVENT,
+            features={
+                "action": event.action,
+                "time": event.time or "",
+            },
+        )
+
+    def _event_time_tree(
+        self, verb: SyntaxToken, tree: SyntaxTree
+    ) -> str | None:
+        """Время события из синтаксиса: «сегодня», «в 12», «в обед»."""
+        parts: list[str] = []
+        for token in tree.tokens:
+            if (
+                token.upos == "ADV"
+                and normalize_word(token.form) in _TEMPORAL_ADVERBS
+            ):
+                parts.append(normalize_word(token.form))
+
+        clock: str | None = None
+        for token in tree.tokens:
+            if token.upos != "NUM":
+                continue
+            if token.head == verb.id:
+                clock = _normalize_clock(token.form)
+                break
+            head = tree.token(token.head)
+            if (
+                head is not None
+                and head.upos == "ADP"
+                and head.head == verb.id
+            ):
+                clock = _normalize_clock(token.form)
+                break
+        if clock:
+            parts.append(f"в {clock}")
+
+        if not parts:
+            for token in tree.tokens:
+                if token.upos != "NOUN":
+                    continue
+                if self.morph.normal_form(token.form) not in _TIME_OF_DAY:
+                    continue
+                head = tree.token(token.head)
+                if (
+                    head is not None
+                    and head.upos == "ADP"
+                    and head.head == verb.id
+                ):
+                    parts.append(
+                        f"{normalize_word(head.form)} "
+                        f"{normalize_word(token.form)}"
+                    )
+                    break
+
+        return " ".join(parts) or None
+
+    def _event_time_words(
+        self,
+        words: list[str],
+        verb_index: int,
+        sentence: str | None = None,
+    ) -> str | None:
+        """Время события без синтаксиса (M13)."""
+        parts: list[str] = []
+        for word in words:
+            if normalize_word(word) in _TEMPORAL_ADVERBS:
+                parts.append(normalize_word(word))
+
+        clock: str | None = None
+        if sentence is not None:
+            match = re.search(
+                r"(?<![А-Яа-яЁёA-Za-z])в\s+(\d{1,2}(?::\d{2})?)"
+                r"(?![\d:])",
+                sentence,
+                re.IGNORECASE,
+            )
+            if match is not None:
+                clock = _normalize_clock(match.group(1))
+        if clock:
+            parts.append(f"в {clock}")
+
+        if not parts:
+            for index in range(verb_index + 1, len(words)):
+                word = normalize_word(words[index])
+                if (
+                    word in _TIME_OF_DAY
+                    and index > 0
+                    and normalize_word(words[index - 1]) == "в"
+                ):
+                    parts.append(f"в {word}")
+                    break
+
+        return " ".join(parts) or None
+
+    def _event_statements(
+        self,
+        subject: Mention,
+        event: EventInfo,
+        obj: Mention | None,
+        *,
+        polarity: Polarity,
+        sentence: str,
+    ) -> tuple[list[Mention], list[Statement]]:
+        """Рёбра события: ``пользователь -[совершил]-> событие`` и детали."""
+        mentions: list[Mention] = []
+        statements: list[Statement] = []
+        event_mention = self._event_mention(event)
+        mentions.append(event_mention)
+        statements.append(
+            self._statement(
+                subject,
+                RelationType.RELATED_TO,
+                event_mention,
+                EVENT_LABEL,
+                polarity=polarity,
+                is_question=False,
+                sentence=sentence,
+            )
+        )
+        if event.time:
+            time_mention = Mention(
+                lemma=event.time,
+                form=event.time,
+                pos="TIME",
+                node_type=NodeType.CONCEPT,
+                features={"time": "true"},
+            )
+            mentions.append(time_mention)
+            statements.append(
+                self._statement(
+                    event_mention,
+                    RelationType.RELATED_TO,
+                    time_mention,
+                    EVENT_TIME_LABEL,
+                    polarity=polarity,
+                    is_question=False,
+                    sentence=sentence,
+                )
+            )
+        if obj is not None:
+            statements.append(
+                self._statement(
+                    event_mention,
+                    RelationType.RELATED_TO,
+                    obj,
+                    EVENT_OBJECT_LABEL,
+                    polarity=polarity,
+                    is_question=False,
+                    sentence=sentence,
+                )
+            )
+        return mentions, statements
 
     @staticmethod
     def _open_mention(question_word: str | None) -> Mention:
@@ -685,12 +1010,35 @@ class PerceptionParser:
             return None
         if self._is_first_person(token):
             return self._user_mention()
+        if self._is_second_person(token):
+            return self._self_mention()
         if token.is_pronoun:
             return None
         mention = self._mention(token)
         if mention is None or not mention.is_concept:
             return None
         return mention
+
+    def _inherited_subject(
+        self, verb: SyntaxToken, tree: SyntaxTree
+    ) -> Mention | None:
+        """Подлежащее модальной цепочки: «собираюсь [устроить]».
+
+        У инфинитива при модальном глаголе своего подлежащего нет —
+        берём его у вершины цепочки (M13).
+        """
+        current = verb
+        for _ in range(3):
+            if current.deprel not in {"xcomp", "ccomp", "advcl", "conj"}:
+                return None
+            head = tree.token(current.head)
+            if head is None or not head.is_verb:
+                return None
+            subject = self._subject_mention(tree.subject_of(head))
+            if subject is not None:
+                return subject
+            current = head
+        return None
 
     def _name_statement(
         self,
@@ -755,7 +1103,7 @@ class PerceptionParser:
         tree: SyntaxTree,
         markers: Markers,
         is_question: bool,
-    ) -> tuple[list[Mention], list[Statement]]:
+    ) -> tuple[list[Mention], list[Statement], list[EventInfo]]:
         mentions = [
             mention
             for token in tree.tokens
@@ -763,9 +1111,12 @@ class PerceptionParser:
         ]
         if any(self._is_first_person(token) for token in tree.tokens):
             mentions.append(self._user_mention())
+        if any(self._is_second_person(token) for token in tree.tokens):
+            mentions.append(self._self_mention())
 
         polarity = self._sentence_polarity(sentence, markers)
         statements: list[Statement] = []
+        events: list[EventInfo] = []
 
         # 1. Глагольные рёбра: субъект → глагол(+предлог) → объект.
         for verb in tree.verbs:
@@ -791,6 +1142,8 @@ class PerceptionParser:
                 continue
 
             subject = self._subject_mention(tree.subject_of(verb))
+            if subject is None:
+                subject = self._inherited_subject(verb, tree)
             if subject is None:
                 continue
 
@@ -843,6 +1196,37 @@ class PerceptionParser:
                         sentence=sentence,
                     )
                 )
+
+            # 1b. Событие: «я вчера поел суп», «я проснулся в 12» (M13).
+            #     Событие — отдельный узел, а не просто личный факт.
+            if (
+                not is_question
+                and verb.feats.get("Tense") == "Past"
+                and lemma not in _EVENT_EXCLUDED_LEMMAS
+                and subject.lemma in {USER_LEMMA, SELF_LEMMA}
+            ):
+                event_object = (
+                    self._mention(usable_objects[0][0])
+                    if usable_objects
+                    else None
+                )
+                event = EventInfo(
+                    action=lemma,
+                    action_form=verb.form.lower(),
+                    object=event_object.lemma if event_object else None,
+                    object_form=event_object.form if event_object else None,
+                    time=self._event_time_tree(verb, tree),
+                )
+                event_mentions, event_statements = self._event_statements(
+                    subject,
+                    event,
+                    event_object,
+                    polarity=polarity,
+                    sentence=sentence,
+                )
+                mentions.extend(event_mentions)
+                statements.extend(event_statements)
+                events.append(event)
 
         # 2. Свойства: прилагательное-сказуемое при существительном.
         #    Прилагательное-определение (amod) в вопросе «Что такое …?»
@@ -915,7 +1299,7 @@ class PerceptionParser:
                 )
             )
 
-        return mentions, statements
+        return mentions, statements, events
 
     @staticmethod
     def _has_demonstrative_copula(
@@ -1191,7 +1575,7 @@ class PerceptionParser:
         sentence: str,
         markers: Markers,
         is_question: bool,
-    ) -> tuple[list[Mention], list[Statement]]:
+    ) -> tuple[list[Mention], list[Statement], list[EventInfo]]:
         words = _WORD_RE.findall(sentence)
         mentions = [
             item
@@ -1203,9 +1587,15 @@ class PerceptionParser:
         )
         if first_person:
             mentions.append(self._user_mention())
+        second_person = any(
+            self._is_second_person_word(word) for word in words
+        )
+        if second_person:
+            mentions.append(self._self_mention())
 
         polarity = self._sentence_polarity(sentence, markers)
         statements: list[Statement] = []
+        events: list[EventInfo] = []
 
         analyzed: list[tuple[str, str | None, Mention | None]] = []
         for word in words:
@@ -1215,7 +1605,7 @@ class PerceptionParser:
         # «Что такое …?» — вопрос об определении, а не проверка свойства
         # (DEBT-211): прилагательное входит в термин.
         if is_question and markers.definition:
-            return mentions, []
+            return mentions, [], []
 
         # Именную связку «X это Y» разбирает _parse_copula. Эвристика
         # не должна добавлять второй, неверный факт (M12 фаза 5):
@@ -1226,7 +1616,7 @@ class PerceptionParser:
             self.morph.pos(word) in {"VERB", "INFN"}
             for word in _WORD_RE.findall(copula.group("left"))
         ):
-            return mentions, []
+            return mentions, [], []
 
         verb_index = next(
             (i for i, (_, pos, _) in enumerate(analyzed) if pos in {"VERB", "INFN"}),
@@ -1234,8 +1624,8 @@ class PerceptionParser:
         )
 
         if verb_index is not None:
-            word, _, _ = analyzed[verb_index]
-            lemma = self.morph.normal_form(word)
+            verb_word, _, _ = analyzed[verb_index]
+            lemma = self.morph.normal_form(verb_word)
 
             if lemma in _NAME_VERBS and first_person:
                 name_mentions = [
@@ -1263,7 +1653,7 @@ class PerceptionParser:
                             sentence=sentence,
                         )
                     )
-                return mentions, statements
+                return mentions, statements, events
 
             subject = next(
                 (
@@ -1278,6 +1668,23 @@ class PerceptionParser:
                 for i in range(verb_index)
             ):
                 subject = self._user_mention()
+            if subject is None and any(
+                self._is_second_person_word(analyzed[i][0])
+                and (
+                    normalize_word(analyzed[i][0]) == "ты"
+                    or self.morph.case(analyzed[i][0]) == "nomn"
+                )
+                for i in range(verb_index)
+            ):
+                subject = self._self_mention()
+
+            # «Собираюсь устроить уборку»: действие — инфинитив, а не
+            # вспомогательный модальный глагол (M13).
+            action_lemma = lemma
+            for word, following_pos, _ in analyzed[verb_index + 1 :]:
+                if following_pos == "INFN":
+                    action_lemma = self.morph.normal_form(word)
+                    break
 
             object_items = [
                 (i, mention)
@@ -1295,7 +1702,7 @@ class PerceptionParser:
                                 analyzed[index - 1][0]
                             )
                         relation, label, swap = self._verb_relation(
-                            lemma, preposition
+                            action_lemma, preposition
                         )
                         statements.append(
                             self._statement(
@@ -1310,7 +1717,9 @@ class PerceptionParser:
                         )
                         break
                 elif is_question and markers.question_word is not None:
-                    relation, label, swap = self._verb_relation(lemma, None)
+                    relation, label, swap = self._verb_relation(
+                        action_lemma, None
+                    )
                     obj = self._open_mention(markers.question_word)
                     statements.append(
                         self._statement(
@@ -1323,6 +1732,35 @@ class PerceptionParser:
                             sentence=sentence,
                         )
                     )
+
+            # Событие (M13): прошедшее время от первого лица.
+            if (
+                not is_question
+                and subject is not None
+                and subject.lemma in {USER_LEMMA, SELF_LEMMA}
+                and self.morph.feature(verb_word, "tense") == "past"
+                and action_lemma not in _EVENT_EXCLUDED_LEMMAS
+            ):
+                event_object = object_items[0][1] if object_items else None
+                event = EventInfo(
+                    action=action_lemma,
+                    action_form=normalize_word(verb_word),
+                    object=event_object.lemma if event_object else None,
+                    object_form=event_object.form if event_object else None,
+                    time=self._event_time_words(
+                        words, verb_index, sentence
+                    ),
+                )
+                event_mentions, event_statements = self._event_statements(
+                    subject,
+                    event,
+                    event_object,
+                    polarity=polarity,
+                    sentence=sentence,
+                )
+                mentions.extend(event_mentions)
+                statements.extend(event_statements)
+                events.append(event)
         else:
             # Именное сказуемое: «X это Y», «X является Y».
             concepts = [
@@ -1377,7 +1815,7 @@ class PerceptionParser:
                     )
                 )
 
-        return mentions, statements
+        return mentions, statements, events
 
     # --- упоминания ----------------------------------------------------
 
@@ -1391,6 +1829,13 @@ class PerceptionParser:
     def _phrase_mentions(self, phrase: str) -> list[Mention]:
         result: list[Mention] = []
         for word in _WORD_RE.findall(phrase):
+            normalized = normalize_word(word)
+            if normalized in _FIRST_PERSON_FORMS:
+                result.append(self._user_mention())
+                continue
+            if normalized in _SECOND_PERSON_FORMS:
+                result.append(self._self_mention())
+                continue
             item = self._mention_from_form(word)
             if item is not None:
                 result.append(item)

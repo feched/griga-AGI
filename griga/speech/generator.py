@@ -237,6 +237,12 @@ class Generator:
         if decision.intent is Intent.EXPLAIN_FAILURE:
             return self._explain_candidates(context)
 
+        if decision.intent is Intent.ANSWER_SELF:
+            return self._simple_candidates(Intent.ANSWER_SELF)
+
+        if decision.intent is Intent.TELL_EVENT:
+            return self._event_candidates(result)
+
         if decision.intent is Intent.ACKNOWLEDGE:
             return self._acknowledge_candidates(result, owner_id)
 
@@ -294,6 +300,38 @@ class Generator:
             ),
             reverse=True,
         )
+
+    def _event_candidates(
+        self, result: ParseResult
+    ) -> list[_Candidate]:
+        """Пересказ события из реплики (M13).
+
+        Значения передаются готовым текстом: глагол уже стоит в нужной
+        форме («проснулся»), склонять его по падежам нельзя.
+        """
+        if not result.events:
+            return []
+        event = result.events[0]
+        values: dict[str, SlotValue] = {
+            "ACTION": SlotValue(
+                lemma=event.action_form,
+                pos="VERB",
+                text=event.action_form,
+            )
+        }
+        if event.object_form:
+            values["OBJECT"] = SlotValue(
+                lemma=event.object or event.object_form,
+                pos="NOUN",
+                text=event.object_form,
+            )
+        if event.time:
+            values["TIME"] = SlotValue(
+                lemma=event.time,
+                pos="NOUN",
+                text=event.time,
+            )
+        return self._simple_candidates(Intent.TELL_EVENT, values=values)
 
     def _greet_candidates(
         self,

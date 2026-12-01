@@ -16,6 +16,10 @@ class NodeType(str, Enum):
     INTENT = "intent"
     CONSTRUCTION = "construction"
     USER = "user"
+    # Сам Гриша: «ты/тебе/тебя» в речи пользователя (M13).
+    SELF = "self"
+    # Событие: «проснулся», «устроил уборку» (M13).
+    EVENT = "event"
 
 
 @dataclass

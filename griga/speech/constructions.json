@@ -664,6 +664,66 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 1.0
+    },
+    {
+      "id": "answer_self",
+      "intent": "ответить_о_себе",
+      "template": "Я Гриша. Я слушаю тебя, запоминаю факты и отвечаю по тому, что уже знаю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "answer_self_short",
+      "intent": "ответить_о_себе",
+      "template": "Я Гриша, собеседник v0.1. Могу запоминать факты и отвечать на вопросы по графу.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.9
+    },
+    {
+      "id": "ack_event_object_time",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION} {OBJECT} {TIME}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "nominative"},
+        "TIME": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.4
+    },
+    {
+      "id": "ack_event_object",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION} {OBJECT}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.3
+    },
+    {
+      "id": "ack_event_time",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION} {TIME}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "TIME": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "ack_event",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
     }
   ]
 }

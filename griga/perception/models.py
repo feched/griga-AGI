@@ -21,6 +21,14 @@ from griga.graph.relations import RelationType
 # ``пользователь -[любить]-> кофе`` (DEBT-207).
 USER_LEMMA = "пользователь"
 USER_NAME_LABEL = "имя"
+# Узел-собеседник: «ты/тебе/тебя» → ``гриша`` (M13).
+SELF_LEMMA = "гриша"
+SELF_NAME = "Гриша"
+SELF_NAME_LABEL = "Гриша"
+# Метка ребра «пользователь совершил событие».
+EVENT_LABEL = "совершил"
+EVENT_OBJECT_LABEL = "объект"
+EVENT_TIME_LABEL = "время"
 
 
 class SpeechAct(str, Enum):
@@ -152,6 +160,21 @@ class Markers:
 
 
 @dataclass(frozen=True)
+class EventInfo:
+    """Событие из реплики: «я сегодня проснулся в 12» (M13).
+
+    ``action`` — лемма глагола для узла, ``action_form`` — как сказано
+    (для ответа), ``object``/``time`` — что и когда.
+    """
+
+    action: str
+    action_form: str
+    object: str | None = None
+    object_form: str | None = None
+    time: str | None = None
+
+
+@dataclass(frozen=True)
 class ParseResult:
     """Полный результат разбора одной реплики."""
 
@@ -161,6 +184,7 @@ class ParseResult:
     markers: Markers = Markers()
     sentences: tuple[str, ...] = ()
     error: ParseError | None = None
+    events: tuple[EventInfo, ...] = ()
 
     # --- удобные срезы ------------------------------------------------
 

@@ -20,7 +20,14 @@ from enum import Enum
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
-from griga.perception.models import ParseResult, Polarity, SpeechAct, Statement
+from griga.perception.models import (
+    SELF_LEMMA,
+    USER_LEMMA,
+    ParseResult,
+    Polarity,
+    SpeechAct,
+    Statement,
+)
 from griga.thinking.spreader import WorkingMemory
 
 
@@ -37,6 +44,8 @@ class Intent(str, Enum):
     REFUSE = "отказать"
     NARRATIVE_START = "начать_рассказ"
     EXPLAIN_FAILURE = "объяснить_непонимание"
+    ANSWER_SELF = "ответить_о_себе"
+    TELL_EVENT = "запомнить_событие"
 
 
 @dataclass(frozen=True)
@@ -53,6 +62,28 @@ def question_statements(result: ParseResult):
     )
 
 
+def topical_concepts(result: ParseResult):
+    """Концепты реплики без служебного узла «пользователь» (M13)."""
+    return tuple(
+        mention
+        for mention in result.concepts()
+        if mention.lemma != USER_LEMMA
+    )
+
+
+def answer_topic(topic: Node | None, subject: Node | None) -> Node | None:
+    """Тема ответа без служебных узлов (M13).
+
+    «Гриша» не должен становиться темой вопроса «ты знаешь, что такое
+    утро?»: иначе незнание звучит как «не знаю, что такое ты».
+    """
+    if topic is not None and topic.node_type is not NodeType.SELF:
+        return topic
+    if subject is not None and subject.node_type is NodeType.CONCEPT:
+        return subject
+    return None
+
+
 def topic_node(
     result: ParseResult,
     graph: KnowledgeGraph,
@@ -66,6 +97,19 @@ def topic_node(
         )
         if node is not None:
             return node
+
+    # «Что такое ты?», «что тебе рассказать?» — тема сам Гриша (M13).
+    # Если в реплике есть другой концепт («ты знаешь, что такое утро?»),
+    # тема — он, а не Гриша.
+    if not topical_concepts(result):
+        for mention in result.nodes:
+            if mention.node_type is not NodeType.SELF:
+                continue
+            node = graph.find_visible_node(
+                mention.lemma, NodeType.SELF, owner_id
+            )
+            if node is not None:
+                return node
 
     for item in memory:
         if item.node.node_type is NodeType.CONCEPT:
@@ -255,11 +299,32 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # «Что такое ты?» — вопрос о самом Грише, а не о неизвестном
+        # концепте (M13). Срабатывает только когда других концептов нет.
+        if (
+            markers.definition
+            and not topical_concepts(result)
+            and any(
+                mention.node_type is NodeType.SELF
+                for mention in result.nodes
+            )
+        ):
+            self_node = graph.find_visible_node(
+                SELF_LEMMA, NodeType.SELF, owner_id
+            )
+            if self_node is not None:
+                return IntentDecision(
+                    Intent.ANSWER_SELF,
+                    confidence=1.0,
+                    topic=self_node,
+                    reason="question about self",
+                )
+
         # «Что такое X?» — определение ищется только по исходящим is_a:
         # входящее «квазар → галактика» не делает галактику квазаром
         # (DEBT-215).
         if markers.definition:
-            if topic is None:
+            if topic is None or topic.node_type is not NodeType.CONCEPT:
                 return IntentDecision(
                     Intent.ADMIT_IGNORANCE,
                     confidence=0.0,
@@ -284,6 +349,20 @@ def choose_intent(
                 confidence=best,
                 topic=topic,
                 reason="definition found",
+            )
+
+        # «Что тебе рассказать?», «что ты хочешь, чтобы я рассказал?» —
+        # вопрос адресован Грише, а не неизвестному концепту (M13).
+        if (
+            topic is not None
+            and topic.node_type is NodeType.SELF
+            and not topical_concepts(result)
+        ):
+            return IntentDecision(
+                Intent.ANSWER_SELF,
+                confidence=1.0,
+                topic=topic,
+                reason="question about self",
             )
 
         asked = question_statements(result)
@@ -312,7 +391,7 @@ def choose_intent(
                     return IntentDecision(
                         Intent.ADMIT_IGNORANCE,
                         confidence=0.0,
-                        topic=topic or subject,
+                        topic=answer_topic(topic, subject),
                         reason="open question fact not found",
                     )
                 best = max(edge.weight for edge in edges)
@@ -324,7 +403,7 @@ def choose_intent(
                 return IntentDecision(
                     intent,
                     confidence=best,
-                    topic=topic or subject,
+                    topic=answer_topic(topic, subject),
                     reason="open question fact found",
                 )
             edge = None
@@ -339,7 +418,7 @@ def choose_intent(
                 return IntentDecision(
                     Intent.ANSWER_DIRECTLY,
                     confidence=1.0,
-                    topic=topic or subject,
+                    topic=answer_topic(topic, subject),
                     reason="yes/no fact is negated",
                 )
 
@@ -358,7 +437,7 @@ def choose_intent(
                     return IntentDecision(
                         Intent.ANSWER_DIRECTLY,
                         confidence=1.0,
-                        topic=topic or subject,
+                        topic=answer_topic(topic, subject),
                         reason="yes/no contradicts is_a",
                     )
 
@@ -371,7 +450,7 @@ def choose_intent(
                 return IntentDecision(
                     intent,
                     confidence=edge.weight,
-                    topic=topic or subject,
+                    topic=answer_topic(topic, subject),
                     reason="yes/no fact found",
                 )
 
@@ -387,7 +466,7 @@ def choose_intent(
                             min(first.weight, second.weight)
                             for first, _, second, _, _ in paths
                         ),
-                        topic=topic or subject,
+                        topic=answer_topic(topic, subject),
                         reason="transitive fact",
                     )
 
@@ -425,6 +504,18 @@ def choose_intent(
             confidence=best,
             topic=topic,
             reason="question fact found",
+        )
+
+    # Событие из прошлого: «я сегодня проснулся в 12» (M13). Отвечаем
+    # пересказом события, а не сухим подтверждением факта.
+    if result.events:
+        return IntentDecision(
+            Intent.TELL_EVENT,
+            confidence=max(item.confidence for item in result.facts())
+            if result.facts()
+            else 0.55,
+            topic=topic,
+            reason="new event",
         )
 
     if result.facts():

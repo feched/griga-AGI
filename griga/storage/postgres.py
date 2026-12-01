@@ -22,6 +22,10 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 register_uuid()
 
 
+def _as_uuid(value: uuid.UUID | str) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
 class PostgresStorage:
     """Тонкая прослойка над psycopg2.
 
@@ -133,6 +137,13 @@ class PostgresStorage:
             cur.execute(sql, params)
             return [Node.from_row(dict(row)) for row in cur.fetchall()]
 
+    def delete_node(self, node_id: uuid.UUID | str) -> None:
+        """Удаляет узел; рёбра удаляются каскадом (M13 cleanup)."""
+        with self._cursor() as cur:
+            cur.execute(
+                "DELETE FROM nodes WHERE id = %s", (_as_uuid(node_id),)
+            )
+
     # --- edges ---------------------------------------------------------
 
     def save_edge(self, edge: Edge) -> uuid.UUID:
@@ -185,6 +196,12 @@ class PostgresStorage:
         with self._cursor() as cur:
             cur.execute(sql, params)
             return [Edge.from_row(dict(row)) for row in cur.fetchall()]
+
+    def delete_edge(self, edge_id: uuid.UUID | str) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                "DELETE FROM edges WHERE id = %s", (_as_uuid(edge_id),)
+            )
 
     # --- audit / history ----------------------------------------------
 

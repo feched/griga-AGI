@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
+from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.storage.postgres import PostgresStorage
@@ -90,25 +91,94 @@ class UserDirectory:
         return user
 
     def _repair_user_node(self, user: User) -> None:
-        """Чинит старое имя «пользователь пользователь» (M12 фаза 5)."""
-        expected = user.node_name
-        nodes = self.storage.load_all_nodes(
-            user.id, include_global=False
-        )
+        """Чинит старое имя и убирает дубли USER-узлов (M12 фаза 5, M13)."""
+        self.cleanup_user_nodes(user)
+
+    def cleanup_user_nodes(self, user: User | None = None) -> int:
+        """Оставляет один USER-узел на владельца, лишние сливает (M13).
+
+        Возвращает число удалённых узлов. Рёбра дубля переносятся на
+        канонический узел, если не превращаются в петлю или дубль.
+        """
+        if user is not None:
+            nodes = [
+                node
+                for node in self.storage.load_all_nodes(
+                    user.id, include_global=True
+                )
+                if node.node_type is NodeType.USER
+            ]
+            names = {user.id: user.node_name, None: DEFAULT_USER_NAME}
+        else:
+            nodes = [
+                node
+                for node in self.storage.load_all_nodes(None)
+                if node.node_type is NodeType.USER
+            ]
+            names = {
+                item.id: item.node_name for item in self.list_users()
+            }
+            names[None] = DEFAULT_USER_NAME
+
+        groups: dict[uuid.UUID | None, list[Node]] = {}
         for node in nodes:
-            if node.node_type is not NodeType.USER:
-                continue
-            if node.name == expected:
-                return
-            # Не создаём дубль, если правильное имя уже занято.
-            if any(
-                other.name == expected and other.id != node.id
-                for other in nodes
+            groups.setdefault(node.owner_id, []).append(node)
+
+        removed = 0
+        for owner_id, group in groups.items():
+            expected = names.get(owner_id, DEFAULT_USER_NAME)
+            canonical = next(
+                (node for node in group if node.name == expected), None
+            )
+            if canonical is None:
+                canonical = group[0]
+                if canonical.name != expected:
+                    canonical.name = expected
+                    self.storage.save_node(canonical)
+            duplicates = [node for node in group if node.id != canonical.id]
+            for duplicate in duplicates:
+                self._merge_node(duplicate, canonical)
+                removed += 1
+        return removed
+
+    def _merge_node(self, duplicate: Node, canonical: Node) -> None:
+        """Переносит рёбра дубля на канонический узел и удаляет дубль."""
+        edges = self.storage.load_all_edges(None)
+        triples = {
+            (edge.source_id, edge.target_id, edge.relation_type)
+            for edge in edges
+        }
+        for edge in edges:
+            if (
+                edge.source_id != duplicate.id
+                and edge.target_id != duplicate.id
             ):
-                return
-            node.name = expected
-            self.storage.save_node(node)
-            return
+                continue
+            source_id = (
+                canonical.id
+                if edge.source_id == duplicate.id
+                else edge.source_id
+            )
+            target_id = (
+                canonical.id
+                if edge.target_id == duplicate.id
+                else edge.target_id
+            )
+            triple = (source_id, target_id, edge.relation_type)
+            if source_id != target_id and triple not in triples:
+                self.storage.save_edge(
+                    Edge(
+                        source_id=source_id,
+                        target_id=target_id,
+                        relation_type=edge.relation_type,
+                        weight=edge.weight,
+                        owner_id=edge.owner_id,
+                        metadata=dict(edge.metadata),
+                    )
+                )
+                triples.add(triple)
+            self.storage.delete_edge(edge.id)
+        self.storage.delete_node(duplicate.id)
 
     def _ensure_user_node(self, user: User) -> Node:
         """Создаёт личный узел-центр подграфа, если его ещё нет."""
