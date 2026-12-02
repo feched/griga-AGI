@@ -67,6 +67,11 @@ _GREETING_LEMMAS = frozenset(
         "хай",
     }
 )
+# «Снова привет», «ну привет»: наречия/частицы перед приветствием не
+# мешают распознать реплику (M14).
+_GREETING_PREFIX_POS = frozenset(
+    {"ADVB", "ADV", "PRCL", "PART", "INTJ", "CONJ"}
+)
 
 _QUESTION_WORDS = frozenset(
     {
@@ -183,6 +188,23 @@ _DEFINITION_RE = re.compile(
     r"^\s*что\s+такое\s+(?P<term>[^?!.]+?)\s*[?!.]?\s*$",
     re.IGNORECASE,
 )
+# Начало объяснения слова: «X это …», «X — это …». Нужно именно начало,
+# потому что дальше может идти пример через запятую (M14).
+_DEFINITION_HEAD_RE = re.compile(
+    r"^(?P<left>[^,;:]+?)\s+(?:[—–-]\s+)?"
+    r"(?:это|является|называется|значит|есть)\b",
+    re.IGNORECASE,
+)
+# Продолжение объяснения слова: «Это значит, что…», «То есть…».
+# Анафора/вводный оборот отсылает к предыдущему определению (M14).
+_DEFINITION_CONTINUATION_RE = re.compile(
+    r"^\s*(?:"
+    r"это|то|значит|сиречь|"
+    r"то\s+есть|иными\s+словами|другими\s+словами|"
+    r"иначе\s+говоря|проще\s+говоря|например"
+    r")\b",
+    re.IGNORECASE,
+)
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 _TERMINAL_RE = re.compile(r"[\s.!?…\"'»)]+$")
@@ -225,6 +247,22 @@ _FIRST_PERSON_FORMS = frozenset(
 _NAME_VERBS = frozenset({"звать", "называть", "называться"})
 
 _PROPERTY_POS = frozenset({"ADJF", "ADJS", "COMP", "PRTF", "PRTS"})
+
+# Части речи, которые могут быть синонимами: наречия и прилагательные.
+# «Снова — это заново» — synonym_of, а не is_a (M14).
+_SYNONYM_POS = frozenset(
+    {"ADVB", "ADV", "ADJF", "ADJS", "COMP"}
+)
+
+# Слова-связки, которые могут стоять в правой части объяснения слова.
+_SYNONYM_COPULA_WORDS = frozenset(
+    {"это", "является", "значит", "есть", "называется"}
+)
+
+# Части речи, при которых «X — это Y» объясняет слово, а не мир (M14).
+_WORD_DEFINITION_POS = frozenset(
+    {"ADVB", "ADV", "ADJF", "ADJS", "COMP", "INFN", "VERB", "PRTF", "PRTS"}
+)
 
 # Модальные глаголы, после которых инфинитив вводит рассказ (M12 фаза 5).
 _MODAL_LEMMAS = frozenset({"хотеть", "мочь", "собираться", "намереваться"})
@@ -387,9 +425,17 @@ class PerceptionParser:
         mentions: list[Mention] = []
         statements: list[Statement] = []
         events: list[EventInfo] = []
+        # Предыдущее предложение объясняло слово: его продолжения
+        # («Это значит…») тоже не факты о мире (M14).
+        definition_context = False
 
         for index, sentence in enumerate(sentences):
             is_question = sentence.rstrip().endswith("?")
+            is_definition = self._is_word_definition(sentence)
+            is_continuation = definition_context and (
+                self._is_definition_continuation(sentence)
+            )
+            definition_context = is_definition or is_continuation
             # «Хочу рассказать…» и «что тебе не понятно?» — намерения,
             # а не факты: синтаксис не должен писать их в граф.
             intent_only = index == 0 and (
@@ -402,6 +448,16 @@ class PerceptionParser:
                 sentence, markers, is_question
             )
             if dash_statements:
+                if is_definition:
+                    # Объяснение слова: оставляем только синоним,
+                    # остальные связи были бы фактами о мире (M14).
+                    dash_statements = [
+                        statement
+                        for statement in dash_statements
+                        if statement.relation is RelationType.SYNONYM
+                    ]
+                if not dash_statements:
+                    continue
                 mentions.extend(dash_mentions)
                 if not intent_only:
                     statements.extend(dash_statements)
@@ -427,6 +483,12 @@ class PerceptionParser:
                     sentence_statements,
                     sentence_events,
                 ) = self._parse_tree(sentence, tree, markers, is_question)
+
+            # «Снова — это наречение…, например, я снова съел яблоко»:
+            # объяснение слова не должно порождать событие из примера.
+            if is_definition or is_continuation:
+                sentence_statements = []
+                sentence_events = []
 
             copula_mentions, copula_statements = self._parse_copula(
                 sentence, markers, is_question
@@ -511,6 +573,9 @@ class PerceptionParser:
         explain_failure = bool(is_question) and self._is_explain_failure(
             sentences[0] if sentences else text
         )
+        word_definition = any(
+            self._is_word_definition(sentence) for sentence in sentences
+        )
 
         if greeting is not None:
             speech_act = SpeechAct.GREETING
@@ -538,6 +603,7 @@ class PerceptionParser:
             definition=definition,
             narrative_start=narrative_start,
             explain_failure=explain_failure,
+            word_definition=word_definition,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -621,6 +687,31 @@ class PerceptionParser:
             for word in words
         )
 
+    def _is_word_definition(self, sentence: str) -> bool:
+        """«Снова — это заново»: объяснение слова, а не факт о мире (M14).
+
+        Признак структурный: слева от связки стоит наречие,
+        прилагательное, инфинитив или глагол. Существительное слева —
+        обычное определение («Трава — это растение»), его не трогаем.
+        """
+        body = _strip_terminal(sentence)
+        match = _DEFINITION_HEAD_RE.match(body)
+        if match is None:
+            match = _DASH_RE.match(body)
+        if match is None:
+            return False
+
+        words = _WORD_RE.findall(match.group("left"))
+        if not words:
+            return False
+        return all(
+            self.morph.pos(word) in _WORD_DEFINITION_POS for word in words
+        )
+
+    def _is_definition_continuation(self, sentence: str) -> bool:
+        """Предложение продолжает объяснение слова («Это значит…»)."""
+        return bool(_DEFINITION_CONTINUATION_RE.match(sentence))
+
     def _parse_error(
         self,
         raw_text: str,
@@ -641,6 +732,12 @@ class PerceptionParser:
         ):
             return None
 
+        if markers.word_definition:
+            # Честная граница: фразу-объяснение слова не записываем.
+            return ParseError(
+                reason="definition_unparsed", raw_text=raw_text
+            )
+
         for word in _WORD_RE.findall(raw_text):
             if self.morph.word_is_known(word):
                 continue
@@ -656,10 +753,22 @@ class PerceptionParser:
     def _detect_greeting(self, sentences: tuple[str, ...]) -> str | None:
         if not sentences:
             return None
-        first = normalize_word(sentences[0])
+        words = _WORD_RE.findall(normalize_word(sentences[0]))
         for greeting in _GREETINGS:
-            if re.match(rf"^{re.escape(greeting)}\b", first):
-                return greeting
+            parts = _WORD_RE.findall(greeting)
+            if not parts:
+                continue
+            for start in range(len(words) - len(parts) + 1):
+                if words[start : start + len(parts)] != parts:
+                    continue
+                # «Снова привет»: перед приветствием могут стоять только
+                # наречия и частицы (M14).
+                if all(
+                    self.morph.pos(word) in _GREETING_PREFIX_POS
+                    for word in words[:start]
+                ):
+                    return greeting
+                break
         return None
 
     def _detect_attribution(self, sentences: tuple[str, ...]) -> str | None:
@@ -813,11 +922,16 @@ class PerceptionParser:
 
     @staticmethod
     def _user_mention() -> Mention:
+        """«Я/меня/мне» — центр личного подграфа, тип user (M14).
+
+        Раньше это был концепт ``пользователь``: рядом с узлом-владельцем
+        появлялся дубль, и факты висели на нём.
+        """
         return Mention(
             lemma=USER_LEMMA,
             form="я",
             pos="PRON",
-            node_type=NodeType.CONCEPT,
+            node_type=NodeType.USER,
             features={"person": "1"},
         )
 
@@ -1439,6 +1553,15 @@ class PerceptionParser:
         right = self._phrase_mentions(right_text)
         subject = next((item for item in left if item.is_concept), None)
         if subject is None or not right:
+            syn_mentions, syn_statements = self._synonym_copula(
+                match.group("left"),
+                match.group("right"),
+                sentence,
+                markers,
+                is_question,
+            )
+            if syn_statements:
+                return left + right + syn_mentions, syn_statements
             return left + right, []
 
         polarity = self._sentence_polarity(body, markers)
@@ -1520,6 +1643,15 @@ class PerceptionParser:
         right = self._phrase_mentions(right_text)
         subjects = [item for item in left if item.is_concept]
         if len(subjects) != 1 or not right:
+            syn_mentions, syn_statements = self._synonym_copula(
+                match.group("left"),
+                match.group("right"),
+                sentence,
+                markers,
+                is_question,
+            )
+            if syn_statements:
+                return left + right + syn_mentions, syn_statements
             return left + right, []
 
         polarity = self._sentence_polarity(sentence, markers)
@@ -1567,6 +1699,73 @@ class PerceptionParser:
             sentence=sentence,
         )
         return left + extra_mentions + right, [statement, *extra]
+
+    # --- синонимы наречий и прилагательных (M14) -----------------------
+
+    def _synonym_mention(
+        self, form: str, pos: str
+    ) -> Mention | None:
+        """Узел для наречия/прилагательного в объяснении слова."""
+        lemma = self.morph.normal_form(form)
+        if not self._is_node_word(lemma):
+            return None
+        return Mention(
+            lemma=lemma,
+            form=form,
+            pos=pos,
+            node_type=NodeType.CONCEPT,
+            features={"synonym": "true"},
+        )
+
+    def _synonym_copula(
+        self,
+        left_text: str,
+        right_text: str,
+        sentence: str,
+        markers: Markers,
+        is_question: bool,
+    ) -> tuple[list[Mention], list[Statement]]:
+        """«X это Y», где X и Y — наречия/прилагательные → synonym_of.
+
+        Правило структурное: по одному слову с каждой стороны, обе части
+        речи входят в ``_SYNONYM_POS``. Существительные сюда не попадают —
+        для них остаётся ``is_a``.
+        """
+        left_words = [
+            word
+            for word in _WORD_RE.findall(left_text)
+            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+        ]
+        right_words = [
+            word
+            for word in _WORD_RE.findall(right_text)
+            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+        ]
+        if len(left_words) != 1 or len(right_words) != 1:
+            return [], []
+
+        left_form, right_form = left_words[0], right_words[0]
+        left_pos = self.morph.pos(left_form)
+        right_pos = self.morph.pos(right_form)
+        if left_pos not in _SYNONYM_POS or right_pos not in _SYNONYM_POS:
+            return [], []
+
+        subject = self._synonym_mention(left_form, left_pos)
+        obj = self._synonym_mention(right_form, right_pos)
+        if subject is None or obj is None or subject.lemma == obj.lemma:
+            return [], []
+
+        polarity = self._sentence_polarity(sentence, markers)
+        statement = self._statement(
+            subject,
+            RelationType.SYNONYM,
+            obj,
+            "синоним",
+            polarity=polarity,
+            is_question=is_question,
+            sentence=sentence,
+        )
+        return [subject, obj], [statement]
 
     # --- эвристический fallback (UDPipe недоступен) --------------------
 
@@ -1888,17 +2087,21 @@ class PerceptionParser:
         return merged
 
     def _definition_term(self, sentence: str) -> Mention | None:
-        """Составной термин из вопроса «Что такое …?» (DEBT-211)."""
+        """Термин из вопроса «Что такое …?» (DEBT-211, M14).
+
+        Возвращает упоминание даже для одного наречия/прилагательного,
+        чтобы честно ответить «не знаю, что такое X», а не терять тему.
+        """
         match = _DEFINITION_RE.match(sentence.strip())
         if match is None:
             return None
-        words = _WORD_RE.findall(match.group("term"))
-        if len(words) < 2:
+        term_text = match.group("term")
+        words = _WORD_RE.findall(term_text)
+        if not words:
             return None
-        merged = self._merge_terms(
-            self._phrase_mentions(match.group("term"))
-        )
-        return next(
+
+        merged = self._merge_terms(self._phrase_mentions(term_text))
+        term = next(
             (
                 item
                 for item in merged
@@ -1906,6 +2109,28 @@ class PerceptionParser:
             ),
             None,
         )
+        if term is None:
+            term = next((item for item in merged if item.is_concept), None)
+        if term is None and len(words) == 1:
+            word = words[0]
+            pos = self.morph.pos(word)
+            if pos in _SYNONYM_POS:
+                term = self._synonym_mention(word, pos)
+            elif pos in {"INFN", "VERB", "PRTF", "PRTS"}:
+                lemma = self.morph.normal_form(word)
+                if self._is_node_word(lemma):
+                    term = Mention(
+                        lemma=lemma,
+                        form=word,
+                        pos=pos,
+                        node_type=NodeType.CONCEPT,
+                        features={"definition_term": "true"},
+                    )
+        if term is None:
+            return None
+        features = dict(term.features)
+        features["definition_term"] = "true"
+        return replace(term, features=features)
 
     def _mention_from_form(
         self, form: str, pos: str | None = None
@@ -1979,6 +2204,19 @@ class PerceptionParser:
                     features={
                         **existing.features,
                         "description": mention.features["description"],
+                    },
+                )
+            elif (
+                "definition_term" in mention.features
+                and "definition_term" not in existing.features
+            ):
+                # «Что такое наречие?»: пометка термина приходит позже
+                # обычного упоминания (M14).
+                seen[key] = replace(
+                    existing,
+                    features={
+                        **existing.features,
+                        "definition_term": "true",
                     },
                 )
         return list(seen.values())

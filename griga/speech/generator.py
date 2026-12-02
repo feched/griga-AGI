@@ -172,12 +172,14 @@ class Generator:
             # последней репликой.
             if (
                 candidate.construction.intent is Intent.CLARIFY
+                and candidate.construction.id != "clarify_word_definition"
                 and normalized in recent
             ):
                 continue
             if (
                 context.last_response
                 and normalized == _normalize_text(context.last_response)
+                and candidate.construction.id != "clarify_word_definition"
             ):
                 continue
             attempts += 1
@@ -250,7 +252,26 @@ class Generator:
             values: dict[str, SlotValue] = {}
             if decision.topic is not None:
                 values["X"] = self._slot_from_node(decision.topic)
-            return self._simple_candidates(Intent.CLARIFY, values=values)
+            candidates = self._simple_candidates(
+                Intent.CLARIFY, values=values
+            )
+            error = result.error
+            if error is not None and error.is_definition_unparsed:
+                preferred = [
+                    candidate
+                    for candidate in candidates
+                    if candidate.construction.id
+                    == "clarify_word_definition"
+                ]
+                if preferred:
+                    rest = [
+                        candidate
+                        for candidate in candidates
+                        if candidate.construction.id
+                        != "clarify_word_definition"
+                    ]
+                    return preferred + rest
+            return candidates
 
         if decision.intent is Intent.ADMIT_IGNORANCE:
             return self._ignorance_candidates(result, decision)
@@ -348,9 +369,12 @@ class Generator:
         self,
         owner_id: uuid.UUID | None,
     ) -> Node | None:
-        user = self.graph.find_visible_node(
-            USER_LEMMA, NodeType.CONCEPT, owner_id
-        )
+        user = self.graph.find_user_node(owner_id)
+        if user is None:
+            # Совместимость со старым графом: до M14 «я» был концептом.
+            user = self.graph.find_visible_node(
+                USER_LEMMA, NodeType.CONCEPT, owner_id
+            )
         if user is None:
             return None
         for edge in self.graph.get_out_edges(user.id):
@@ -371,6 +395,24 @@ class Generator:
         values: dict[str, SlotValue] = {}
         if decision.topic is not None:
             values["X"] = self._slot_from_node(decision.topic)
+        else:
+            # «Что такое снова?» — темы нет в графе, но слово из вопроса
+            # известно: незнание должно называть именно его (M14).
+            term = next(
+                (
+                    mention
+                    for mention in result.nodes
+                    if mention.features.get("definition_term") == "true"
+                ),
+                None,
+            )
+            if term is not None:
+                values["X"] = SlotValue(
+                    lemma=term.lemma,
+                    node_type=term.node_type,
+                    pos=term.pos,
+                    text=term.form,
+                )
 
         candidates = self._simple_candidates(
             Intent.ADMIT_IGNORANCE, values=values
@@ -378,7 +420,7 @@ class Generator:
 
         if decision.reason == "yes/no fact not found":
             order = ["unknown_yesno", "unknown_generic", "unknown_empty"]
-        elif decision.topic is not None:
+        elif "X" in values:
             order = ["unknown_topic", "unknown_generic", "unknown_empty"]
         else:
             order = ["unknown_generic", "unknown_empty", "unknown_yesno"]
@@ -495,9 +537,11 @@ class Generator:
                 if construction.user_only and not values["X"].is_user:
                     continue
                 pattern = construction.graph_pattern
-                if pattern.relation is not None and (
-                    pattern.relation is not statement.relation
-                ):
+                if pattern.relation is None:
+                    # Общие «Понял. Записал.» не должны перебивать
+                    # конкретную конструкцию факта (M14).
+                    continue
+                if pattern.relation is not statement.relation:
                     continue
                 if pattern.relation is not None and not pattern.is_forward:
                     continue
@@ -721,6 +765,7 @@ class Generator:
         else:
             order = [
                 RelationType.IS_A,
+                RelationType.SYNONYM,
                 RelationType.HAS_PROPERTY,
                 RelationType.PART_OF,
                 RelationType.RELATED_TO,
@@ -1132,7 +1177,10 @@ class Generator:
         if value.text is not None:
             return value.text
 
-        if value.is_user and value.node_type is NodeType.CONCEPT:
+        if value.is_user and value.node_type in {
+            NodeType.CONCEPT,
+            NodeType.USER,
+        }:
             return _USER_PRONOUNS.get(case, "ты")
 
         if value.node_type is NodeType.PROPERTY or spec.pos == "adjective":
@@ -1192,9 +1240,11 @@ class Generator:
         if not text or len(text) > 300:
             return False
 
-        if context.last_response and _normalize_text(
-            text
-        ) == _normalize_text(context.last_response):
+        if (
+            context.last_response
+            and _normalize_text(text) == _normalize_text(context.last_response)
+            and candidate.construction.id != "clarify_word_definition"
+        ):
             return False
 
         if (

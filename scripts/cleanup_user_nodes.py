@@ -49,21 +49,30 @@ def main(argv: list[str] | None = None) -> int:
             users = [user]
 
         for user in users:
+            loaded = storage.load_all_nodes(user.id, include_global=True)
             nodes = [
+                node for node in loaded if node.node_type.value == "user"
+            ]
+            clones = [
                 node
-                for node in storage.load_all_nodes(
-                    user.id, include_global=True
+                for node in loaded
+                if node.node_type.value == "concept"
+                and (
+                    node.name.casefold() == "пользователь"
+                    or node.name.casefold().startswith("пользователь ")
                 )
-                if node.node_type.value == "user"
             ]
             print(
-                f"{user.name}: USER-узлов {len(nodes)} "
+                f"{user.name}: USER-узлов {len(nodes)}, "
+                f"старых концептов «пользователь» {len(clones)} "
                 f"(канонический {user.node_name!r})"
             )
             if args.dry_run:
                 for node in nodes:
                     if node.name != user.node_name:
                         print(f"  будет удалён дубль {node.name!r}")
+                for node in clones:
+                    print(f"  будет слит концепт {node.name!r}")
                 continue
             removed = directory.cleanup_user_nodes(user)
             print(f"  удалено дублей: {removed}")

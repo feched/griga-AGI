@@ -52,7 +52,12 @@ def test_second_person_maps_to_self_node(parser):
 def test_first_person_still_maps_to_user(parser):
     result = parser.parse("Я люблю кофе.")
 
-    assert "пользователь" in result.concept_names()
+    user_mentions = [
+        mention
+        for mention in result.nodes
+        if mention.node_type is NodeType.USER
+    ]
+    assert [mention.lemma for mention in user_mentions] == ["пользователь"]
     assert all(
         mention.node_type is not NodeType.SELF
         for mention in result.nodes
@@ -130,7 +135,7 @@ def test_event_turn_is_acknowledged_as_story(graph):
 
     event = graph.find_node("проснулся", NodeType.EVENT)
     assert event is not None
-    user = graph.find_node("пользователь", NodeType.CONCEPT)
+    user = graph.find_node("пользователь", NodeType.USER)
     assert user is not None
     assert graph.find_edge(user.id, event.id, RelationType.RELATED_TO)
 

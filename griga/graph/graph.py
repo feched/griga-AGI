@@ -130,6 +130,36 @@ class KnowledgeGraph:
             node = self.find_node(name, node_type, None)
         return node
 
+    def find_user_node(self, owner_id: uuid.UUID | None = None) -> Node | None:
+        """Центр личного подграфа: узел типа ``user`` (M14).
+
+        Имя такого узла может быть «пользователь» или
+        «пользователь <имя>», поэтому ищем по типу и владельцу, а не по
+        точному имени. Канонический «пользователь» приоритетнее.
+        """
+        target = owner_id if owner_id is not None else self.owner_id
+        candidates = [
+            node
+            for node in self.nodes.values()
+            if node.node_type is NodeType.USER and node.owner_id == target
+        ]
+        if not candidates and target is not None:
+            candidates = [
+                node
+                for node in self.nodes.values()
+                if node.node_type is NodeType.USER and node.owner_id is None
+            ]
+        if not candidates:
+            return None
+        return min(
+            candidates,
+            key=lambda node: (
+                node.name.strip().casefold() != "пользователь",
+                len(node.name),
+                node.name,
+            ),
+        )
+
     def find_edge(
         self,
         source_id: uuid.UUID,

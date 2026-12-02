@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
-from griga.graph.node import Node
+from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
     Mention,
@@ -137,7 +137,12 @@ def _ensure_node(
     source: str | None = None,
 ) -> tuple[Node | None, bool]:
     description = mention.features.get("description")
-    existing = graph.find_node(mention.lemma, mention.node_type, owner_id)
+    if mention.node_type is NodeType.USER:
+        # «Я» — это центр личного подграфа, а не отдельный концепт
+        # «пользователь» (M14). Имя USER-узла может быть составным.
+        existing = graph.find_user_node(owner_id)
+    else:
+        existing = graph.find_node(mention.lemma, mention.node_type, owner_id)
     if existing is not None:
         if description and not existing.metadata.get("description"):
             existing.metadata["description"] = description

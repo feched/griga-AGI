@@ -79,7 +79,10 @@ def answer_topic(topic: Node | None, subject: Node | None) -> Node | None:
     """
     if topic is not None and topic.node_type is not NodeType.SELF:
         return topic
-    if subject is not None and subject.node_type is NodeType.CONCEPT:
+    if subject is not None and subject.node_type in {
+        NodeType.CONCEPT,
+        NodeType.USER,
+    }:
         return subject
     return None
 
@@ -187,7 +190,8 @@ def definition_edges(
     definitional = [
         edge
         for edge in out
-        if edge.relation_type in {RelationType.IS_A, RelationType.PART_OF}
+        if edge.relation_type
+        in {RelationType.IS_A, RelationType.SYNONYM, RelationType.PART_OF}
     ]
     if definitional:
         return definitional
@@ -391,7 +395,7 @@ def choose_intent(
                     return IntentDecision(
                         Intent.ADMIT_IGNORANCE,
                         confidence=0.0,
-                        topic=answer_topic(topic, subject),
+                        topic=answer_topic(None, subject),
                         reason="open question fact not found",
                     )
                 best = max(edge.weight for edge in edges)
@@ -403,7 +407,7 @@ def choose_intent(
                 return IntentDecision(
                     intent,
                     confidence=best,
-                    topic=answer_topic(topic, subject),
+                    topic=answer_topic(None, subject),
                     reason="open question fact found",
                 )
             edge = None

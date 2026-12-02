@@ -92,6 +92,28 @@
       "weight": 1.0
     },
     {
+      "id": "answer_synonym",
+      "intent": "ответить_прямо",
+      "template": "{X} — то же самое, что {Y}.",
+      "graph_pattern": {"relation": "synonym_of", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "answer_synonym_reverse",
+      "intent": "ответить_прямо",
+      "template": "В том же смысле: {X} и {Y}.",
+      "graph_pattern": {"relation": "synonym_of", "direction": "reverse"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 0.9
+    },
+    {
       "id": "answer_property",
       "intent": "ответить_прямо",
       "template": "{X} — {Y}.",
@@ -183,6 +205,18 @@
       "intent": "ответить_прямо",
       "template": "Да, {X} — это {Y}.",
       "graph_pattern": {"relation": "is_a", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.3,
+      "yes_no": true
+    },
+    {
+      "id": "yes_synonym",
+      "intent": "ответить_прямо",
+      "template": "Да, {X} и {Y} — одно и то же.",
+      "graph_pattern": {"relation": "synonym_of", "direction": "forward"},
       "slots": {
         "X": {"pos": "noun", "case": "nominative"},
         "Y": {"pos": "noun", "case": "nominative"}
@@ -465,6 +499,14 @@
       "weight": 1.0
     },
     {
+      "id": "clarify_word_definition",
+      "intent": "уточнить",
+      "template": "Похоже, ты объясняешь слово. Я пока понимаю только факты о мире: такое объяснение записать не могу.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.1
+    },
+    {
       "id": "clarify_rephrase",
       "intent": "уточнить",
       "template": "Я не совсем понял. Можешь переформулировать?",
@@ -527,6 +569,28 @@
         "Y": {"pos": "adjective", "case": "nominative", "agree_with": "X"}
       },
       "weight": 1.0
+    },
+    {
+      "id": "ack_synonym",
+      "intent": "запомнить_факт",
+      "template": "Понял: {X} — то же самое, что {Y}.",
+      "graph_pattern": {"relation": "synonym_of", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "ack_synonym_alt",
+      "intent": "запомнить_факт",
+      "template": "Записал синоним: {X} и {Y}.",
+      "graph_pattern": {"relation": "synonym_of", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 0.95
     },
     {
       "id": "ack_part",

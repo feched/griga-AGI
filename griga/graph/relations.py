@@ -14,6 +14,8 @@ class RelationType(str, Enum):
     PART_OF = "part_of"
     HAS_PROPERTY = "has_property"
     RELATED_TO = "related_to"
+    # «Снова — это заново»: два слова одной части речи (M14).
+    SYNONYM = "synonym_of"
 
     @property
     def label_ru(self) -> str:
@@ -25,6 +27,7 @@ _LABELS_RU: dict[RelationType, str] = {
     RelationType.PART_OF: "часть",
     RelationType.HAS_PROPERTY: "свойство",
     RelationType.RELATED_TO: "связано_с",
+    RelationType.SYNONYM: "синоним",
 }
 
 BASE_RELATION_TYPES = frozenset(RelationType)

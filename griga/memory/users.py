@@ -95,51 +95,89 @@ class UserDirectory:
         self.cleanup_user_nodes(user)
 
     def cleanup_user_nodes(self, user: User | None = None) -> int:
-        """Оставляет один USER-узел на владельца, лишние сливает (M13).
+        """Оставляет один USER-узел на владельца, лишние сливает (M13/M14).
 
-        Возвращает число удалённых узлов. Рёбра дубля переносятся на
-        канонический узел, если не превращаются в петлю или дубль.
+        Сливаются не только дубли USER, но и старые личные концепты
+        ``пользователь``: до M14 «я» создавало концепт рядом с узлом-
+        владельцем, и факты висели на нём. Рёбра переносятся на
+        канонический USER-узел, если не превращаются в петлю или дубль.
+
+        Возвращает число удалённых узлов.
         """
         if user is not None:
-            nodes = [
-                node
-                for node in self.storage.load_all_nodes(
-                    user.id, include_global=True
-                )
-                if node.node_type is NodeType.USER
-            ]
+            loaded = self.storage.load_all_nodes(
+                user.id, include_global=True
+            )
             names = {user.id: user.node_name, None: DEFAULT_USER_NAME}
         else:
-            nodes = [
-                node
-                for node in self.storage.load_all_nodes(None)
-                if node.node_type is NodeType.USER
-            ]
+            loaded = self.storage.load_all_nodes(None)
             names = {
                 item.id: item.node_name for item in self.list_users()
             }
             names[None] = DEFAULT_USER_NAME
 
-        groups: dict[uuid.UUID | None, list[Node]] = {}
-        for node in nodes:
-            groups.setdefault(node.owner_id, []).append(node)
+        user_nodes: dict[uuid.UUID | None, list[Node]] = {}
+        clones: dict[uuid.UUID | None, list[Node]] = {}
+        for node in loaded:
+            if node.node_type is NodeType.USER:
+                user_nodes.setdefault(node.owner_id, []).append(node)
+            elif self._is_user_clone(node, names.get(node.owner_id)):
+                clones.setdefault(node.owner_id, []).append(node)
 
         removed = 0
-        for owner_id, group in groups.items():
+        owners = set(user_nodes) | set(clones)
+        for owner_id in sorted(
+            owners, key=lambda item: (item is not None, str(item))
+        ):
             expected = names.get(owner_id, DEFAULT_USER_NAME)
+            group = user_nodes.get(owner_id, [])
             canonical = next(
                 (node for node in group if node.name == expected), None
             )
-            if canonical is None:
+            if canonical is None and group:
                 canonical = group[0]
                 if canonical.name != expected:
                     canonical.name = expected
                     self.storage.save_node(canonical)
-            duplicates = [node for node in group if node.id != canonical.id]
+            if canonical is None:
+                canonical = self._create_user_node(owner_id, expected)
+
+            duplicates = [
+                node for node in group if node.id != canonical.id
+            ]
+            duplicates.extend(clones.get(owner_id, []))
             for duplicate in duplicates:
+                if duplicate.id == canonical.id:
+                    continue
                 self._merge_node(duplicate, canonical)
                 removed += 1
         return removed
+
+    @staticmethod
+    def _is_user_clone(node: Node, expected: str | None) -> bool:
+        """Старый личный концепт «пользователь» (M14)."""
+        if node.node_type is not NodeType.CONCEPT:
+            return False
+        name = node.name.strip().casefold()
+        if name == DEFAULT_USER_NAME:
+            return True
+        if name.startswith(f"{DEFAULT_USER_NAME} "):
+            return True
+        return bool(expected) and name == expected.strip().casefold()
+
+    def _create_user_node(
+        self,
+        owner_id: uuid.UUID | None,
+        name: str,
+    ) -> Node:
+        node = Node(
+            name=name,
+            node_type=NodeType.USER,
+            owner_id=owner_id,
+            metadata={"user_id": str(owner_id or ""), "user_name": name},
+        )
+        node.id = self.storage.save_node(node)
+        return node
 
     def _merge_node(self, duplicate: Node, canonical: Node) -> None:
         """Переносит рёбра дубля на канонический узел и удаляет дубль."""

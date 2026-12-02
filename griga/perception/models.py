@@ -130,6 +130,11 @@ class ParseError:
     def is_unknown_word(self) -> bool:
         return self.reason == "unknown_word"
 
+    @property
+    def is_definition_unparsed(self) -> bool:
+        """Фраза похожа на объяснение слова, но факта из неё не вышло."""
+        return self.reason == "definition_unparsed"
+
 
 @dataclass(frozen=True)
 class Markers:
@@ -149,6 +154,9 @@ class Markers:
     narrative_start: bool = False
     # «Что конкретно тебе не понятно?» — вопрос о непонимании.
     explain_failure: bool = False
+    # «Снова — это заново», «Забыть — перестать помнить»: реплика
+    # объясняет слово, а не сообщает факт о мире (M14).
+    word_definition: bool = False
 
     @property
     def is_greeting(self) -> bool:
