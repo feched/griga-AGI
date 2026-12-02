@@ -507,6 +507,14 @@
       "weight": 0.1
     },
     {
+      "id": "clarify_definition_unclear",
+      "intent": "уточнить",
+      "template": "Не понял, о каком слове речь. Спроси «что такое X?» или назови слово.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.9
+    },
+    {
       "id": "clarify_rephrase",
       "intent": "уточнить",
       "template": "Я не совсем понял. Можешь переформулировать?",
@@ -744,6 +752,22 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 0.9
+    },
+    {
+      "id": "answer_belief",
+      "intent": "ответить_прямо",
+      "template": "Я не оперирую верой, я оперирую фактами. Спроси о том, что записано в графе.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.6
+    },
+    {
+      "id": "answer_belief_alt",
+      "intent": "ответить_прямо",
+      "template": "У меня нет веры или мнения — только факты из графа. Могу проверить связь, если она есть.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.5
     },
     {
       "id": "ack_event_object_time",

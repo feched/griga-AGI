@@ -135,6 +135,11 @@ class ParseError:
         """Фраза похожа на объяснение слова, но факта из неё не вышло."""
         return self.reason == "definition_unparsed"
 
+    @property
+    def is_definition_unclear(self) -> bool:
+        """«Что значит…» без понятного слова-термина (M15)."""
+        return self.reason == "definition_unclear"
+
 
 @dataclass(frozen=True)
 class Markers:
@@ -157,6 +162,9 @@ class Markers:
     # «Снова — это заново», «Забыть — перестать помнить»: реплика
     # объясняет слово, а не сообщает факт о мире (M14).
     word_definition: bool = False
+    # «Ты в это веришь?», «Что ты думаешь?» — вопрос о мнении, а не
+    # справка о Грише (M15).
+    belief: bool = False
 
     @property
     def is_greeting(self) -> bool:

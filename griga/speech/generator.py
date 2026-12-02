@@ -271,10 +271,28 @@ class Generator:
                         != "clarify_word_definition"
                     ]
                     return preferred + rest
+            if error is not None and error.is_definition_unclear:
+                preferred = [
+                    candidate
+                    for candidate in candidates
+                    if candidate.construction.id
+                    == "clarify_definition_unclear"
+                ]
+                if preferred:
+                    rest = [
+                        candidate
+                        for candidate in candidates
+                        if candidate.construction.id
+                        != "clarify_definition_unclear"
+                    ]
+                    return preferred + rest
             return candidates
 
         if decision.intent is Intent.ADMIT_IGNORANCE:
             return self._ignorance_candidates(result, decision)
+
+        if decision.reason == "belief question":
+            return self._simple_candidates(Intent.ANSWER_DIRECTLY)
 
         if decision.intent in {
             Intent.ANSWER_DIRECTLY,
@@ -1254,10 +1272,14 @@ class Generator:
             return False
 
         # Адекватность: ответ на вопрос обязан содержать тему вопроса.
+        # Исключение — вопрос о вере/мнении: ответ говорит о самом Грише
+        # и не опирается на узел графа (M15).
         if decision.intent in {
             Intent.ANSWER_DIRECTLY,
             Intent.ANSWER_WITH_HEDGE,
         }:
+            if decision.reason == "belief question":
+                return True
             if decision.topic is None:
                 return False
             if decision.topic.id not in candidate.used_node_ids:

@@ -303,6 +303,17 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # «Что значит…» без понятного слова-термина — не yes/no и не
+        # справка о Грише, а просьба уточнить (M15).
+        if (
+            markers.definition
+            and result.error is not None
+            and result.error.is_definition_unclear
+        ):
+            return IntentDecision(
+                Intent.CLARIFY, reason="definition unclear"
+            )
+
         # «Что такое ты?» — вопрос о самом Грише, а не о неизвестном
         # концепте (M13). Срабатывает только когда других концептов нет.
         if (
@@ -353,6 +364,15 @@ def choose_intent(
                 confidence=best,
                 topic=topic,
                 reason="definition found",
+            )
+
+        # «Ты в это веришь?», «Что ты думаешь?» — вопрос о мнении.
+        # Это не повод выдавать справку «Я Гриша…» (M15).
+        if markers.belief and not topical_concepts(result):
+            return IntentDecision(
+                Intent.ANSWER_DIRECTLY,
+                confidence=0.8,
+                reason="belief question",
             )
 
         # «Что тебе рассказать?», «что ты хочешь, чтобы я рассказал?» —

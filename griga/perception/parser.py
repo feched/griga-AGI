@@ -194,6 +194,39 @@ _DEFINITION_CUE_RE = re.compile(
     r"\bчто\s+такое\s+(?P<term>[^?!.,;:]+)",
     re.IGNORECASE,
 )
+# «Что значит X?», «Что означает X?» — мета-вопрос об определении (M15).
+_META_DEFINITION_RE = re.compile(
+    r"^\s*что\s+(?P<verb>[А-Яа-яЁёA-Za-z]+)\b(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_META_MEANING_LEMMAS = frozenset(
+    {"значить", "означать", "обозначать", "понимать"}
+)
+# pymorphy2 не всегда приводит «значит» к инфинитиву (видит союз),
+# поэтому проверяем и поверхностную форму.
+_META_MEANING_FORMS = frozenset(
+    {"значит", "означает", "обозначает", "понимает", "понимать"}
+)
+_META_MEANING_SENTENCE_RE = re.compile(
+    r"^\s*(?:(?:слово|термин|понятие|выражение|лексема)\s+)?"
+    r"(?P<subject>[^,;:]+?)\s+"
+    r"(?:обозначает|означает|значит)\s+"
+    r"(?P<object>[^,;:.!?]+?)\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+# Вопросы о мнении/вере — не справка о Грише (M15).
+_BELIEF_LEMMAS = frozenset(
+    {"верить", "думать", "считать", "чувствовать", "полагать", "надеяться"}
+)
+# Слова-обёртки, за которыми стоит настоящий термин: «слово опять…».
+_META_WORD_LEMMAS = frozenset(
+    {"слово", "термин", "понятие", "выражение", "лексема"}
+)
+# Части речи, которые могут быть термином в мета-вопросе.
+_META_TERM_POS = frozenset(
+    {"NOUN", "PROPN", "ADJF", "ADJS", "ADVB", "ADV"}
+)
+_NOMINAL_POS = frozenset({"NOUN", "PROPN"})
 # Начало объяснения слова: «X это …», «X — это …». Нужно именно начало,
 # потому что дальше может идти пример через запятую (M14).
 _DEFINITION_HEAD_RE = re.compile(
@@ -213,6 +246,19 @@ _DEFINITION_CONTINUATION_RE = re.compile(
 )
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
+# «…, а …», «…, и …», «…, но …»: сочинительная связь. UDPipe может
+# отдать её как conj, parataxis или cc, поэтому делим по союзу и
+# разбираем каждую часть отдельно (M15).
+_COORDINATION_SPLIT_RE = re.compile(
+    r"\s*,\s*(?:а|и|но|или)\s+", re.IGNORECASE
+)
+# «X это Y и Z это W» без запятой: делим, только если обе части
+# содержат связку «это». Так «я люблю кофе и чай» и «Саша живёт в
+# Москве и работает в школе» остаются одним предложением (M15).
+_COPULAR_COORDINATION_RE = re.compile(
+    r"^(?P<left>.+?\bэто\b.+?)\s+и\s+(?P<right>.+?\bэто\b.+?)$",
+    re.IGNORECASE,
+)
 _TERMINAL_RE = re.compile(r"[\s.!?…\"'»)]+$")
 
 # «Нет, …» / «Не, …» в начале реплики — маркер коррекции, а не отрицание
@@ -380,6 +426,33 @@ def _split_sentences(text: str) -> tuple[str, ...]:
     return tuple(part for part in parts if part)
 
 
+def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
+    """Делит предложения по сочинительным союзам (M15).
+
+    Это модель-независимый аналог обхода ``conj``: «снова это опять, а
+    опять это повторение» → два самостоятельных факта. Союз «и» без
+    запятой делится только для двух связочных клауз, чтобы не рвать
+    обычные перечисления и глагольные ряды.
+    """
+    parts: list[str] = []
+    for sentence in sentences:
+        for part in _COORDINATION_SPLIT_RE.split(sentence):
+            part = part.strip()
+            if not part:
+                continue
+            match = _COPULAR_COORDINATION_RE.match(part)
+            if match is None:
+                parts.append(part)
+                continue
+            left = match.group("left").strip()
+            right = match.group("right").strip()
+            if left and right:
+                parts.extend([left, right])
+            else:
+                parts.append(part)
+    return tuple(parts)
+
+
 def _has_negation(sentence: str) -> bool:
     return bool(_NEGATION_RE.search(" " + sentence + " "))
 
@@ -427,6 +500,11 @@ class PerceptionParser:
             else None
         )
         markers = self._build_markers(normalized, sentences, first_tree)
+        # Сочинительные части разбираем как отдельные предложения: так
+        # «X — это Y, а Y — это Z» даёт два факта, даже если UDPipe
+        # пометил связь как parataxis/cc, а не conj (M15).
+        clauses = _split_coordinated(sentences)
+        reuse_first_tree = clauses == sentences
 
         mentions: list[Mention] = []
         statements: list[Statement] = []
@@ -435,7 +513,7 @@ class PerceptionParser:
         # («Это значит…») тоже не факты о мире (M14).
         definition_context = False
 
-        for index, sentence in enumerate(sentences):
+        for index, sentence in enumerate(clauses):
             is_question = sentence.rstrip().endswith("?")
             is_definition = self._is_word_definition(sentence)
             is_continuation = definition_context and (
@@ -469,7 +547,7 @@ class PerceptionParser:
                     statements.extend(dash_statements)
                 continue
 
-            if index == 0 and first_tree is not None:
+            if index == 0 and first_tree is not None and reuse_first_tree:
                 tree = first_tree
             else:
                 tree = (
@@ -496,9 +574,14 @@ class PerceptionParser:
                 sentence_statements = []
                 sentence_events = []
 
-            copula_mentions, copula_statements = self._parse_copula(
-                sentence, markers, is_question
-            )
+            copula_mentions: list[Mention] = []
+            copula_statements: list[Statement] = []
+            # «Слово X значит Y» уже разобрано как мета-факт; обычная
+            # связка не должна добавлять второй факт про «слово» (M15).
+            if _META_MEANING_SENTENCE_RE.match(sentence) is None:
+                copula_mentions, copula_statements = self._parse_copula(
+                    sentence, markers, is_question
+                )
             if not copula_statements and "," in sentence:
                 # «Близки, но не совсем, день это промежуток времени»:
                 # вводная часть перед последней запятой — не факт.
@@ -517,6 +600,12 @@ class PerceptionParser:
                     )
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
+            if is_question and markers.definition:
+                # Мета-вопрос «что значит…» не должен порождать факт
+                # «пользователь съел яблоко» (M15).
+                sentence_statements = []
+                copula_statements = []
+                sentence_events = []
             if not intent_only:
                 statements.extend(sentence_statements)
                 statements.extend(copula_statements)
@@ -571,9 +660,17 @@ class PerceptionParser:
         has_negation = _has_negation(text)
         correction = any(_CORRECTION_RE.match(sentence) for sentence in sentences)
         command = self._is_command(sentences)
+        meta_definition = self._is_meta_definition(
+            sentences[0] if sentences else text
+        )
         definition = any(
             _DEFINITION_RE.match(sentence) for sentence in sentences
         )
+        # «Что значит X?» — вопрос об определении, даже если слова
+        # идут без «такое» (M15).
+        if meta_definition:
+            definition = True
+            is_question = True
         # «Давай разберём, что такое снова» — это просьба объяснить слово,
         # а не команда что-то сделать. Иначе Гриша отвечает отказом от
         # действий вместо честной границы знания (M14).
@@ -592,6 +689,10 @@ class PerceptionParser:
         )
         word_definition = any(
             self._is_word_definition(sentence) for sentence in sentences
+        )
+        belief = any(
+            self.morph.normal_form(word) in _BELIEF_LEMMAS
+            for word in words
         )
 
         if greeting is not None:
@@ -621,6 +722,7 @@ class PerceptionParser:
             narrative_start=narrative_start,
             explain_failure=explain_failure,
             word_definition=word_definition,
+            belief=belief,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -729,6 +831,17 @@ class PerceptionParser:
         """Предложение продолжает объяснение слова («Это значит…»)."""
         return bool(_DEFINITION_CONTINUATION_RE.match(sentence))
 
+    def _is_meta_definition(self, sentence: str) -> bool:
+        """«Что значит X?» / «Что означает X?» — вопрос об определении."""
+        match = _META_DEFINITION_RE.match(sentence.strip())
+        if match is None:
+            return False
+        word = normalize_word(match.group("verb"))
+        return (
+            word in _META_MEANING_FORMS
+            or self.morph.normal_form(word) in _META_MEANING_LEMMAS
+        )
+
     def _parse_error(
         self,
         raw_text: str,
@@ -743,7 +856,6 @@ class PerceptionParser:
             or markers.emotion is not None
             or markers.speech_act is SpeechAct.COMMAND
             or markers.speech_act is SpeechAct.UNKNOWN
-            or markers.definition
             or markers.narrative_start
             or markers.explain_failure
         ):
@@ -754,6 +866,18 @@ class PerceptionParser:
             return ParseError(
                 reason="definition_unparsed", raw_text=raw_text
             )
+
+        if markers.definition:
+            # «Что значит…» без распознаваемого слова-термина: честно
+            # просим уточнить, о каком слове речь (M15).
+            if not any(
+                self._definition_term(sentence)
+                for sentence in _split_sentences(raw_text)
+            ):
+                return ParseError(
+                    reason="definition_unclear", raw_text=raw_text
+                )
+            return None
 
         for word in _WORD_RE.findall(raw_text):
             if self.morph.word_is_known(word):
@@ -1272,6 +1396,21 @@ class PerceptionParser:
                     statements.append(name_statement)
                 continue
 
+            # «Слово опять обозначает повторение»: мета-глагол говорит
+            # о слове, а не о мире. Субъект — само слово, связь is_a
+            # (M15).
+            meta_statement = self._meta_meaning_statement(
+                verb,
+                tree,
+                markers,
+                is_question,
+                sentence,
+                polarity,
+            )
+            if meta_statement is not None:
+                statements.append(meta_statement)
+                continue
+
             subject = self._subject_mention(tree.subject_of(verb))
             if subject is None:
                 subject = self._inherited_subject(verb, tree)
@@ -1742,11 +1881,12 @@ class PerceptionParser:
         markers: Markers,
         is_question: bool,
     ) -> tuple[list[Mention], list[Statement]]:
-        """«X это Y», где X и Y — наречия/прилагательные → synonym_of.
+        """«X это Y» для не-глагольных пар → synonym_of.
 
         Правило структурное: по одному слову с каждой стороны, обе части
-        речи входят в ``_SYNONYM_POS``. Существительные сюда не попадают —
-        для них остаётся ``is_a``.
+        не являются глаголами. Существительное + существительное — это
+        обычное ``is_a``, его разбирают ``_parse_copula``/``_parse_dash``.
+        Смешанная пара («опять — повторение») — синоним (M15).
         """
         left_words = [
             word
@@ -1764,7 +1904,23 @@ class PerceptionParser:
         left_form, right_form = left_words[0], right_words[0]
         left_pos = self.morph.pos(left_form)
         right_pos = self.morph.pos(right_form)
-        if left_pos not in _SYNONYM_POS or right_pos not in _SYNONYM_POS:
+        # Глаголы — не синонимы: «Забыть — перестать помнить» это
+        # объяснение, а не synonym_of (M14).
+        if left_pos in {"VERB", "INFN"} or right_pos in {"VERB", "INFN"}:
+            return [], []
+        # Два существительных — обычное is_a («Трава — это растение»),
+        # его разбирает _parse_copula/_parse_dash.
+        if left_pos in _NOMINAL_POS and right_pos in _NOMINAL_POS:
+            return [], []
+        if (
+            left_pos not in _SYNONYM_POS
+            and left_pos not in _NOMINAL_POS
+        ):
+            return [], []
+        if (
+            right_pos not in _SYNONYM_POS
+            and right_pos not in _NOMINAL_POS
+        ):
             return [], []
 
         subject = self._synonym_mention(left_form, left_pos)
@@ -1783,6 +1939,119 @@ class PerceptionParser:
             sentence=sentence,
         )
         return [subject, obj], [statement]
+
+    # --- мета-глаголы: «X обозначает Y» (M15) --------------------------
+
+    def _meta_meaning_statement(
+        self,
+        verb: SyntaxToken,
+        tree: SyntaxTree,
+        markers: Markers,
+        is_question: bool,
+        sentence: str,
+        polarity: Polarity,
+    ) -> Statement | None:
+        """«Слово опять обозначает повторение» → опять is_a повторение.
+
+        Если подлежащее — служебное «слово/термин/понятие», настоящий
+        субъект берём из его приложения или из зависимого наречия.
+        """
+        lemma = self.morph.normal_form(verb.form)
+        if (
+            normalize_word(verb.form) not in _META_MEANING_FORMS
+            and lemma not in _META_MEANING_LEMMAS
+        ):
+            return None
+
+        object_token = tree.object_of(verb)
+        if object_token is None:
+            objects = tree.objects_of(verb)
+            object_token = objects[0] if objects else None
+        if object_token is None or not object_token.is_noun:
+            return None
+
+        subject_token = tree.subject_of(verb)
+        if subject_token is None:
+            # «опять обозначает повторение»: UDPipe видит наречие как
+            # advmod, а не nsubj; субъект всё равно стоит перед глаголом.
+            subject_token = next(
+                (
+                    child
+                    for child in verb.children
+                    if child.deprel
+                    in {"advmod", "nsubj", "nsubj:pass", "nmod"}
+                    and child is not object_token
+                ),
+                None,
+            )
+        if subject_token is None:
+            return None
+
+        actual: SyntaxToken | None = None
+        if subject_token.lemma in _META_WORD_LEMMAS:
+            actual = next(
+                (
+                    child
+                    for child in subject_token.children
+                    if child.deprel in {"appos", "nmod", "amod"}
+                ),
+                None,
+            )
+            if actual is None:
+                actual = next(
+                    (
+                        child
+                        for child in verb.children
+                        if child.deprel in {"appos", "advmod"}
+                        and child is not subject_token
+                        and child is not object_token
+                    ),
+                    None,
+                )
+        else:
+            actual = subject_token
+
+        if actual is None:
+            return None
+
+        subject = self._text_mention(actual.form)
+        if subject is None:
+            return None
+        obj = self._mention(object_token)
+        if obj is None:
+            return None
+
+        return self._statement(
+            subject,
+            RelationType.IS_A,
+            obj,
+            "это",
+            polarity=polarity,
+            is_question=is_question,
+            sentence=sentence,
+        )
+
+    def _text_mention(self, text: str) -> Mention | None:
+        """Упоминание из короткого текста: слово, наречие или термин."""
+        words = [
+            word
+            for word in _WORD_RE.findall(text)
+            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+        ]
+        if not words:
+            return None
+        if len(words) == 1:
+            word = words[0]
+            pos = self.morph.pos(word)
+            mention = self._mention_from_form(word, pos)
+            if mention is None and pos in _SYNONYM_POS:
+                mention = self._synonym_mention(word, pos)
+            return mention
+        merged = self._merge_terms(self._phrase_mentions(text))
+        return next(
+            (item for item in merged if item.is_concept),
+            next(iter(merged), None),
+        )
 
     # --- эвристический fallback (UDPipe недоступен) --------------------
 
@@ -1822,6 +2091,30 @@ class PerceptionParser:
         # (DEBT-211): прилагательное входит в термин.
         if is_question and markers.definition:
             return mentions, [], []
+
+        # «Слово опять обозначает повторение» — модель-независимый
+        # аналог обработки мета-глагола (M15).
+        meta = _META_MEANING_SENTENCE_RE.match(sentence)
+        if meta is not None:
+            subject = self._text_mention(meta.group("subject"))
+            obj = self._text_mention(meta.group("object"))
+            if subject is not None and obj is not None:
+                mentions.extend([subject, obj])
+                return (
+                    mentions,
+                    [
+                        self._statement(
+                            subject,
+                            RelationType.IS_A,
+                            obj,
+                            "это",
+                            polarity=polarity,
+                            is_question=is_question,
+                            sentence=sentence,
+                        )
+                    ],
+                    [],
+                )
 
         # Именную связку «X это Y» разбирает _parse_copula. Эвристика
         # не должна добавлять второй, неверный факт (M12 фаза 5):
@@ -2110,29 +2403,52 @@ class PerceptionParser:
         чтобы честно ответить «не знаю, что такое X», а не терять тему.
         """
         match = _DEFINITION_RE.match(sentence.strip())
-        if match is None and (
-            sentence.rstrip().endswith("?")
-            or self._is_command((sentence,))
-        ):
-            match = _DEFINITION_CUE_RE.search(sentence)
-        if match is None:
+        term_text: str | None = None
+        if match is not None:
+            term_text = match.group("term")
+        else:
+            meta = _META_DEFINITION_RE.match(sentence.strip())
+            if meta is not None:
+                verb_word = normalize_word(meta.group("verb"))
+                if (
+                    verb_word in _META_MEANING_FORMS
+                    or self.morph.normal_form(verb_word)
+                    in _META_MEANING_LEMMAS
+                ):
+                    rest = meta.group("rest").strip(" ?!.,;:")
+                    rest_words = _WORD_RE.findall(rest)
+                    if rest_words and all(
+                        self.morph.pos(word) in _META_TERM_POS
+                        for word in rest_words
+                    ):
+                        term_text = rest
+            if term_text is None and (
+                sentence.rstrip().endswith("?")
+                or self._is_command((sentence,))
+            ):
+                cue = _DEFINITION_CUE_RE.search(sentence)
+                if cue is not None:
+                    term_text = cue.group("term")
+        if term_text is None:
             return None
-        term_text = match.group("term")
         words = _WORD_RE.findall(term_text)
         if not words:
             return None
 
         merged = self._merge_terms(self._phrase_mentions(term_text))
+        termish = (NodeType.CONCEPT, NodeType.SELF, NodeType.USER)
         term = next(
             (
                 item
                 for item in merged
-                if item.is_concept and " " in item.lemma
+                if item.node_type in termish and " " in item.lemma
             ),
             None,
         )
         if term is None:
-            term = next((item for item in merged if item.is_concept), None)
+            term = next(
+                (item for item in merged if item.node_type in termish), None
+            )
         if term is None and len(words) == 1:
             word = words[0]
             pos = self.morph.pos(word)
