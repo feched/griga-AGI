@@ -188,6 +188,12 @@ _DEFINITION_RE = re.compile(
     r"^\s*что\s+такое\s+(?P<term>[^?!.]+?)\s*[?!.]?\s*$",
     re.IGNORECASE,
 )
+# «Давай разберём, что такое X»: просьба объяснить слово может быть
+# встроена в предложение, а не стоять в начале (M14).
+_DEFINITION_CUE_RE = re.compile(
+    r"\bчто\s+такое\s+(?P<term>[^?!.,;:]+)",
+    re.IGNORECASE,
+)
 # Начало объяснения слова: «X это …», «X — это …». Нужно именно начало,
 # потому что дальше может идти пример через запятую (M14).
 _DEFINITION_HEAD_RE = re.compile(
@@ -564,9 +570,20 @@ class PerceptionParser:
         modality = next((w for w in words if w in _UNCERTAINTY_WORDS), None)
         has_negation = _has_negation(text)
         correction = any(_CORRECTION_RE.match(sentence) for sentence in sentences)
+        command = self._is_command(sentences)
         definition = any(
             _DEFINITION_RE.match(sentence) for sentence in sentences
         )
+        # «Давай разберём, что такое снова» — это просьба объяснить слово,
+        # а не команда что-то сделать. Иначе Гриша отвечает отказом от
+        # действий вместо честной границы знания (M14).
+        if not definition and command:
+            definition = any(
+                _DEFINITION_CUE_RE.search(sentence)
+                for sentence in sentences
+            )
+            if definition:
+                is_question = True
         narrative_start = self._is_narrative_start(
             sentences[0] if sentences else text, tree
         )
@@ -583,7 +600,7 @@ class PerceptionParser:
             speech_act = SpeechAct.QUESTION
         elif emotion is not None:
             speech_act = SpeechAct.EMOTION
-        elif self._is_command(sentences):
+        elif command:
             speech_act = SpeechAct.COMMAND
         elif words:
             speech_act = SpeechAct.STATEMENT
@@ -2093,6 +2110,11 @@ class PerceptionParser:
         чтобы честно ответить «не знаю, что такое X», а не терять тему.
         """
         match = _DEFINITION_RE.match(sentence.strip())
+        if match is None and (
+            sentence.rstrip().endswith("?")
+            or self._is_command((sentence,))
+        ):
+            match = _DEFINITION_CUE_RE.search(sentence)
         if match is None:
             return None
         term_text = match.group("term")

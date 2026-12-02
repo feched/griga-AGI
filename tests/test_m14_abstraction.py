@@ -137,6 +137,27 @@ def test_unknown_definition_names_the_word(parser, graph):
     assert "наречие" in turn.response.casefold()
 
 
+def test_embedded_definition_request_is_not_a_command(parser, graph):
+    """«Давай разберём, что такое X» — просьба объяснить, а не действие."""
+    dialogue = Dialogue(graph, learning=False, parser=parser)
+
+    turn = dialogue.turn("давай с тобой разберем что такое снова")
+
+    assert turn.intent != "отказать"
+    assert turn.intent == "признать_незнание"
+    assert "снова" in turn.response.casefold()
+
+
+def test_embedded_definition_request_uses_known_synonym(parser, graph):
+    dialogue = Dialogue(graph, learning=False, parser=parser)
+    dialogue.turn("снова это заново")
+
+    turn = dialogue.turn("давай разберём, что такое снова")
+
+    assert turn.intent == "ответить_прямо"
+    assert "заново" in turn.response.casefold()
+
+
 # --- 4. один узел «пользователь» --------------------------------------
 
 
