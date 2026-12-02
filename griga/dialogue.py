@@ -22,9 +22,11 @@ from griga.perception import AppliedParse, PerceptionParser, apply_parse
 from griga.perception.models import (
     SELF_LEMMA,
     SELF_NAME,
+    EventInfo,
     ParseError,
     ParseResult,
     SpeechAct,
+    Statement,
 )
 from griga.shell.actions import Action, WRITE_FACT
 from griga.shell.shell import Anomaly, SafetyShell
@@ -90,6 +92,9 @@ class Dialogue:
         self.last_error: ParseError | None = None
         self.history: list[tuple[str, str]] = []
         self.learning_log: list[EdgeChange] = []
+        # Контекст для «о чём мы говорили?» (M16).
+        self.recent_events: list[EventInfo] = []
+        self.recent_facts: list[Statement] = []
 
     def _ensure_self_node(self) -> Node:
         """Сид-узел [Гриша]: «ты/тебе/тебя» в речи пользователя (M13)."""
@@ -136,6 +141,17 @@ class Dialogue:
             self._seed_nodes(parse),
             top_k=self.config.memory.top_k,
         )
+        # Контекст прошлых ходов для «о чём мы говорили?» (M16).
+        self.recent_events.extend(parse.events)
+        self.recent_events = self.recent_events[-6:]
+        self.recent_facts.extend(
+            statement
+            for statement in parse.statements
+            if statement.is_fact
+            and statement.subject.node_type is not NodeType.EVENT
+            and statement.object.node_type is not NodeType.EVENT
+        )
+        self.recent_facts = self.recent_facts[-6:]
         generated: GeneratedResponse = self.generator.generate(
             parse,
             memory,
@@ -146,6 +162,8 @@ class Dialogue:
                     response for _, response in self.history[-5:]
                 ),
                 last_error=self.last_error,
+                recent_events=tuple(self.recent_events),
+                recent_facts=tuple(self.recent_facts),
             ),
             owner_id=self.owner_id,
         )

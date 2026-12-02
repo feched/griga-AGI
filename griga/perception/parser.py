@@ -22,7 +22,6 @@ from griga.graph.relations import RelationType
 from griga.perception.models import (
     EVENT_LABEL,
     EVENT_OBJECT_LABEL,
-    EVENT_TIME_LABEL,
     SELF_LEMMA,
     USER_LEMMA,
     USER_NAME_LABEL,
@@ -217,6 +216,32 @@ _META_MEANING_SENTENCE_RE = re.compile(
 # Вопросы о мнении/вере — не справка о Грише (M15).
 _BELIEF_LEMMAS = frozenset(
     {"верить", "думать", "считать", "чувствовать", "полагать", "надеяться"}
+)
+# «О чём мы говорили?», «Что я рассказывал?» — просьба пересказать
+# контекст диалога, а не вопрос о факте графа (M16).
+_SUMMARY_CONTEXT_RE = re.compile(
+    r"(?:"
+    r"\bо\s+ч[её]м\b.*\b(?:говор|обсужда|рассказ)"
+    r"|\bчто\s+(?:мы|я|ты)\b.*\b(?:обсужда|рассказ|говор)"
+    r")",
+    re.IGNORECASE,
+)
+# Части речи и падежи — грамматика вне компетенции v0.1 (M16).
+_LINGUISTIC_TERMS = frozenset(
+    {
+        "глагол",
+        "наречие",
+        "прилагательное",
+        "падеж",
+        "существительное",
+        "местоимение",
+        "причастие",
+        "деепричастие",
+        "числительное",
+        "предлог",
+        "союз",
+        "частица",
+    }
 )
 # Слова-обёртки, за которыми стоит настоящий термин: «слово опять…».
 _META_WORD_LEMMAS = frozenset(
@@ -694,6 +719,12 @@ class PerceptionParser:
             self.morph.normal_form(word) in _BELIEF_LEMMAS
             for word in words
         )
+        summarize_context = bool(_SUMMARY_CONTEXT_RE.search(lowered))
+        linguistic_limit = bool(is_question or definition) and any(
+            normalize_word(word) in _LINGUISTIC_TERMS
+            or self.morph.normal_form(word) in _LINGUISTIC_TERMS
+            for word in words
+        )
 
         if greeting is not None:
             speech_act = SpeechAct.GREETING
@@ -723,6 +754,8 @@ class PerceptionParser:
             explain_failure=explain_failure,
             word_definition=word_definition,
             belief=belief,
+            summarize_context=summarize_context,
+            linguistic_limit=linguistic_limit,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -1089,17 +1122,42 @@ class PerceptionParser:
 
     @staticmethod
     def _event_mention(event: EventInfo) -> Mention:
-        """Узел ``[Событие: проснулся]`` (M13)."""
+        """Узел ``[Событие: проснулся]`` (M13, M16).
+
+        Время и дата — метаданные узла события, а не отдельные узлы:
+        иначе граф засоряется ``[сегодня в 07:00]``.
+        """
+        features = {"action": event.action}
+        features.update(PerceptionParser._event_time_metadata(event))
         return Mention(
             lemma=event.action_form,
             form=event.action_form,
             pos="VERB",
             node_type=NodeType.EVENT,
-            features={
-                "action": event.action,
-                "time": event.time or "",
-            },
+            features=features,
         )
+
+    @staticmethod
+    def _event_time_metadata(event: EventInfo) -> dict[str, str]:
+        """Разбирает ``event.time`` на часы и дату для метаданных (M16)."""
+        text = event.time or ""
+        metadata: dict[str, str] = {}
+        clock = re.search(r"\b(\d{1,2}:\d{2})\b", text)
+        date = next(
+            (
+                word
+                for word in normalize_word(text).split()
+                if word in _TEMPORAL_ADVERBS
+            ),
+            None,
+        )
+        if clock is not None:
+            metadata["time"] = clock.group(1)
+        elif text and date is None:
+            metadata["time"] = text
+        if date is not None:
+            metadata["date"] = date
+        return metadata
 
     def _event_time_tree(
         self, verb: SyntaxToken, tree: SyntaxTree
@@ -1214,26 +1272,6 @@ class PerceptionParser:
                 sentence=sentence,
             )
         )
-        if event.time:
-            time_mention = Mention(
-                lemma=event.time,
-                form=event.time,
-                pos="TIME",
-                node_type=NodeType.CONCEPT,
-                features={"time": "true"},
-            )
-            mentions.append(time_mention)
-            statements.append(
-                self._statement(
-                    event_mention,
-                    RelationType.RELATED_TO,
-                    time_mention,
-                    EVENT_TIME_LABEL,
-                    polarity=polarity,
-                    is_question=False,
-                    sentence=sentence,
-                )
-            )
         if obj is not None:
             statements.append(
                 self._statement(
@@ -2259,6 +2297,94 @@ class PerceptionParser:
                     time=self._event_time_words(
                         words, verb_index, sentence
                     ),
+                )
+                event_mentions, event_statements = self._event_statements(
+                    subject,
+                    event,
+                    event_object,
+                    polarity=polarity,
+                    sentence=sentence,
+                )
+                mentions.extend(event_mentions)
+                statements.extend(event_statements)
+                events.append(event)
+
+            # M16: «я сегодня и поспал и поел» — сочинительные глаголы
+            # делят общее подлежащее. Каждый такой глагол даёт своё
+            # событие, а не только первый.
+            for index in range(verb_index + 1, len(analyzed)):
+                word, pos, _ = analyzed[index]
+                if pos != "VERB":
+                    continue
+                if self.morph.feature(word, "tense") != "past":
+                    continue
+                action = self.morph.normal_form(word)
+                if action in _EVENT_EXCLUDED_LEMMAS:
+                    continue
+                # Сочинение должно связывать именно глаголы: между «и/а/но»
+                # и кандидатом не должно быть другого подлежащего, иначе
+                # «я поел, и мама пришла» припишет событие пользователю.
+                coordinated = False
+                for j in range(verb_index + 1, index):
+                    if normalize_word(analyzed[j][0]) not in {"и", "а", "но"}:
+                        continue
+                    if any(
+                        token_pos in {"NOUN", "PRON", "PROPN"}
+                        for _, token_pos, _ in analyzed[j + 1 : index]
+                    ):
+                        continue
+                    coordinated = True
+                    break
+                if not coordinated:
+                    continue
+                if is_question or subject is None:
+                    continue
+                next_verb = next(
+                    (
+                        j
+                        for j in range(index + 1, len(analyzed))
+                        if analyzed[j][1] in {"VERB", "INFN"}
+                    ),
+                    len(analyzed),
+                )
+                extra_objects = [
+                    (j, mention)
+                    for j, (_, token_pos, mention) in enumerate(
+                        analyzed[index + 1 : next_verb],
+                        start=index + 1,
+                    )
+                    if token_pos == "NOUN" and mention is not None
+                ]
+                event_object = extra_objects[0][1] if extra_objects else None
+                if event_object is not None:
+                    statement_index = extra_objects[0][0]
+                    preposition = None
+                    if statement_index > 0 and self.morph.is_preposition(
+                        analyzed[statement_index - 1][0]
+                    ):
+                        preposition = normalize_word(
+                            analyzed[statement_index - 1][0]
+                        )
+                    relation, label, swap = self._verb_relation(
+                        action, preposition
+                    )
+                    statements.append(
+                        self._statement(
+                            event_object if swap else subject,
+                            relation,
+                            subject if swap else event_object,
+                            label,
+                            polarity=polarity,
+                            is_question=False,
+                            sentence=sentence,
+                        )
+                    )
+                event = EventInfo(
+                    action=action,
+                    action_form=normalize_word(word),
+                    object=event_object.lemma if event_object else None,
+                    object_form=event_object.form if event_object else None,
+                    time=self._event_time_words(words, index, sentence),
                 )
                 event_mentions, event_statements = self._event_statements(
                     subject,

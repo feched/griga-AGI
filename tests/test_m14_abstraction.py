@@ -133,8 +133,10 @@ def test_unknown_definition_names_the_word(parser, graph):
         "что такое наречие?"
     )
 
-    assert turn.intent == "признать_незнание"
-    assert "наречие" in turn.response.casefold()
+    # M16: «наречие» — грамматический термин, и Гриша честно говорит,
+    # что не разбирается в грамматике.
+    assert turn.intent == "linguistic_limit"
+    assert "грамматик" in turn.response.casefold()
 
 
 def test_embedded_definition_request_is_not_a_command(parser, graph):

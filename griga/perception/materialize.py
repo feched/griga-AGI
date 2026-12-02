@@ -144,8 +144,17 @@ def _ensure_node(
     else:
         existing = graph.find_node(mention.lemma, mention.node_type, owner_id)
     if existing is not None:
+        changed = False
         if description and not existing.metadata.get("description"):
             existing.metadata["description"] = description
+            changed = True
+        # Новое время/дата события обновляют метаданные (M16).
+        for key in ("time", "date"):
+            value = mention.features.get(key)
+            if value and existing.metadata.get(key) != str(value):
+                existing.metadata[key] = str(value)
+                changed = True
+        if changed:
             graph.storage.save_node(existing)
         return existing, False
 
@@ -154,6 +163,11 @@ def _ensure_node(
         metadata["description"] = description
     if source:
         metadata["source"] = source
+    # Время и дата события хранятся в метаданных узла (M16).
+    for key in ("time", "date"):
+        value = mention.features.get(key)
+        if value:
+            metadata[key] = str(value)
 
     node = Node(
         name=mention.lemma,

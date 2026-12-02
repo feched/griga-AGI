@@ -812,6 +812,96 @@
         "ACTION": {"pos": "noun", "case": "nominative"}
       },
       "weight": 1.0
+    },
+    {
+      "id": "summary_event_one",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что ты {ACTION_ONE}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION_ONE": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "summary_event_two",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что ты {ACTION_ONE}, а затем {ACTION_TWO}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION_ONE": {"pos": "noun", "case": "nominative"},
+        "ACTION_TWO": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.4
+    },
+    {
+      "id": "summary_event_three",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что ты {ACTION_ONE}, а затем {ACTION_TWO}, а потом {ACTION_THREE}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION_ONE": {"pos": "noun", "case": "nominative"},
+        "ACTION_TWO": {"pos": "noun", "case": "nominative"},
+        "ACTION_THREE": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
+      "id": "summary_fact_one",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что {FACT_ONE}.",
+      "graph_pattern": {},
+      "slots": {
+        "FACT_ONE": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "summary_fact_two",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что {FACT_ONE}. А ещё — что {FACT_TWO}.",
+      "graph_pattern": {},
+      "slots": {
+        "FACT_ONE": {"pos": "noun", "case": "nominative"},
+        "FACT_TWO": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.4
+    },
+    {
+      "id": "summary_fact_three",
+      "intent": "summarize_context",
+      "template": "Мы говорили о том, что {FACT_ONE}. А ещё — что {FACT_TWO} и {FACT_THREE}.",
+      "graph_pattern": {},
+      "slots": {
+        "FACT_ONE": {"pos": "noun", "case": "nominative"},
+        "FACT_TWO": {"pos": "noun", "case": "nominative"},
+        "FACT_THREE": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
+      "id": "summary_empty",
+      "intent": "summarize_context",
+      "template": "Пока мы ни о чём не говорили. Расскажи что-нибудь.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.5
+    },
+    {
+      "id": "linguistic_limit",
+      "intent": "linguistic_limit",
+      "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.5
+    },
+    {
+      "id": "linguistic_limit_alt",
+      "intent": "linguistic_limit",
+      "template": "Грамматика — не моя сильная сторона. Я работаю с фактами и событиями, а не с частями речи.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
     }
   ]
 }

@@ -102,9 +102,10 @@ def test_past_event_extracts_time_and_object(parser):
         result.find_statement("пользователь", RelationType.RELATED_TO, "поел")
         is not None
     )
+    # M16: время события не создаёт отдельный узел и ребро.
     assert (
         result.find_statement("поел", RelationType.RELATED_TO, "вчера")
-        is not None
+        is None
     )
     assert (
         result.find_statement("поел", RelationType.RELATED_TO, "суп")
@@ -135,6 +136,9 @@ def test_event_turn_is_acknowledged_as_story(graph):
 
     event = graph.find_node("проснулся", NodeType.EVENT)
     assert event is not None
+    assert event.metadata.get("time") == "12:00"
+    assert event.metadata.get("date") == "сегодня"
+    assert graph.find_node("сегодня в 12:00", NodeType.CONCEPT) is None
     user = graph.find_node("пользователь", NodeType.USER)
     assert user is not None
     assert graph.find_edge(user.id, event.id, RelationType.RELATED_TO)

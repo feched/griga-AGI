@@ -26,6 +26,8 @@ class NodeView:
     confidence: float
     activation: float = 0.0
     active: bool = False
+    # Метаданные узла (время/дата события) — для подсказки в D3 (M16).
+    metadata: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         # D3-контракт: id + label (только имя) + group (тип). Поля
@@ -40,6 +42,7 @@ class NodeView:
             "confidence": round(self.confidence, 4),
             "activation": round(self.activation, 4),
             "active": self.active,
+            "metadata": dict(self.metadata),
         }
 
 
@@ -95,6 +98,11 @@ class GraphSnapshot:
 
 
 def _node_view(node: Node, activation: float | None) -> NodeView:
+    metadata = tuple(
+        (key, str(node.metadata[key]))
+        for key in ("time", "date")
+        if node.metadata.get(key)
+    )
     return NodeView(
         id=str(node.id),
         name=node.name,
@@ -103,6 +111,7 @@ def _node_view(node: Node, activation: float | None) -> NodeView:
         confidence=node.confidence,
         activation=activation or 0.0,
         active=activation is not None,
+        metadata=metadata,
     )
 
 

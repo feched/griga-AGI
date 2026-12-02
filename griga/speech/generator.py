@@ -18,6 +18,7 @@ from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
     USER_LEMMA,
     USER_NAME_LABEL,
+    EventInfo,
     ParseError,
     ParseResult,
     Statement,
@@ -78,6 +79,9 @@ class TurnContext:
     turn_index: int = 0
     recent_responses: tuple[str, ...] = ()
     last_error: ParseError | None = None
+    # События и факты прошлых ходов — для «о чём мы говорили?» (M16).
+    recent_events: tuple[EventInfo, ...] = ()
+    recent_facts: tuple[Statement, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +246,12 @@ class Generator:
         if decision.intent is Intent.ANSWER_SELF:
             return self._simple_candidates(Intent.ANSWER_SELF)
 
+        if decision.intent is Intent.LINGUISTIC_LIMIT:
+            return self._simple_candidates(Intent.LINGUISTIC_LIMIT)
+
+        if decision.intent is Intent.SUMMARIZE_CONTEXT:
+            return self._summary_candidates(context)
+
         if decision.intent is Intent.TELL_EVENT:
             return self._event_candidates(result)
 
@@ -371,6 +381,86 @@ class Generator:
                 text=event.time,
             )
         return self._simple_candidates(Intent.TELL_EVENT, values=values)
+
+    def _summary_candidates(
+        self,
+        context: TurnContext,
+    ) -> list[_Candidate]:
+        """Пересказ последних событий/фактов диалога (M16).
+
+        События важнее фактов: если в прошлых ходах были события, именно
+        они образуют «Мы говорили о том, что ты …». Иначе пересказываем
+        последние факты. Все значения передаются готовым текстом, чтобы
+        не склонять глаголы по падежам.
+        """
+        events = [
+            event
+            for event in context.recent_events[-3:]
+            if event.action_form
+        ]
+        if events:
+            values: dict[str, SlotValue] = {}
+            names = ("ACTION_ONE", "ACTION_TWO", "ACTION_THREE")
+            for name, event in zip(names, events):
+                values[name] = SlotValue(
+                    lemma=event.action_form,
+                    pos="VERB",
+                    text=event.action_form,
+                )
+            return self._simple_candidates(
+                Intent.SUMMARIZE_CONTEXT, values=values
+            )
+
+        facts = [
+            statement
+            for statement in context.recent_facts[-3:]
+            if statement.is_fact
+        ]
+        values = {}
+        names = ("FACT_ONE", "FACT_TWO", "FACT_THREE")
+        for name, statement in zip(names, facts):
+            values[name] = SlotValue(
+                lemma=statement.label,
+                pos="NOUN",
+                text=self._fact_phrase(statement),
+            )
+        return self._simple_candidates(
+            Intent.SUMMARIZE_CONTEXT, values=values
+        )
+
+    def _fact_phrase(self, statement: Statement) -> str:
+        """Короткая фраза о факте для пересказа контекста (M16)."""
+        subject = statement.subject
+        if (
+            subject.lemma == USER_LEMMA
+            or subject.node_type is NodeType.USER
+        ):
+            subject_text = "ты"
+            person = "2per"
+        else:
+            subject_text = subject.form or subject.lemma
+            person = "3per"
+
+        object = statement.object
+        object_text = object.form or object.lemma
+        if statement.relation is RelationType.IS_A:
+            return f"{subject_text} — это {object_text}"
+        if object.node_type is NodeType.PROPERTY:
+            return f"{subject_text} — {object_text}"
+
+        verb, preposition = self._verb_parts(statement)
+        if verb is not None:
+            verb_text = self.morph.conjugate_present(
+                verb, person=person
+            )
+            if preposition:
+                return (
+                    f"{subject_text} {verb_text} {preposition} "
+                    f"{object_text}"
+                )
+            return f"{subject_text} {verb_text} {object_text}"
+
+        return f"{subject_text} {statement.label} {object_text}"
 
     def _greet_candidates(
         self,

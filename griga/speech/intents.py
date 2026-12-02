@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from enum import Enum
@@ -28,6 +29,7 @@ from griga.perception.models import (
     SpeechAct,
     Statement,
 )
+from griga.perception.morphology import normalize_word
 from griga.thinking.spreader import WorkingMemory
 
 
@@ -46,6 +48,8 @@ class Intent(str, Enum):
     EXPLAIN_FAILURE = "объяснить_непонимание"
     ANSWER_SELF = "ответить_о_себе"
     TELL_EVENT = "запомнить_событие"
+    SUMMARIZE_CONTEXT = "summarize_context"
+    LINGUISTIC_LIMIT = "linguistic_limit"
 
 
 @dataclass(frozen=True)
@@ -300,6 +304,20 @@ def choose_intent(
     if markers.narrative_start:
         return IntentDecision(
             Intent.NARRATIVE_START, reason="modal verb + infinitive"
+        )
+
+    # «Что такое глагол?» — вопрос о грамматике. Отвечаем честной
+    # границей раньше, чем сработает обычный путь определений (M16).
+    if markers.linguistic_limit:
+        return IntentDecision(
+            Intent.LINGUISTIC_LIMIT, reason="linguistic term question"
+        )
+
+    # «О чём мы говорили?», «Что я рассказывал?» — пересказ контекста,
+    # а не поиск случайного факта в графе (M16).
+    if markers.summarize_context:
+        return IntentDecision(
+            Intent.SUMMARIZE_CONTEXT, reason="context summary request"
         )
 
     if markers.is_question:

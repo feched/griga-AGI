@@ -233,6 +233,9 @@ function render(data) {
       const typeLabel = TYPE_LABELS[item.group] || item.group;
       const parts = [item.label];
       if (typeLabel && typeLabel !== item.label) parts.push(typeLabel);
+      const meta = item.metadata || {};
+      if (meta.date) parts.push(meta.date);
+      if (meta.time) parts.push(meta.time);
       if (item.active) parts.push(`A=${item.activation.toFixed(2)}`);
       return parts.join(" · ");
     });
