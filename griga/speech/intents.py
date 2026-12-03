@@ -22,6 +22,7 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
+    EVENT_LABEL,
     SELF_LEMMA,
     USER_LEMMA,
     ParseResult,
@@ -34,6 +35,8 @@ from griga.thinking.spreader import WorkingMemory
 
 # Длинный рассказ: больше 25 слов и есть события (M17).
 _LONG_STORY_MIN_WORDS = 25
+# Приветствие с историей: больше 15 слов или несколько событий (M18).
+_GREETING_STORY_MIN_WORDS = 15
 
 
 class Intent(str, Enum):
@@ -54,6 +57,7 @@ class Intent(str, Enum):
     SUMMARIZE_CONTEXT = "summarize_context"
     LINGUISTIC_LIMIT = "linguistic_limit"
     ACK_STORY = "ack_story"
+    ANSWER_PERSONAL_FACT = "answer_personal_fact"
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class IntentDecision:
     confidence: float = 1.0
     topic: Node | None = None
     reason: str = ""
+    question_word: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -177,6 +182,28 @@ def open_question_edges(
     ]
 
 
+def personal_event_edges(
+    graph: KnowledgeGraph,
+    user: Node,
+    owner_id: uuid.UUID | None = None,
+):
+    """Исходящие рёбра пользователя к событиям (M18)."""
+    edges = graph.get_out_edges(user.id)
+    if owner_id is not None:
+        edges = [
+            edge
+            for edge in edges
+            if edge.owner_id is None or edge.owner_id == owner_id
+        ]
+    return [
+        edge
+        for edge in edges
+        if edge.relation_type is RelationType.RELATED_TO
+        and not edge.is_negated
+        and edge.metadata.get("label") == EVENT_LABEL
+    ]
+
+
 def definition_edges(
     graph: KnowledgeGraph,
     node: Node,
@@ -288,6 +315,17 @@ def choose_intent(
     topic = topic_node(result, graph, memory, owner_id)
 
     if markers.is_greeting:
+        # «Привет бро, а я уже дома, у меня сегодня было…» — это не
+        # только приветствие. Если после него идёт длинная история или
+        # несколько событий, поддерживаем рассказ, а не обрываем его
+        # коротким «Привет!» (M18).
+        if (
+            len(result.text.split()) > _GREETING_STORY_MIN_WORDS
+            or len(result.events) > 1
+        ):
+            return IntentDecision(
+                Intent.ACK_STORY, reason="greeting + story"
+            )
         return IntentDecision(Intent.GREET, reason="greeting")
 
     if markers.speech_act is SpeechAct.COMMAND:
@@ -419,6 +457,36 @@ def choose_intent(
                 confidence=1.0,
                 topic=topic,
                 reason="question about self",
+            )
+
+        # «Где я сегодня был?», «Что я делал?», «Куда я зашел?» —
+        # вопрос о личных событиях пользователя. Парсер уже свёл «я» к
+        # [пользователь]; ищем исходящие рёбра-события (M18).
+        if (
+            markers.past_tense
+            and markers.question_word in {"где", "куда", "что", "когда"}
+            and any(
+                mention.node_type is NodeType.USER
+                for mention in result.nodes
+            )
+        ):
+            user = graph.find_visible_node(
+                USER_LEMMA, NodeType.USER, owner_id
+            )
+            if user is not None and personal_event_edges(
+                graph, user, owner_id
+            ):
+                return IntentDecision(
+                    Intent.ANSWER_PERSONAL_FACT,
+                    confidence=0.8,
+                    topic=user,
+                    reason="personal fact question",
+                    question_word=markers.question_word,
+                )
+            return IntentDecision(
+                Intent.ADMIT_IGNORANCE,
+                confidence=0.0,
+                reason="personal fact not found",
             )
 
         asked = question_statements(result)

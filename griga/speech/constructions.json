@@ -920,6 +920,57 @@
       "weight": 1.2
     },
     {
+      "id": "ack_story_with_greeting",
+      "intent": "ack_story",
+      "template": "Привет! Ого, у тебя был насыщенный день. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.6,
+      "greeting": true
+    },
+    {
+      "id": "answer_personal_action_prep",
+      "intent": "answer_personal_fact",
+      "template": "Ты {ACTION} {PREP} {OBJECT}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "answer_personal_action",
+      "intent": "answer_personal_fact",
+      "template": "Ты {ACTION} {OBJECT}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.4
+    },
+    {
+      "id": "answer_personal_action_only",
+      "intent": "answer_personal_fact",
+      "template": "Ты {ACTION}.",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.3
+    },
+    {
+      "id": "answer_personal_location",
+      "intent": "answer_personal_fact",
+      "template": "Ты был в {PLACE}.",
+      "graph_pattern": {},
+      "slots": {
+        "PLACE": {"pos": "noun", "case": "prepositional"}
+      },
+      "weight": 1.2
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",

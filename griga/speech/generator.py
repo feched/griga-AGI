@@ -16,6 +16,8 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
+    EVENT_LABEL,
+    EVENT_OBJECT_LABEL,
     USER_LEMMA,
     USER_NAME_LABEL,
     EventInfo,
@@ -59,6 +61,19 @@ _EMOTION_ADVERBS = {
     "усталость": "тяжело",
     "благодарность": "приятно",
 }
+
+# «По пути» — обстоятельство, а не место действия (M18).
+_PATH_NOUNS = frozenset({"путь", "дорога", "время", "ход"})
+_DESTINATION_PREPOSITIONS = frozenset({"в", "во", "на", "к", "ко"})
+
+# Предлоги, которые могут стоять в метке глагола «зайти_в» (M18).
+_PREPOSITIONS = frozenset(
+    {
+        "в", "во", "на", "над", "под", "за", "к", "ко", "по",
+        "с", "со", "из", "у", "о", "об", "от", "до", "для",
+        "без", "при", "через",
+    }
+)
 
 _FALLBACK_TEXT = "Я запутался, давай переформулируем."
 
@@ -184,6 +199,8 @@ class Generator:
                 context.last_response
                 and normalized == _normalize_text(context.last_response)
                 and candidate.construction.id != "clarify_word_definition"
+                and candidate.construction.intent
+                is not Intent.ANSWER_PERSONAL_FACT
             ):
                 continue
             attempts += 1
@@ -253,7 +270,13 @@ class Generator:
             return self._summary_candidates(context)
 
         if decision.intent is Intent.ACK_STORY:
-            return self._simple_candidates(Intent.ACK_STORY)
+            return self._simple_candidates(
+                Intent.ACK_STORY,
+                greeting=result.markers.is_greeting,
+            )
+
+        if decision.intent is Intent.ANSWER_PERSONAL_FACT:
+            return self._personal_fact_candidates(decision)
 
         if decision.intent is Intent.TELL_EVENT:
             return self._event_candidates(result)
@@ -324,12 +347,16 @@ class Generator:
         values: dict[str, SlotValue] | None = None,
         emotion: str | None = None,
         emotion_adv: str | None = None,
+        greeting: bool | None = None,
+        preposition: str | None = None,
     ) -> list[_Candidate]:
         values = values or {}
         result: list[_Candidate] = []
 
         for construction in by_intent(self.constructions, intent):
             if construction.emotion and construction.emotion != emotion:
+                continue
+            if greeting is not None and construction.greeting != greeting:
                 continue
             if not construction.slot_names.issubset(values):
                 continue
@@ -338,6 +365,7 @@ class Generator:
                     construction=construction,
                     values=values,
                     emotion_adv=emotion_adv,
+                    preposition=preposition,
                 )
             )
 
@@ -464,6 +492,153 @@ class Generator:
             return f"{subject_text} {verb_text} {object_text}"
 
         return f"{subject_text} {statement.label} {object_text}"
+
+    def _personal_fact_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """Ответ на «Где я был?» / «Что я делал?» по событиям (M18)."""
+        user = decision.topic
+        if user is None:
+            return []
+
+        edges = [
+            edge
+            for edge in self.graph.get_out_edges(user.id)
+            if edge.relation_type is RelationType.RELATED_TO
+            and not edge.is_negated
+        ]
+
+        # Формы событий: «зайти» → «зашел». Нужны, чтобы прямой глагол
+        # из ребра звучал в прошедшем времени.
+        event_forms: dict[str, str] = {}
+        events: list[tuple[Node, Node | None]] = []
+        for edge in edges:
+            if edge.metadata.get("label") != EVENT_LABEL:
+                continue
+            event = self.graph.nodes.get(edge.target_id)
+            if event is None:
+                continue
+            event_forms.setdefault(
+                self.morph.normal_form(event.name), event.name
+            )
+            object_edge = next(
+                (
+                    item
+                    for item in self.graph.get_out_edges(event.id)
+                    if item.relation_type is RelationType.RELATED_TO
+                    and not item.is_negated
+                    and item.metadata.get("label") == EVENT_OBJECT_LABEL
+                ),
+                None,
+            )
+            obj = (
+                self.graph.nodes.get(object_edge.target_id)
+                if object_edge is not None
+                else None
+            )
+            events.append((event, obj))
+
+        # Прямые рёбра «пользователь -[зайти_в]-> магазин» точнее
+        # события: в них есть и глагол, и предлог.
+        direct: list[tuple[str, str | None, Node]] = []
+        for edge in edges:
+            label = edge.metadata.get("label") or ""
+            if label == EVENT_LABEL:
+                continue
+            if "_" in label:
+                verb, preposition = label.split("_", 1)
+                if preposition not in _PREPOSITIONS:
+                    continue
+            else:
+                verb, preposition = label, None
+            # Только прошедшие события: «живу в Москве» — факт, а не
+            # действие, о котором спрашивают «что я делал?» (M18).
+            if verb not in event_forms:
+                continue
+            obj = self.graph.nodes.get(edge.target_id)
+            if obj is None or obj.node_type is NodeType.EVENT:
+                continue
+            direct.append((verb, preposition, obj))
+
+        chosen = self._best_personal_edge(
+            direct,
+            location=decision.question_word in {"где", "куда"},
+        )
+        if chosen is not None:
+            verb, preposition, obj = chosen
+            action = event_forms.get(verb, verb)
+            values = {
+                "ACTION": SlotValue(
+                    lemma=action,
+                    pos="VERB",
+                    text=action,
+                ),
+                "OBJECT": SlotValue(
+                    lemma=obj.name,
+                    pos="NOUN",
+                    node_id=obj.id,
+                ),
+            }
+            return self._simple_candidates(
+                Intent.ANSWER_PERSONAL_FACT,
+                values=values,
+                preposition=preposition,
+            )
+
+        # Запасной путь: событие без предлога («поел суп»).
+        chosen_event: tuple[Node, Node | None] | None = None
+        for event, obj in reversed(events):
+            chosen_event = (event, obj)
+            if obj is not None:
+                break
+        if chosen_event is None:
+            return []
+
+        event, obj = chosen_event
+        values = {
+            "ACTION": SlotValue(
+                lemma=event.name,
+                pos="VERB",
+                text=event.name,
+                node_id=event.id,
+            )
+        }
+        if obj is not None:
+            values["OBJECT"] = SlotValue(
+                lemma=obj.name,
+                pos="NOUN",
+                node_id=obj.id,
+            )
+        return self._simple_candidates(
+            Intent.ANSWER_PERSONAL_FACT, values=values
+        )
+
+    @staticmethod
+    def _best_personal_edge(
+        items: list[tuple[str, str | None, Node]],
+        *,
+        location: bool = False,
+    ) -> tuple[str, str | None, Node] | None:
+        """Самое свежее осмысленное действие; «по пути» — не место (M18)."""
+        candidates = [
+            item
+            for item in items
+            if not (
+                item[1] == "по" and item[2].name in _PATH_NOUNS
+            )
+        ]
+        if not candidates:
+            return None
+        if location:
+            destinations = [
+                item
+                for item in candidates
+                if item[1] in _DESTINATION_PREPOSITIONS
+            ]
+            if destinations:
+                candidates = destinations
+        return candidates[-1]
 
     def _greet_candidates(
         self,
@@ -1355,6 +1530,8 @@ class Generator:
             context.last_response
             and _normalize_text(text) == _normalize_text(context.last_response)
             and candidate.construction.id != "clarify_word_definition"
+            and candidate.construction.intent
+            is not Intent.ANSWER_PERSONAL_FACT
         ):
             return False
 

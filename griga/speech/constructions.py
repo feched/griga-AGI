@@ -70,6 +70,7 @@ class Construction:
     yes_no: bool = False
     label: str | None = None
     user_only: bool = False
+    greeting: bool = False
 
     @property
     def placeholders(self) -> frozenset[str]:
@@ -170,6 +171,7 @@ def _load_cached(path: str) -> tuple[Construction, ...]:
             if item.get("label")
             else None,
             user_only=bool(item.get("user_only", False)),
+            greeting=bool(item.get("greeting", False)),
         )
 
         placeholders = construction.placeholders

@@ -740,6 +740,9 @@ class PerceptionParser:
             or self.morph.normal_form(word) in _LINGUISTIC_TERMS
             for word in words
         )
+        past_tense = any(
+            self.morph.feature(word, "tense") == "past" for word in words
+        )
 
         if greeting is not None:
             speech_act = SpeechAct.GREETING
@@ -771,6 +774,7 @@ class PerceptionParser:
             belief=belief,
             summarize_context=summarize_context,
             linguistic_limit=linguistic_limit,
+            past_tense=past_tense,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
