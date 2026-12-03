@@ -252,6 +252,9 @@ class Generator:
         if decision.intent is Intent.SUMMARIZE_CONTEXT:
             return self._summary_candidates(context)
 
+        if decision.intent is Intent.ACK_STORY:
+            return self._simple_candidates(Intent.ACK_STORY)
+
         if decision.intent is Intent.TELL_EVENT:
             return self._event_candidates(result)
 

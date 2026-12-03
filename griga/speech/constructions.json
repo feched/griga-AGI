@@ -888,6 +888,38 @@
       "weight": 0.5
     },
     {
+      "id": "ack_story_rich_day",
+      "intent": "ack_story",
+      "template": "Звучит как насыщенный день. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.5
+    },
+    {
+      "id": "ack_story_exhausting",
+      "intent": "ack_story",
+      "template": "Понимаю, это выматывает. Расскажи, чем всё закончилось?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.4
+    },
+    {
+      "id": "ack_story_morning",
+      "intent": "ack_story",
+      "template": "Ого, вот это утро. Надеюсь, дальше день был спокойнее.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.3
+    },
+    {
+      "id": "ack_story_thanks",
+      "intent": "ack_story",
+      "template": "Спасибо, что рассказал. Что было потом?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.2
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",

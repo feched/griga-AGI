@@ -117,6 +117,15 @@ def format_history(events: Iterable[dict[str, Any]]) -> str:
     return "\n".join(rows) if rows else "История изменений пуста."
 
 
+def _plural(value: int, one: str, few: str, many: str) -> str:
+    number = abs(value)
+    if number % 10 == 1 and number % 100 != 11:
+        return one
+    if 2 <= number % 10 <= 4 and not 12 <= number % 100 <= 14:
+        return few
+    return many
+
+
 def format_trace(turn) -> str:
     """Компактная строка «как рассуждал агент»."""
     notes: list[str] = [
@@ -124,6 +133,18 @@ def format_trace(turn) -> str:
         f"конструкция: {turn.construction_id}",
         f"попыток: {turn.attempts}",
     ]
+    stats = getattr(turn, "stats", None) or {}
+    if stats:
+        added_nodes = int(stats.get("nodes_added", 0))
+        added_edges = int(stats.get("edges_added", 0))
+        activated = int(stats.get("nodes_activated", 0))
+        notes.append(
+            f"[граф: +{added_nodes} "
+            f"{_plural(added_nodes, 'узел', 'узла', 'узлов')}, "
+            f"+{added_edges} "
+            f"{_plural(added_edges, 'связь', 'связи', 'связей')} "
+            f"· активно: {activated}]"
+        )
     if turn.conflicts:
         notes.append(f"конфликтов: {turn.conflicts}")
     if turn.anomalies:

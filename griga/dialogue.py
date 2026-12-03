@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from griga.config import Config, load_config
 from griga.graph.graph import KnowledgeGraph
@@ -52,6 +52,8 @@ class TurnResult:
     learned: tuple[EdgeChange, ...] = ()
     forgotten: tuple[EdgeChange, ...] = ()
     anomalies: tuple[Anomaly, ...] = ()
+    # Статистика хода для трассы CLI (M17).
+    stats: dict[str, int] = field(default_factory=dict)
 
     @property
     def conflicts(self) -> int:
@@ -210,6 +212,11 @@ class Dialogue:
             learned=learned,
             forgotten=forgotten,
             anomalies=anomalies,
+            stats={
+                "nodes_added": applied.node_count,
+                "edges_added": applied.edge_count,
+                "nodes_activated": len(memory.items),
+            },
         )
 
     def _seed_nodes(self, parse: ParseResult):

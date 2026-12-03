@@ -442,6 +442,21 @@ def _normalize_clock(value: str) -> str:
     return value
 
 
+def _unique_time_parts(parts: list[str]) -> list[str]:
+    """Убирает повторы времени, сохраняя порядок (M17).
+
+    «сегодня утром сегодня в 07:00» → «сегодня утром в 07:00», а не
+    «Ты проснулся сегодня сегодня».
+    """
+    seen: set[str] = set()
+    unique: list[str] = []
+    for part in parts:
+        if part and part not in seen:
+            seen.add(part)
+            unique.append(part)
+    return unique
+
+
 def _strip_terminal(text: str) -> str:
     return _TERMINAL_RE.sub("", text.strip())
 
@@ -1207,7 +1222,7 @@ class PerceptionParser:
                     )
                     break
 
-        return " ".join(parts) or None
+        return " ".join(_unique_time_parts(parts)) or None
 
     def _event_time_words(
         self,
@@ -1245,7 +1260,7 @@ class PerceptionParser:
                     parts.append(f"в {word}")
                     break
 
-        return " ".join(parts) or None
+        return " ".join(_unique_time_parts(parts)) or None
 
     def _event_statements(
         self,

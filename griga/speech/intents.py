@@ -32,6 +32,9 @@ from griga.perception.models import (
 from griga.perception.morphology import normalize_word
 from griga.thinking.spreader import WorkingMemory
 
+# Длинный рассказ: больше 25 слов и есть события (M17).
+_LONG_STORY_MIN_WORDS = 25
+
 
 class Intent(str, Enum):
     """Стартовый набор ADR-004 + служебные намерения v0.1."""
@@ -50,6 +53,7 @@ class Intent(str, Enum):
     TELL_EVENT = "запомнить_событие"
     SUMMARIZE_CONTEXT = "summarize_context"
     LINGUISTIC_LIMIT = "linguistic_limit"
+    ACK_STORY = "ack_story"
 
 
 @dataclass(frozen=True)
@@ -305,6 +309,16 @@ def choose_intent(
         return IntentDecision(
             Intent.NARRATIVE_START, reason="modal verb + infinitive"
         )
+
+    # Длинный рассказ с событиями — это история, а не короткая реплика
+    # «я поспал». Поддерживаем рассказчика, а не отвечаем роботизированным
+    # «А что было дальше?» на первую же фразу (M17).
+    if (
+        not markers.is_question
+        and result.events
+        and len(result.text.split()) > _LONG_STORY_MIN_WORDS
+    ):
+        return IntentDecision(Intent.ACK_STORY, reason="long event story")
 
     # «Что такое глагол?» — вопрос о грамматике. Отвечаем честной
     # границей раньше, чем сработает обычный путь определений (M16).
