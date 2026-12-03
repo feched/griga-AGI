@@ -263,6 +263,9 @@ class Generator:
                 greeting=result.markers.is_greeting,
             )
 
+        if decision.intent is Intent.ANSWER_WHY:
+            return self._why_candidates(decision)
+
         if decision.intent is Intent.ANSWER_PERSONAL_FACT:
             return self._personal_fact_candidates(decision)
 
@@ -480,6 +483,51 @@ class Generator:
             return f"{subject_text} {verb_text} {object_text}"
 
         return f"{subject_text} {statement.label} {object_text}"
+
+    def _why_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """Ответ на «Почему?» по входящей связи CAUSES (M20)."""
+        if decision.cause is None:
+            return self._simple_candidates(Intent.ANSWER_WHY)
+
+        phrase = (
+            decision.cause.metadata.get("phrase")
+            or decision.cause.name
+        )
+        values = {
+            "X": SlotValue(
+                lemma=phrase,
+                pos="NOUN",
+                text=phrase,
+                node_id=decision.cause.id,
+            )
+        }
+        candidates = [
+            candidate
+            for candidate in self._simple_candidates(
+                Intent.ANSWER_WHY, values=values
+            )
+            # «Я не знаю…» — только когда причины действительно нет.
+            if candidate.construction.slot_names
+        ]
+        preferred_id = (
+            "answer_why_reason"
+            if decision.why_kind == "iz_za"
+            else "answer_why_cause"
+        )
+        preferred = [
+            candidate
+            for candidate in candidates
+            if candidate.construction.id == preferred_id
+        ]
+        rest = [
+            candidate
+            for candidate in candidates
+            if candidate.construction.id != preferred_id
+        ]
+        return preferred + rest
 
     def _personal_fact_candidates(
         self,

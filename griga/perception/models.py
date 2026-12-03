@@ -184,6 +184,10 @@ class Markers:
     event_date_label: str | None = None
     # Глагол вопроса: «Что я ел вчера?» → есть (M19).
     question_action: str | None = None
+    # «Почему …?», «Из-за чего …?» — вопрос о причине (M20).
+    why_question: bool = False
+    # ``why`` или ``iz_za`` — чтобы выбрать уместный шаблон ответа.
+    why_kind: str | None = None
 
     @property
     def is_greeting(self) -> bool:
@@ -210,6 +214,10 @@ class EventInfo:
     # Абсолютная дата события и её подпись: «2026-12-02», «вчера» (M19).
     date: str | None = None
     date_label: str | None = None
+    # Готовая фраза причины для ответа «Потому что …» (M20).
+    phrase: str | None = None
+    # Явное имя узла: для причины это слаг фразы + дата (M20).
+    name: str | None = None
 
 
 @dataclass(frozen=True)

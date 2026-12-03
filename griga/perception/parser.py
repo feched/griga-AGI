@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -295,6 +295,41 @@ _COPULAR_COORDINATION_RE = re.compile(
     r"^(?P<left>.+?\bэто\b.+?)\s+и\s+(?P<right>.+?\bэто\b.+?)$",
     re.IGNORECASE,
 )
+# Причина (M20): «…, потому что …», «…, так как …», «… из-за …».
+# Эффект — главная часть, причина — зависимая. Сначала ищем союзную
+# причину: «из-за» может встретиться и внутри эффекта («стоял из-за угла»).
+_CAUSAL_CLAUSE_RE = re.compile(
+    r"^(?P<effect>.+?)(?:[,;]\s*|\s+)"
+    r"(?P<marker>потому\s+что|так\s+как|из-за\s+того\s+что|поскольку)"
+    r"\s+(?P<cause>.+)$",
+    re.IGNORECASE,
+)
+_CAUSAL_NOUN_RE = re.compile(
+    r"^(?P<effect>.+?)\s+(?P<marker>из-за)\s+(?P<cause>.+)$",
+    re.IGNORECASE,
+)
+# Слова-маркеры, которые не входят в фразу причины.
+_CAUSAL_MARKER_WORDS = frozenset(
+    {"потому", "поскольку", "так", "что", "из-за", "того", "как"}
+)
+# Первое лицо в причине звучит от лица Гриши: «мне нужна» → «тебе нужна» (M20).
+_FIRST_TO_SECOND = {
+    "я": "ты",
+    "меня": "тебя",
+    "мне": "тебе",
+    "мной": "тобой",
+    "мною": "тобой",
+    "мой": "твой",
+    "моя": "твоя",
+    "мое": "твое",
+    "мои": "твои",
+    "моего": "твоего",
+    "моей": "твоей",
+    "моему": "твоему",
+    "моим": "твоим",
+    "моих": "твоих",
+    "моими": "твоими",
+}
 _TERMINAL_RE = re.compile(r"[\s.!?…\"'»)]+$")
 
 # «Нет, …» / «Не, …» в начале реплики — маркер коррекции, а не отрицание
@@ -540,6 +575,18 @@ def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
 
 def _has_negation(sentence: str) -> bool:
     return bool(_NEGATION_RE.search(" " + sentence + " "))
+
+
+@dataclass(frozen=True)
+class _CausalLink:
+    """Связь причины и следствия, найденная в дереве UDPipe (M20)."""
+
+    cause: SyntaxToken
+    effect: SyntaxToken
+    marker_ids: frozenset[int]
+    # ``clause`` — причина-клауза (глагол/прилагательное),
+    # ``noun`` — «из-за дождя».
+    kind: str = "clause"
 
 
 class PerceptionParser:
@@ -793,6 +840,18 @@ class PerceptionParser:
         event_day, event_day_label = find_date_expression(
             text, self.clock()
         )
+        why_question = is_question and (
+            any(word in {"почему", "отчего"} for word in words)
+            or "из-за чего" in lowered
+            or "из за чего" in lowered
+        )
+        why_kind = None
+        if why_question:
+            why_kind = (
+                "iz_za"
+                if "из-за чего" in lowered or "из за чего" in lowered
+                else "why"
+            )
         question_action = None
         if is_question:
             question_action = next(
@@ -841,6 +900,8 @@ class PerceptionParser:
             event_date=event_day,
             event_date_label=event_day_label,
             question_action=question_action,
+            why_question=why_question,
+            why_kind=why_kind,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -1212,8 +1273,8 @@ class PerceptionParser:
         Дата входит в имя, чтобы события разных дней не перезаписывали
         друг друга. Время и дата также лежат в метаданных узла.
         """
-        name = event.action_form
-        if event.date:
+        name = event.name or event.action_form
+        if event.name is None and event.date:
             name = f"{name}_{event.date}"
             clock = re.search(r"\b(\d{1,2}:\d{2})\b", event.time or "")
             if clock is not None:
@@ -1227,6 +1288,8 @@ class PerceptionParser:
             features["date"] = event.date
         if event.date_label:
             features["date_label"] = event.date_label
+        if event.phrase:
+            features["phrase"] = event.phrase
         features.update(PerceptionParser._event_time_metadata(event))
         return Mention(
             lemma=name,
@@ -1281,6 +1344,277 @@ class PerceptionParser:
                 best = mention
                 best_score = score
         return best
+
+    # --- причинно-следственные связи (M20) ----------------------------
+
+    def _subtree_tokens(self, token: SyntaxToken) -> list[SyntaxToken]:
+        result = [token]
+        for child in token.children:
+            result.extend(self._subtree_tokens(child))
+        return result
+
+    def _causal_tree(self, tree: SyntaxTree) -> _CausalLink | None:
+        """Ищет «потому что / так как / поскольку / из-за» в дереве (M20)."""
+        for token in tree.tokens:
+            if token.deprel != "mark":
+                continue
+            form = normalize_word(token.form)
+            if form not in {"потому", "поскольку", "так"}:
+                continue
+            # «так» — причинный маркер только вместе с «как»: «так как».
+            if form == "так" and not any(
+                child.deprel == "fixed"
+                and normalize_word(child.form) == "как"
+                for child in token.children
+            ):
+                continue
+            cause = tree.token(token.head)
+            if cause is None or cause.deprel not in {"advcl", "conj"}:
+                continue
+            effect = tree.token(cause.head)
+            if effect is None or not effect.is_verb:
+                continue
+            marker_ids = {token.id}
+            for child in token.children:
+                if child.deprel == "fixed":
+                    marker_ids.add(child.id)
+                    marker_ids.update(item.id for item in child.children)
+            for item in self._subtree_tokens(cause):
+                if normalize_word(item.form) in {"из-за", "того"}:
+                    marker_ids.add(item.id)
+            return _CausalLink(
+                cause=cause,
+                effect=effect,
+                marker_ids=frozenset(marker_ids),
+                kind="clause",
+            )
+
+        # «… из-за дождя»: причина — существительное при предлоге.
+        for token in tree.tokens:
+            if token.upos != "ADP":
+                continue
+            if normalize_word(token.form) != "из-за":
+                continue
+            cause = tree.token(token.head)
+            if cause is None:
+                continue
+
+            # «…, из-за того что комиссар не подписал справку»:
+            # «того» — местоимение, а причина — целая клауза.
+            if normalize_word(cause.form) in {"того", "то"}:
+                verb = tree.token(cause.head)
+                if verb is not None and verb.is_verb:
+                    marker_ids = {token.id, cause.id}
+                    for child in verb.children:
+                        if (
+                            child.deprel == "mark"
+                            and normalize_word(child.form) == "что"
+                        ):
+                            marker_ids.add(child.id)
+                    effect = tree.token(verb.head)
+                    if effect is not None and effect.is_verb:
+                        return _CausalLink(
+                            cause=verb,
+                            effect=effect,
+                            marker_ids=frozenset(marker_ids),
+                            kind="clause",
+                        )
+                continue
+
+            effect = tree.token(cause.head)
+            if effect is None or not effect.is_verb:
+                continue
+            return _CausalLink(
+                cause=cause,
+                effect=effect,
+                marker_ids=frozenset({token.id}),
+                kind="noun",
+            )
+        return None
+
+    @staticmethod
+    def _second_person_word(word: str) -> str:
+        """«мне» → «тебе», остальные слова сохраняют исходную форму."""
+        return _FIRST_TO_SECOND.get(normalize_word(word), word)
+
+    def _clause_phrase(
+        self,
+        tokens: list[SyntaxToken],
+        marker_ids: frozenset[int],
+    ) -> str:
+        """Фраза причины в порядке слов, от второго лица (M20)."""
+        parts: list[str] = []
+        for token in sorted(tokens, key=lambda item: item.id):
+            if token.id in marker_ids or token.upos == "PUNCT":
+                continue
+            word = normalize_word(token.form)
+            if (
+                word in _CAUSAL_MARKER_WORDS
+                and token.deprel in {"mark", "fixed", "case"}
+            ):
+                continue
+            if word:
+                parts.append(self._second_person_word(token.form))
+        return " ".join(parts).strip(" ,;:—-")
+
+    def _clause_event_name(self, phrase: str, date: str | None) -> str:
+        words = [
+            normalize_word(word) for word in _WORD_RE.findall(phrase)
+        ][:6]
+        slug = "_".join(words) or "причина"
+        if date:
+            slug = f"{slug}_{date}"
+        return slug
+
+    def _object_pairs(
+        self,
+        verb: SyntaxToken,
+        tree: SyntaxTree,
+    ) -> list[tuple[Mention, str | None]]:
+        pairs: list[tuple[Mention, str | None]] = []
+        tokens = tree.objects_of(verb) + tree.prepositional_objects_of(verb)
+        for token in tokens:
+            mention = self._mention(token)
+            if mention is not None:
+                pairs.append((mention, token.preposition))
+        return pairs
+
+    def _event_mention_for_verb(
+        self,
+        verb: SyntaxToken,
+        tree: SyntaxTree,
+        sentence: str,
+    ) -> tuple[Mention | None, list[Mention], list[Statement]]:
+        subject = self._subject_mention(tree.subject_of(verb))
+        if subject is None:
+            subject = self._inherited_subject(verb, tree)
+        if subject is None:
+            return None, [], []
+        obj = self._best_event_object(self._object_pairs(verb, tree))
+        time = self._event_time_tree(verb, tree)
+        date, date_label = event_date(time, self.clock())
+        event = EventInfo(
+            action=self.morph.normal_form(verb.form),
+            action_form=normalize_word(verb.form),
+            object=obj.lemma if obj is not None else None,
+            object_form=obj.form if obj is not None else None,
+            time=time,
+            date=date,
+            date_label=date_label,
+        )
+        event_mentions, event_statements = self._event_statements(
+            subject,
+            event,
+            obj,
+            polarity=Polarity.ASSERTED,
+            sentence=sentence,
+        )
+        return event_mentions[0], event_mentions, event_statements
+
+    def _causal_tree_statements(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+        event_mentions: dict[int, Mention],
+    ) -> None:
+        """Добавляет узел причины и ребро CAUSES (M20)."""
+        link = self._causal_tree(tree)
+        if link is None:
+            return
+
+        effect_mention = event_mentions.get(link.effect.id)
+        if effect_mention is None:
+            (
+                effect_mention,
+                extra_mentions,
+                extra_statements,
+            ) = self._event_mention_for_verb(link.effect, tree, sentence)
+            if effect_mention is None:
+                return
+            mentions.extend(extra_mentions)
+            statements.extend(extra_statements)
+
+        if link.kind == "noun":
+            phrase = self.morph.normal_form(link.cause.form)
+            date, date_label = event_date(
+                self._event_time_tree(link.effect, tree), self.clock()
+            )
+            cause = EventInfo(
+                action=phrase,
+                action_form=normalize_word(link.cause.form),
+                date=date,
+                date_label=date_label,
+                phrase=phrase,
+                name=self._clause_event_name(phrase, date),
+            )
+            cause_mention = self._event_mention(cause)
+            mentions.append(cause_mention)
+        else:
+            cause_token = link.cause
+            phrase = self._clause_phrase(
+                self._subtree_tokens(cause_token), link.marker_ids
+            )
+            if not phrase:
+                return
+            cause_time = self._event_time_tree(cause_token, tree)
+            date, date_label = event_date(
+                cause_time or self._event_time_tree(link.effect, tree),
+                self.clock(),
+            )
+            cause = EventInfo(
+                action=self.morph.normal_form(cause_token.form),
+                action_form=normalize_word(cause_token.form),
+                time=cause_time,
+                date=date,
+                date_label=date_label,
+                phrase=phrase,
+                name=self._clause_event_name(phrase, date),
+            )
+
+            subject = None
+            if cause_token.is_verb and not cause_token.negated:
+                subject = self._subject_mention(
+                    tree.subject_of(cause_token)
+                )
+                if subject is None:
+                    subject = self._inherited_subject(cause_token, tree)
+
+            if subject is not None:
+                obj = self._best_event_object(
+                    self._object_pairs(cause_token, tree)
+                )
+                cause = replace(
+                    cause,
+                    object=obj.lemma if obj is not None else None,
+                    object_form=obj.form if obj is not None else None,
+                )
+                cause_mentions, cause_statements = self._event_statements(
+                    subject,
+                    cause,
+                    obj,
+                    polarity=Polarity.ASSERTED,
+                    sentence=sentence,
+                )
+                mentions.extend(cause_mentions)
+                statements.extend(cause_statements)
+                cause_mention = cause_mentions[0]
+            else:
+                cause_mention = self._event_mention(cause)
+                mentions.append(cause_mention)
+
+        statements.append(
+            self._statement(
+                cause_mention,
+                RelationType.CAUSES,
+                effect_mention,
+                RelationType.CAUSES.label_ru,
+                polarity=Polarity.ASSERTED,
+                is_question=False,
+                sentence=sentence,
+            )
+        )
 
     def _event_time_tree(
         self, verb: SyntaxToken, tree: SyntaxTree
@@ -1542,6 +1876,15 @@ class PerceptionParser:
         polarity = self._sentence_polarity(sentence, markers)
         statements: list[Statement] = []
         events: list[EventInfo] = []
+        # Причину разбираем отдельно: её узел должен получить фразу для
+        # ответа «Почему?», а не потеряться среди обычных событий (M20).
+        causal = self._causal_tree(tree)
+        skip_event_ids = (
+            {causal.cause.id}
+            if causal is not None and causal.cause.is_verb
+            else set()
+        )
+        event_mentions_by_verb: dict[int, Mention] = {}
 
         # 1. Глагольные рёбра: субъект → глагол(+предлог) → объект.
         for verb in tree.verbs:
@@ -1644,6 +1987,7 @@ class PerceptionParser:
                 and verb.feats.get("Tense") == "Past"
                 and lemma not in _EVENT_EXCLUDED_LEMMAS
                 and subject.lemma in {USER_LEMMA, SELF_LEMMA}
+                and verb.id not in skip_event_ids
             ):
                 event_pairs = [
                     (mention, preposition)
@@ -1674,6 +2018,18 @@ class PerceptionParser:
                 mentions.extend(event_mentions)
                 statements.extend(event_statements)
                 events.append(event)
+                event_mentions_by_verb[verb.id] = event_mentions[0]
+
+        # 1c. Причина и следствие: причина --(CAUSES)--> следствие (M20).
+        #     Вопрос «Из-за чего …?» — это запрос причины, а не факт.
+        if not is_question:
+            self._causal_tree_statements(
+                tree,
+                sentence,
+                mentions,
+                statements,
+                event_mentions_by_verb,
+            )
 
         # 2. Свойства: прилагательное-сказуемое при существительном.
         #    Прилагательное-определение (amod) в вопросе «Что такое …?»
@@ -2232,12 +2588,184 @@ class PerceptionParser:
 
     # --- эвристический fallback (UDPipe недоступен) --------------------
 
+    def _heuristic_event_mention(
+        self,
+        text: str,
+        markers: Markers,
+    ) -> tuple[Mention, list[Mention], list[Statement]] | None:
+        """Событие из клаузы без синтаксиса (M20)."""
+        words = _WORD_RE.findall(text)
+        analyzed = [
+            (word, self.morph.pos(word), self._mention_from_form(word))
+            for word in words
+        ]
+        verb_index = next(
+            (
+                index
+                for index, (_, pos, _) in enumerate(analyzed)
+                if pos in {"VERB", "INFN"}
+            ),
+            None,
+        )
+        if verb_index is None:
+            return None
+        verb_word = analyzed[verb_index][0]
+        subject = next(
+            (
+                mention
+                for _, pos, mention in reversed(analyzed[:verb_index])
+                if pos == "NOUN" and mention is not None
+            ),
+            None,
+        )
+        if subject is None and any(
+            self._is_first_person_word(analyzed[index][0])
+            for index in range(verb_index)
+        ):
+            subject = self._user_mention()
+        if subject is None:
+            return None
+        object_items = [
+            (index, mention)
+            for index, (_, pos, mention) in enumerate(analyzed)
+            if index > verb_index and pos == "NOUN" and mention is not None
+        ]
+        obj = self._best_event_object(
+            [
+                (mention, self._preposition_before(analyzed, index))
+                for index, mention in object_items
+            ]
+        )
+        time = self._event_time_words(words, verb_index, text)
+        date, date_label = event_date(time, self.clock())
+        event = EventInfo(
+            action=self.morph.normal_form(verb_word),
+            action_form=normalize_word(verb_word),
+            object=obj.lemma if obj is not None else None,
+            object_form=obj.form if obj is not None else None,
+            time=time,
+            date=date,
+            date_label=date_label,
+        )
+        event_mentions, event_statements = self._event_statements(
+            subject,
+            event,
+            obj,
+            polarity=Polarity.ASSERTED,
+            sentence=text,
+        )
+        return event_mentions[0], event_mentions, event_statements
+
+    def _parse_causal_heuristic(
+        self,
+        sentence: str,
+        match: re.Match[str],
+        markers: Markers,
+    ) -> tuple[list[Mention], list[Statement], list[EventInfo]]:
+        """Причина и следствие без UDPipe: «…, потому что …» (M20)."""
+        effect_text = match.group("effect").strip(" ,;")
+        cause_text = match.group("cause").strip(" ,;")
+        if not effect_text or not cause_text:
+            return [], [], []
+
+        (
+            effect_mentions,
+            effect_statements,
+            effect_events,
+        ) = self._parse_heuristic(
+            effect_text, markers, False, allow_causal=False
+        )
+        effect_mention = next(
+            (
+                mention
+                for mention in effect_mentions
+                if mention.node_type is NodeType.EVENT
+            ),
+            None,
+        )
+        if effect_mention is None:
+            built = self._heuristic_event_mention(effect_text, markers)
+            if built is not None:
+                effect_mention, extra_mentions, extra_statements = built
+                effect_mentions = list(effect_mentions) + list(extra_mentions)
+                effect_statements = list(effect_statements) + list(
+                    extra_statements
+                )
+        if effect_mention is None:
+            return effect_mentions, effect_statements, effect_events
+
+        cause_words = _WORD_RE.findall(cause_text)
+        marker = normalize_word(match.group("marker"))
+        has_verb = any(
+            self.morph.pos(word) in {"VERB", "INFN"} for word in cause_words
+        )
+        if marker.startswith("из-за") and not has_verb:
+            # «из-за дождя» → причина «дождь», а не «дождя».
+            phrase = " ".join(
+                self.morph.normal_form(word) for word in cause_words
+            )
+        else:
+            phrase = " ".join(
+                self._second_person_word(word)
+                for word in cause_words
+                if normalize_word(word) not in _CAUSAL_MARKER_WORDS
+            )
+        if not phrase:
+            return effect_mentions, effect_statements, effect_events
+
+        date, date_label = event_date(cause_text, self.clock())
+        action_form = next(
+            (
+                word
+                for word in cause_words
+                if self.morph.pos(word) in {"VERB", "INFN"}
+                or self.morph.pos(word) in _PROPERTY_POS
+            ),
+            phrase.split()[0],
+        )
+        cause = EventInfo(
+            action=self.morph.normal_form(action_form),
+            action_form=normalize_word(action_form),
+            date=date,
+            date_label=date_label,
+            phrase=phrase,
+            name=self._clause_event_name(phrase, date),
+        )
+        cause_mention = self._event_mention(cause)
+        statements = list(effect_statements) + [
+            self._statement(
+                cause_mention,
+                RelationType.CAUSES,
+                effect_mention,
+                RelationType.CAUSES.label_ru,
+                polarity=Polarity.ASSERTED,
+                is_question=False,
+                sentence=sentence,
+            )
+        ]
+        return (
+            list(effect_mentions) + [cause_mention],
+            statements,
+            effect_events,
+        )
+
     def _parse_heuristic(
         self,
         sentence: str,
         markers: Markers,
         is_question: bool,
+        *,
+        allow_causal: bool = True,
     ) -> tuple[list[Mention], list[Statement], list[EventInfo]]:
+        if allow_causal and not is_question:
+            stripped = _strip_terminal(sentence)
+            causal = _CAUSAL_CLAUSE_RE.match(
+                stripped
+            ) or _CAUSAL_NOUN_RE.match(stripped)
+            if causal is not None:
+                return self._parse_causal_heuristic(
+                    sentence, causal, markers
+                )
         words = _WORD_RE.findall(sentence)
         mentions = [
             item

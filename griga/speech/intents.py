@@ -22,9 +22,13 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
+    EVENT_FOOD_LABEL,
     EVENT_LABEL,
+    EVENT_OBJECT_LABEL,
+    EVENT_PLACE_LABEL,
     SELF_LEMMA,
     USER_LEMMA,
+    Markers,
     ParseResult,
     Polarity,
     SpeechAct,
@@ -58,6 +62,7 @@ class Intent(str, Enum):
     LINGUISTIC_LIMIT = "linguistic_limit"
     ACK_STORY = "ack_story"
     ANSWER_PERSONAL_FACT = "answer_personal_fact"
+    ANSWER_WHY = "answer_why"
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,10 @@ class IntentDecision:
     event_date: str | None = None
     date_label: str | None = None
     event_action: str | None = None
+    # Узел-причина для ответа «Почему?» (M20).
+    cause: Node | None = None
+    # ``why`` / ``iz_za`` — выбор шаблона ответа.
+    why_kind: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -319,6 +328,106 @@ def transitive_edges(
     return paths
 
 
+def _event_action_name(event: Node) -> str:
+    return event.metadata.get("action") or event.name.split("_", 1)[0]
+
+
+def _event_object_names(graph: KnowledgeGraph, event: Node) -> set[str]:
+    names: set[str] = set()
+    for edge in graph.get_out_edges(event.id):
+        if edge.is_negated:
+            continue
+        if edge.metadata.get("label") not in {
+            EVENT_OBJECT_LABEL,
+            EVENT_FOOD_LABEL,
+            EVENT_PLACE_LABEL,
+        }:
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is not None:
+            names.add(target.name.casefold())
+    return names
+
+
+def _action_matches(question: str | None, event: str) -> bool:
+    """«есть» и «поесть» — одно действие; «зайти» — только зайти (M20)."""
+    if not question:
+        return True
+    if question == event:
+        return True
+    short, long = sorted((question, event), key=len)
+    return len(short) >= 3 and long.endswith(short)
+
+
+def why_target(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    markers: Markers,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None]:
+    """Событие из вопроса «Почему?» и его причина (M20)."""
+    user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    target_object: str | None = None
+    for statement in question_statements(result):
+        if (
+            statement.subject.lemma == USER_LEMMA
+            and statement.relation is RelationType.RELATED_TO
+        ):
+            target_object = statement.object.lemma.casefold()
+            break
+
+    candidates: list[tuple[int, Node]] = []
+    if user is not None:
+        for edge in personal_event_edges(graph, user, owner_id):
+            event = graph.nodes.get(edge.target_id)
+            if event is None:
+                continue
+            if not _action_matches(
+                markers.question_action, _event_action_name(event)
+            ):
+                continue
+            objects = _event_object_names(graph, event)
+            if target_object:
+                if target_object in objects:
+                    score = 2
+                elif not objects:
+                    score = 1
+                else:
+                    continue
+            else:
+                score = 0
+            candidates.append((score, event))
+
+    # Вопрос может быть о событии третьего лица: «Почему автобус застрял?».
+    if not candidates and markers.question_action:
+        for node in graph.nodes.values():
+            if node.node_type is not NodeType.EVENT:
+                continue
+            if not _action_matches(
+                markers.question_action, _event_action_name(node)
+            ):
+                continue
+            candidates.append((0, node))
+
+    if not candidates:
+        return None, None
+
+    candidates.sort(key=lambda item: item[0])
+    event = candidates[-1][1]
+    causes: list[Node] = []
+    for edge in graph.get_in_edges(event.id):
+        if edge.relation_type is not RelationType.CAUSES:
+            continue
+        if edge.is_negated:
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        cause = graph.nodes.get(edge.source_id)
+        if cause is not None:
+            causes.append(cause)
+    return event, (causes[-1] if causes else None)
+
+
 def choose_intent(
     result: ParseResult,
     graph: KnowledgeGraph,
@@ -387,6 +496,22 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # «Почему …?», «Из-за чего …?» — ищем входящую причину (M20).
+        if markers.why_question:
+            event, cause = why_target(result, graph, markers, owner_id)
+            return IntentDecision(
+                Intent.ANSWER_WHY,
+                confidence=0.8 if cause is not None else 0.0,
+                topic=event,
+                cause=cause,
+                why_kind=markers.why_kind,
+                reason=(
+                    "cause found"
+                    if cause is not None
+                    else "cause not found"
+                ),
+            )
+
         # «Что значит…» без понятного слова-термина — не yes/no и не
         # справка о Грише, а просьба уточнить (M15).
         if (

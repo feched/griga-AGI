@@ -1017,6 +1017,34 @@
       "weight": 1.6
     },
     {
+      "id": "answer_why_cause",
+      "intent": "answer_why",
+      "template": "Потому что {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.7
+    },
+    {
+      "id": "answer_why_reason",
+      "intent": "answer_why",
+      "template": "Из-за того, что {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "answer_why_unknown",
+      "intent": "answer_why",
+      "template": "Я не знаю, почему это произошло.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",

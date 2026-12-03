@@ -155,6 +155,7 @@ def _ensure_node(
             "date_label",
             "action",
             "action_form",
+            "phrase",
         ):
             value = mention.features.get(key)
             if value and existing.metadata.get(key) != str(value):
@@ -176,6 +177,7 @@ def _ensure_node(
         "date_label",
         "action",
         "action_form",
+        "phrase",
     ):
         value = mention.features.get(key)
         if value:
