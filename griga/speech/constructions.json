@@ -971,6 +971,52 @@
       "weight": 1.2
     },
     {
+      "id": "answer_personal_when_action_prep",
+      "intent": "answer_personal_fact",
+      "template": "{WHEN} ты {ACTION} {PREP} {OBJECT}.",
+      "graph_pattern": {},
+      "slots": {
+        "WHEN": {"pos": "noun", "case": "nominative"},
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.75
+    },
+    {
+      "id": "answer_personal_when_action",
+      "intent": "answer_personal_fact",
+      "template": "{WHEN} ты {ACTION} {OBJECT}.",
+      "graph_pattern": {},
+      "slots": {
+        "WHEN": {"pos": "noun", "case": "nominative"},
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.7
+    },
+    {
+      "id": "answer_personal_when_action_only",
+      "intent": "answer_personal_fact",
+      "template": "{WHEN} ты {ACTION}.",
+      "graph_pattern": {},
+      "slots": {
+        "WHEN": {"pos": "noun", "case": "nominative"},
+        "ACTION": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.65
+    },
+    {
+      "id": "answer_personal_when_location",
+      "intent": "answer_personal_fact",
+      "template": "{WHEN} ты был в {PLACE}.",
+      "graph_pattern": {},
+      "slots": {
+        "WHEN": {"pos": "noun", "case": "nominative"},
+        "PLACE": {"pos": "noun", "case": "prepositional"}
+      },
+      "weight": 1.6
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",

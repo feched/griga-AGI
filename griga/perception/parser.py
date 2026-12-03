@@ -13,15 +13,21 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from griga.config import Config, load_config
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
 from griga.perception.models import (
+    DESTINATION_PREPOSITIONS,
+    EVENT_FOOD_LABEL,
     EVENT_LABEL,
     EVENT_OBJECT_LABEL,
+    EVENT_PLACE_LABEL,
+    PATH_NOUNS,
     SELF_LEMMA,
     USER_LEMMA,
     USER_NAME_LABEL,
@@ -36,6 +42,11 @@ from griga.perception.models import (
 )
 from griga.perception.morphology import Morphology, normalize_word
 from griga.perception.syntax import DependencyParser, SyntaxToken, SyntaxTree
+from griga.perception.timeutil import (
+    RELATIVE_DAYS,
+    event_date,
+    find_date_expression,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -403,6 +414,12 @@ _TEMPORAL_ADVERBS = frozenset(
 )
 _CLOCK_RE = re.compile(r"^\d{1,2}(?::\d{2})?$")
 
+# Служебные глаголы вопроса: «Что я делал?», «Где я был?» — они не
+# уточняют, какое именно событие искать (M19).
+_GENERIC_QUESTION_ACTIONS = frozenset(
+    {"быть", "делать", "происходить", "случаться", "случиться"}
+)
+
 # Время суток: «в обед», «утром» — часть события, а не объект (M13).
 _TIME_OF_DAY = frozenset(
     {"утро", "день", "вечер", "ночь", "обед", "полдень", "полночь"}
@@ -410,6 +427,34 @@ _TIME_OF_DAY = frozenset(
 
 # Глаголы, которые не описывают событие: связки, модальные, речь,
 # называние. Список — это класс служебных глаголов, а не фразы.
+# Свойства события: «поел суп» → еда, «зашел в магазин» → место (M19).
+_EVENT_FOOD_ACTIONS = frozenset(
+    {
+        "поесть",
+        "есть",
+        "съесть",
+        "попить",
+        "пить",
+        "выпить",
+        "завтракать",
+        "обедать",
+        "ужинать",
+    }
+)
+_EVENT_PLACE_ACTIONS = frozenset(
+    {
+        "зайти",
+        "пойти",
+        "поехать",
+        "прийти",
+        "приехать",
+        "вернуться",
+        "идти",
+        "ехать",
+        "гулять",
+    }
+)
+
 _EVENT_EXCLUDED_LEMMAS = (
     frozenset(
         {
@@ -506,9 +551,11 @@ class PerceptionParser:
         *,
         morph: Morphology | None = None,
         syntax: DependencyParser | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.config = config or load_config()
         self.morph = morph or Morphology()
+        self.clock = clock or datetime.now
 
         if syntax is not None:
             self.syntax = syntax
@@ -743,6 +790,22 @@ class PerceptionParser:
         past_tense = any(
             self.morph.feature(word, "tense") == "past" for word in words
         )
+        event_day, event_day_label = find_date_expression(
+            text, self.clock()
+        )
+        question_action = None
+        if is_question:
+            question_action = next(
+                (
+                    self.morph.normal_form(word)
+                    for word in words
+                    if self.morph.pos(word) == "VERB"
+                    and self.morph.feature(word, "tense") == "past"
+                    and self.morph.normal_form(word)
+                    not in _GENERIC_QUESTION_ACTIONS
+                ),
+                None,
+            )
 
         if greeting is not None:
             speech_act = SpeechAct.GREETING
@@ -775,6 +838,9 @@ class PerceptionParser:
             summarize_context=summarize_context,
             linguistic_limit=linguistic_limit,
             past_tense=past_tense,
+            event_date=event_day,
+            event_date_label=event_day_label,
+            question_action=question_action,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -1141,15 +1207,29 @@ class PerceptionParser:
 
     @staticmethod
     def _event_mention(event: EventInfo) -> Mention:
-        """Узел ``[Событие: проснулся]`` (M13, M16).
+        """Узел события с уникальным именем: ``поел_2026-12-02`` (M19).
 
-        Время и дата — метаданные узла события, а не отдельные узлы:
-        иначе граф засоряется ``[сегодня в 07:00]``.
+        Дата входит в имя, чтобы события разных дней не перезаписывали
+        друг друга. Время и дата также лежат в метаданных узла.
         """
-        features = {"action": event.action}
+        name = event.action_form
+        if event.date:
+            name = f"{name}_{event.date}"
+            clock = re.search(r"\b(\d{1,2}:\d{2})\b", event.time or "")
+            if clock is not None:
+                name = f"{name}_{clock.group(1)}"
+
+        features = {
+            "action": event.action,
+            "action_form": event.action_form,
+        }
+        if event.date:
+            features["date"] = event.date
+        if event.date_label:
+            features["date_label"] = event.date_label
         features.update(PerceptionParser._event_time_metadata(event))
         return Mention(
-            lemma=event.action_form,
+            lemma=name,
             form=event.action_form,
             pos="VERB",
             node_type=NodeType.EVENT,
@@ -1158,25 +1238,49 @@ class PerceptionParser:
 
     @staticmethod
     def _event_time_metadata(event: EventInfo) -> dict[str, str]:
-        """Разбирает ``event.time`` на часы и дату для метаданных (M16)."""
+        """Время суток или часы события, без относительной даты (M19)."""
         text = event.time or ""
         metadata: dict[str, str] = {}
         clock = re.search(r"\b(\d{1,2}:\d{2})\b", text)
-        date = next(
-            (
-                word
-                for word in normalize_word(text).split()
-                if word in _TEMPORAL_ADVERBS
-            ),
-            None,
-        )
         if clock is not None:
             metadata["time"] = clock.group(1)
-        elif text and date is None:
-            metadata["time"] = text
-        if date is not None:
-            metadata["date"] = date
+            return metadata
+
+        remainder = " ".join(
+            word
+            for word in normalize_word(text).split()
+            if word not in RELATIVE_DAYS
+        )
+        if remainder:
+            metadata["time"] = remainder
         return metadata
+
+    def _preposition_before(
+        self,
+        analyzed: list[tuple[str, str, Mention | None]],
+        index: int,
+    ) -> str | None:
+        if index > 0 and self.morph.is_preposition(analyzed[index - 1][0]):
+            return normalize_word(analyzed[index - 1][0])
+        return None
+
+    def _best_event_object(
+        self,
+        items: list[tuple[Mention, str | None]],
+    ) -> Mention | None:
+        """Объект события: предпочитаем место, а не «по пути» (M19)."""
+        best: Mention | None = None
+        best_score = -1
+        for mention, preposition in items:
+            if preposition == "по" and mention.lemma in PATH_NOUNS:
+                continue
+            score = (
+                2 if preposition in DESTINATION_PREPOSITIONS else 1
+            )
+            if score >= best_score:
+                best = mention
+                best_score = score
+        return best
 
     def _event_time_tree(
         self, verb: SyntaxToken, tree: SyntaxTree
@@ -1266,6 +1370,15 @@ class PerceptionParser:
 
         return " ".join(_unique_time_parts(parts)) or None
 
+    @staticmethod
+    def _event_object_label(action: str) -> str:
+        """Семантическая метка свойства события (M19)."""
+        if action in _EVENT_FOOD_ACTIONS:
+            return EVENT_FOOD_LABEL
+        if action in _EVENT_PLACE_ACTIONS:
+            return EVENT_PLACE_LABEL
+        return EVENT_OBJECT_LABEL
+
     def _event_statements(
         self,
         subject: Mention,
@@ -1297,7 +1410,7 @@ class PerceptionParser:
                     event_mention,
                     RelationType.RELATED_TO,
                     obj,
-                    EVENT_OBJECT_LABEL,
+                    self._event_object_label(event.action),
                     polarity=polarity,
                     is_question=False,
                     sentence=sentence,
@@ -1532,17 +1645,24 @@ class PerceptionParser:
                 and lemma not in _EVENT_EXCLUDED_LEMMAS
                 and subject.lemma in {USER_LEMMA, SELF_LEMMA}
             ):
-                event_object = (
-                    self._mention(usable_objects[0][0])
-                    if usable_objects
-                    else None
+                event_pairs = [
+                    (mention, preposition)
+                    for token, preposition in usable_objects
+                    if (mention := self._mention(token)) is not None
+                ]
+                event_object = self._best_event_object(event_pairs)
+                event_time = self._event_time_tree(verb, tree)
+                event_day, event_day_label = event_date(
+                    event_time, self.clock()
                 )
                 event = EventInfo(
                     action=lemma,
                     action_form=verb.form.lower(),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
-                    time=self._event_time_tree(verb, tree),
+                    time=event_time,
+                    date=event_day,
+                    date_label=event_day_label,
                 )
                 event_mentions, event_statements = self._event_statements(
                     subject,
@@ -2307,15 +2427,29 @@ class PerceptionParser:
                 and self.morph.feature(verb_word, "tense") == "past"
                 and action_lemma not in _EVENT_EXCLUDED_LEMMAS
             ):
-                event_object = object_items[0][1] if object_items else None
+                event_object = self._best_event_object(
+                    [
+                        (
+                            mention,
+                            self._preposition_before(analyzed, index),
+                        )
+                        for index, mention in object_items
+                    ]
+                )
+                event_time = self._event_time_words(
+                    words, verb_index, sentence
+                )
+                event_day, event_day_label = event_date(
+                    event_time, self.clock()
+                )
                 event = EventInfo(
                     action=action_lemma,
                     action_form=normalize_word(verb_word),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
-                    time=self._event_time_words(
-                        words, verb_index, sentence
-                    ),
+                    time=event_time,
+                    date=event_day,
+                    date_label=event_day_label,
                 )
                 event_mentions, event_statements = self._event_statements(
                     subject,
@@ -2374,7 +2508,15 @@ class PerceptionParser:
                     )
                     if token_pos == "NOUN" and mention is not None
                 ]
-                event_object = extra_objects[0][1] if extra_objects else None
+                event_object = self._best_event_object(
+                    [
+                        (
+                            mention,
+                            self._preposition_before(analyzed, index),
+                        )
+                        for index, mention in extra_objects
+                    ]
+                )
                 if event_object is not None:
                     statement_index = extra_objects[0][0]
                     preposition = None
@@ -2398,12 +2540,18 @@ class PerceptionParser:
                             sentence=sentence,
                         )
                     )
+                event_time = self._event_time_words(words, index, sentence)
+                event_day, event_day_label = event_date(
+                    event_time, self.clock()
+                )
                 event = EventInfo(
                     action=action,
                     action_form=normalize_word(word),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
-                    time=self._event_time_words(words, index, sentence),
+                    time=event_time,
+                    date=event_day,
+                    date_label=event_day_label,
                 )
                 event_mentions, event_statements = self._event_statements(
                     subject,

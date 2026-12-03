@@ -28,7 +28,12 @@ SELF_NAME_LABEL = "Гриша"
 # Метка ребра «пользователь совершил событие».
 EVENT_LABEL = "совершил"
 EVENT_OBJECT_LABEL = "объект"
+EVENT_FOOD_LABEL = "еда"
+EVENT_PLACE_LABEL = "место"
 EVENT_TIME_LABEL = "время"
+# «По пути» — обстоятельство, а не место действия (M19).
+PATH_NOUNS = frozenset({"путь", "дорога", "время", "ход"})
+DESTINATION_PREPOSITIONS = frozenset({"в", "во", "на", "к", "ко"})
 
 
 class SpeechAct(str, Enum):
@@ -174,6 +179,11 @@ class Markers:
     # В реплике есть глагол в прошедшем времени (M18). Нужно, чтобы
     # отличить «Где я живу?» от «Где я был?».
     past_tense: bool = False
+    # Абсолютная дата из вопроса: «вчера» → 2026-12-02 (M19).
+    event_date: str | None = None
+    event_date_label: str | None = None
+    # Глагол вопроса: «Что я ел вчера?» → есть (M19).
+    question_action: str | None = None
 
     @property
     def is_greeting(self) -> bool:
@@ -197,6 +207,9 @@ class EventInfo:
     object: str | None = None
     object_form: str | None = None
     time: str | None = None
+    # Абсолютная дата события и её подпись: «2026-12-02», «вчера» (M19).
+    date: str | None = None
+    date_label: str | None = None
 
 
 @dataclass(frozen=True)

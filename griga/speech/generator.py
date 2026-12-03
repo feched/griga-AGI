@@ -16,8 +16,9 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
+    DESTINATION_PREPOSITIONS,
     EVENT_LABEL,
-    EVENT_OBJECT_LABEL,
+    PATH_NOUNS,
     USER_LEMMA,
     USER_NAME_LABEL,
     EventInfo,
@@ -61,19 +62,6 @@ _EMOTION_ADVERBS = {
     "усталость": "тяжело",
     "благодарность": "приятно",
 }
-
-# «По пути» — обстоятельство, а не место действия (M18).
-_PATH_NOUNS = frozenset({"путь", "дорога", "время", "ход"})
-_DESTINATION_PREPOSITIONS = frozenset({"в", "во", "на", "к", "ко"})
-
-# Предлоги, которые могут стоять в метке глагола «зайти_в» (M18).
-_PREPOSITIONS = frozenset(
-    {
-        "в", "во", "на", "над", "под", "за", "к", "ко", "по",
-        "с", "со", "из", "у", "о", "об", "от", "до", "для",
-        "без", "при", "через",
-    }
-)
 
 _FALLBACK_TEXT = "Я запутался, давай переформулируем."
 
@@ -497,110 +485,58 @@ class Generator:
         self,
         decision: IntentDecision,
     ) -> list[_Candidate]:
-        """Ответ на «Где я был?» / «Что я делал?» по событиям (M18)."""
+        """Ответ на «Где я был?» / «Что я ел вчера?» по событиям (M19)."""
         user = decision.topic
         if user is None:
             return []
 
-        edges = [
-            edge
-            for edge in self.graph.get_out_edges(user.id)
-            if edge.relation_type is RelationType.RELATED_TO
-            and not edge.is_negated
-        ]
-
-        # Формы событий: «зайти» → «зашел». Нужны, чтобы прямой глагол
-        # из ребра звучал в прошедшем времени.
-        event_forms: dict[str, str] = {}
-        events: list[tuple[Node, Node | None]] = []
-        for edge in edges:
+        events: list[tuple[Node, Node | None, str | None]] = []
+        for edge in self.graph.get_out_edges(user.id):
+            if edge.relation_type is not RelationType.RELATED_TO:
+                continue
+            if edge.is_negated:
+                continue
             if edge.metadata.get("label") != EVENT_LABEL:
                 continue
             event = self.graph.nodes.get(edge.target_id)
             if event is None:
                 continue
-            event_forms.setdefault(
-                self.morph.normal_form(event.name), event.name
-            )
-            object_edge = next(
-                (
-                    item
-                    for item in self.graph.get_out_edges(event.id)
-                    if item.relation_type is RelationType.RELATED_TO
-                    and not item.is_negated
-                    and item.metadata.get("label") == EVENT_OBJECT_LABEL
-                ),
-                None,
-            )
-            obj = (
-                self.graph.nodes.get(object_edge.target_id)
-                if object_edge is not None
-                else None
-            )
-            events.append((event, obj))
-
-        # Прямые рёбра «пользователь -[зайти_в]-> магазин» точнее
-        # события: в них есть и глагол, и предлог.
-        direct: list[tuple[str, str | None, Node]] = []
-        for edge in edges:
-            label = edge.metadata.get("label") or ""
-            if label == EVENT_LABEL:
+            if (
+                decision.event_date is not None
+                and event.metadata.get("date") != decision.event_date
+            ):
                 continue
-            if "_" in label:
-                verb, preposition = label.split("_", 1)
-                if preposition not in _PREPOSITIONS:
-                    continue
-            else:
-                verb, preposition = label, None
-            # Только прошедшие события: «живу в Москве» — факт, а не
-            # действие, о котором спрашивают «что я делал?» (M18).
-            if verb not in event_forms:
+            if not self._action_matches(
+                decision.event_action, self._event_action(event)
+            ):
                 continue
-            obj = self.graph.nodes.get(edge.target_id)
-            if obj is None or obj.node_type is NodeType.EVENT:
-                continue
-            direct.append((verb, preposition, obj))
+            obj, preposition = self._event_object(event, user)
+            events.append((event, obj, preposition))
 
-        chosen = self._best_personal_edge(
-            direct,
-            location=decision.question_word in {"где", "куда"},
-        )
-        if chosen is not None:
-            verb, preposition, obj = chosen
-            action = event_forms.get(verb, verb)
-            values = {
-                "ACTION": SlotValue(
-                    lemma=action,
-                    pos="VERB",
-                    text=action,
-                ),
-                "OBJECT": SlotValue(
-                    lemma=obj.name,
-                    pos="NOUN",
-                    node_id=obj.id,
-                ),
-            }
-            return self._simple_candidates(
-                Intent.ANSWER_PERSONAL_FACT,
-                values=values,
-                preposition=preposition,
-            )
-
-        # Запасной путь: событие без предлога («поел суп»).
-        chosen_event: tuple[Node, Node | None] | None = None
-        for event, obj in reversed(events):
-            chosen_event = (event, obj)
-            if obj is not None:
-                break
-        if chosen_event is None:
+        if not events:
             return []
 
-        event, obj = chosen_event
-        values = {
+        candidates = [item for item in events if item[1] is not None] or events
+        if decision.question_word in {"где", "куда"}:
+            destinations = [
+                item
+                for item in candidates
+                if item[2] in DESTINATION_PREPOSITIONS
+            ]
+            if destinations:
+                candidates = destinations
+        event, obj, preposition = candidates[-1]
+
+        action = (
+            event.metadata.get("action_form")
+            or event.metadata.get("form")
+            or event.name.split("_", 1)[0]
+        )
+        values: dict[str, SlotValue] = {
             "ACTION": SlotValue(
-                lemma=event.name,
+                lemma=action,
                 pos="VERB",
-                text=event.name,
+                text=action,
                 node_id=event.id,
             )
         }
@@ -610,35 +546,81 @@ class Generator:
                 pos="NOUN",
                 node_id=obj.id,
             )
+        when = self._date_label(decision)
+        if when is not None:
+            values["WHEN"] = SlotValue(
+                lemma=when,
+                pos="NOUN",
+                text=when,
+            )
+
         return self._simple_candidates(
-            Intent.ANSWER_PERSONAL_FACT, values=values
+            Intent.ANSWER_PERSONAL_FACT,
+            values=values,
+            preposition=preposition,
         )
 
+    def _event_action(self, event: Node) -> str:
+        action = event.metadata.get("action")
+        if action:
+            return action
+        head = event.name.split("_", 1)[0]
+        return self.morph.normal_form(head)
+
     @staticmethod
-    def _best_personal_edge(
-        items: list[tuple[str, str | None, Node]],
-        *,
-        location: bool = False,
-    ) -> tuple[str, str | None, Node] | None:
-        """Самое свежее осмысленное действие; «по пути» — не место (M18)."""
-        candidates = [
-            item
-            for item in items
-            if not (
-                item[1] == "по" and item[2].name in _PATH_NOUNS
-            )
-        ]
-        if not candidates:
-            return None
-        if location:
-            destinations = [
-                item
-                for item in candidates
-                if item[1] in _DESTINATION_PREPOSITIONS
-            ]
-            if destinations:
-                candidates = destinations
-        return candidates[-1]
+    def _action_matches(question: str | None, event: str) -> bool:
+        """«есть» и «поесть» — одно действие; «зайти» — только зайти (M19)."""
+        if not question:
+            return True
+        if question == event:
+            return True
+        short, long = sorted((question, event), key=len)
+        return len(short) >= 3 and long.endswith(short)
+
+    def _event_object(
+        self,
+        event: Node,
+        user: Node,
+    ) -> tuple[Node | None, str | None]:
+        """Объект события и предлог из ребра пользователя (M19)."""
+        for edge in self.graph.get_out_edges(event.id):
+            if edge.relation_type is not RelationType.RELATED_TO:
+                continue
+            if edge.is_negated:
+                continue
+            if edge.metadata.get("label") == EVENT_LABEL:
+                continue
+            obj = self.graph.nodes.get(edge.target_id)
+            if obj is None or obj.name in PATH_NOUNS:
+                continue
+            return obj, self._event_preposition(user, event, obj)
+        return None, None
+
+    def _event_preposition(
+        self,
+        user: Node,
+        event: Node,
+        obj: Node,
+    ) -> str | None:
+        action = event.metadata.get("action") or ""
+        for edge in self.graph.get_out_edges(user.id):
+            if edge.target_id != obj.id or edge.is_negated:
+                continue
+            label = edge.metadata.get("label") or ""
+            if "_" not in label:
+                continue
+            verb, preposition = label.split("_", 1)
+            if verb == action:
+                return preposition
+        return None
+
+    @staticmethod
+    def _date_label(decision: IntentDecision) -> str | None:
+        if decision.date_label:
+            return decision.date_label
+        if decision.event_date:
+            return decision.event_date
+        return None
 
     def _greet_candidates(
         self,

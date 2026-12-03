@@ -148,8 +148,14 @@ def _ensure_node(
         if description and not existing.metadata.get("description"):
             existing.metadata["description"] = description
             changed = True
-        # Новое время/дата события обновляют метаданные (M16).
-        for key in ("time", "date"):
+        # Новое время/дата события обновляют метаданные (M16, M19).
+        for key in (
+            "time",
+            "date",
+            "date_label",
+            "action",
+            "action_form",
+        ):
             value = mention.features.get(key)
             if value and existing.metadata.get(key) != str(value):
                 existing.metadata[key] = str(value)
@@ -163,8 +169,14 @@ def _ensure_node(
         metadata["description"] = description
     if source:
         metadata["source"] = source
-    # Время и дата события хранятся в метаданных узла (M16).
-    for key in ("time", "date"):
+    # Время и дата события хранятся в метаданных узла (M16, M19).
+    for key in (
+        "time",
+        "date",
+        "date_label",
+        "action",
+        "action_form",
+    ):
         value = mention.features.get(key)
         if value:
             metadata[key] = str(value)

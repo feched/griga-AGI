@@ -5,6 +5,7 @@ in-memory хранилище, поэтому не зависят от UDPipe и 
 """
 
 import uuid
+from datetime import date
 
 import pytest
 
@@ -98,17 +99,28 @@ def test_past_event_extracts_time_and_object(parser):
     assert event.object == "суп"
     assert event.time == "вчера"
 
+    event_lemma = next(
+        mention.lemma
+        for mention in result.nodes
+        if mention.node_type is NodeType.EVENT
+    )
+    # M19: имя события составное — «поел_2026-12-02».
+    assert event_lemma.startswith("поел_")
     assert (
-        result.find_statement("пользователь", RelationType.RELATED_TO, "поел")
+        result.find_statement(
+            "пользователь", RelationType.RELATED_TO, event_lemma
+        )
         is not None
     )
     # M16: время события не создаёт отдельный узел и ребро.
     assert (
-        result.find_statement("поел", RelationType.RELATED_TO, "вчера")
+        result.find_statement(
+            event_lemma, RelationType.RELATED_TO, "вчера"
+        )
         is None
     )
     assert (
-        result.find_statement("поел", RelationType.RELATED_TO, "суп")
+        result.find_statement(event_lemma, RelationType.RELATED_TO, "суп")
         is not None
     )
 
@@ -134,10 +146,15 @@ def test_event_turn_is_acknowledged_as_story(graph):
     assert "проснулся" in turn.response.casefold()
     assert "12:00" in turn.response
 
-    event = graph.find_node("проснулся", NodeType.EVENT)
-    assert event is not None
+    event = next(
+        node
+        for node in graph.nodes.values()
+        if node.node_type is NodeType.EVENT
+    )
+    assert event.name.startswith("проснулся_")
     assert event.metadata.get("time") == "12:00"
-    assert event.metadata.get("date") == "сегодня"
+    assert event.metadata.get("date") == date.today().isoformat()
+    assert event.metadata.get("date_label") == "сегодня"
     assert graph.find_node("сегодня в 12:00", NodeType.CONCEPT) is None
     user = graph.find_node("пользователь", NodeType.USER)
     assert user is not None

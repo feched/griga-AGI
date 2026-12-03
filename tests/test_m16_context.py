@@ -4,6 +4,8 @@
 in-memory хранилище, поэтому не зависят от UDPipe и PostgreSQL.
 """
 
+from datetime import date
+
 import pytest
 
 from griga.config import Config, PerceptionConfig
@@ -49,10 +51,14 @@ def test_coordinated_events_are_written_for_user(graph, parser):
     turn = dialogue.turn("я сегодня и поспал и поел")
 
     assert turn.intent == "запомнить_событие"
-    slept = graph.find_node("поспал", NodeType.EVENT)
-    ate = graph.find_node("поел", NodeType.EVENT)
+    events = {
+        node.metadata.get("action_form"): node
+        for node in graph.nodes.values()
+        if node.node_type is NodeType.EVENT
+    }
     user = graph.find_node("пользователь", NodeType.USER)
-    assert slept is not None and ate is not None and user is not None
+    assert set(events) == {"поспал", "поел"}
+    assert user is not None
 
 
 # --- 2. время — метаданные события, а не узел -------------------------
@@ -62,9 +68,14 @@ def test_event_time_is_metadata_not_graph_node(graph, parser):
     dialogue = make_dialogue(graph, parser)
     dialogue.turn("я сегодня проснулся в 07:00")
 
-    event = graph.find_node("проснулся", NodeType.EVENT)
-    assert event is not None
-    assert event.metadata.get("date") == "сегодня"
+    event = next(
+        node
+        for node in graph.nodes.values()
+        if node.node_type is NodeType.EVENT
+    )
+    assert event.name.startswith("проснулся_")
+    assert event.metadata.get("date") == date.today().isoformat()
+    assert event.metadata.get("date_label") == "сегодня"
     assert event.metadata.get("time") == "07:00"
     assert graph.find_node("сегодня в 07:00", NodeType.CONCEPT) is None
 
@@ -78,7 +89,8 @@ def test_snapshot_exposes_event_time_for_tooltip(graph, parser):
         node for node in snapshot.nodes if node.type == "event"
     )
     metadata = dict(event.metadata)
-    assert metadata.get("date") == "сегодня"
+    assert metadata.get("date") == date.today().isoformat()
+    assert metadata.get("date_label") == "сегодня"
     assert metadata.get("time") == "07:00"
 
 

@@ -67,6 +67,9 @@ class IntentDecision:
     topic: Node | None = None
     reason: str = ""
     question_word: str | None = None
+    event_date: str | None = None
+    date_label: str | None = None
+    event_action: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -186,8 +189,12 @@ def personal_event_edges(
     graph: KnowledgeGraph,
     user: Node,
     owner_id: uuid.UUID | None = None,
+    event_date: str | None = None,
 ):
-    """Исходящие рёбра пользователя к событиям (M18)."""
+    """Исходящие рёбра пользователя к событиям (M18, M19).
+
+    ``event_date`` — ISO-дата из вопроса: «вчера» → 2026-12-02.
+    """
     edges = graph.get_out_edges(user.id)
     if owner_id is not None:
         edges = [
@@ -195,13 +202,20 @@ def personal_event_edges(
             for edge in edges
             if edge.owner_id is None or edge.owner_id == owner_id
         ]
-    return [
-        edge
-        for edge in edges
-        if edge.relation_type is RelationType.RELATED_TO
-        and not edge.is_negated
-        and edge.metadata.get("label") == EVENT_LABEL
-    ]
+    result = []
+    for edge in edges:
+        if edge.relation_type is not RelationType.RELATED_TO:
+            continue
+        if edge.is_negated:
+            continue
+        if edge.metadata.get("label") != EVENT_LABEL:
+            continue
+        if event_date is not None:
+            target = graph.nodes.get(edge.target_id)
+            if target is None or target.metadata.get("date") != event_date:
+                continue
+        result.append(edge)
+    return result
 
 
 def definition_edges(
@@ -474,7 +488,10 @@ def choose_intent(
                 USER_LEMMA, NodeType.USER, owner_id
             )
             if user is not None and personal_event_edges(
-                graph, user, owner_id
+                graph,
+                user,
+                owner_id,
+                event_date=markers.event_date,
             ):
                 return IntentDecision(
                     Intent.ANSWER_PERSONAL_FACT,
@@ -482,6 +499,9 @@ def choose_intent(
                     topic=user,
                     reason="personal fact question",
                     question_word=markers.question_word,
+                    event_date=markers.event_date,
+                    date_label=markers.event_date_label,
+                    event_action=markers.question_action,
                 )
             return IntentDecision(
                 Intent.ADMIT_IGNORANCE,

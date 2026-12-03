@@ -100,7 +100,7 @@ class GraphSnapshot:
 def _node_view(node: Node, activation: float | None) -> NodeView:
     metadata = tuple(
         (key, str(node.metadata[key]))
-        for key in ("time", "date")
+        for key in ("date", "date_label", "time")
         if node.metadata.get(key)
     )
     return NodeView(
