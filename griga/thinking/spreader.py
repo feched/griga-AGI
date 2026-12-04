@@ -146,8 +146,18 @@ class Spreader:
             if node is None:
                 continue
 
-            outgoing = self.graph.get_out_edges(node_id)
-            incoming = self.graph.get_in_edges(node_id)
+            # Базовые факты о себе — структурные: они не должны
+            # «разогревать» посторонние темы в рабочей памяти (M21).
+            outgoing = [
+                edge
+                for edge in self.graph.get_out_edges(node_id)
+                if edge.metadata.get("seed") != "self_model"
+            ]
+            incoming = [
+                edge
+                for edge in self.graph.get_in_edges(node_id)
+                if edge.metadata.get("seed") != "self_model"
+            ]
             fan = self._fan_factor(len(outgoing) + len(incoming))
 
             for edge in outgoing:

@@ -177,7 +177,11 @@ def test_dialogue_reinforces_edge_after_fact():
     turn = dialogue.turn("Трава — это растение.")
 
     assert turn.learned
-    edge = next(iter(graph.edges.values()))
+    edge = next(
+        edge
+        for edge in graph.edges.values()
+        if edge.metadata.get("seed") != "self_model"
+    )
     assert edge.weight > 0.5
     assert dialogue.learning_log
 
@@ -189,7 +193,11 @@ def test_dialogue_learning_can_be_disabled():
     turn = dialogue.turn("Трава — это растение.")
 
     assert turn.learned == ()
-    edge = next(iter(graph.edges.values()))
+    edge = next(
+        edge
+        for edge in graph.edges.values()
+        if edge.metadata.get("seed") != "self_model"
+    )
     assert edge.weight == pytest.approx(0.55)
 
 

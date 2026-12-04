@@ -18,6 +18,10 @@ class RelationType(str, Enum):
     SYNONYM = "synonym_of"
     # Причина: [дождь] --(CAUSES)--> [мокрая трава] (M20).
     CAUSES = "causes"
+    # Самосознание: [Гриша] --(CAN)--> [запоминать факты] (M21).
+    CAN = "can"
+    # Граница возможностей: [Гриша] --(CANNOT)--> [писать код] (M21).
+    CANNOT = "cannot"
 
     @property
     def label_ru(self) -> str:
@@ -31,6 +35,8 @@ _LABELS_RU: dict[RelationType, str] = {
     RelationType.RELATED_TO: "связано_с",
     RelationType.SYNONYM: "синоним",
     RelationType.CAUSES: "вызывает",
+    RelationType.CAN: "умеет",
+    RelationType.CANNOT: "не_умеет",
 }
 
 BASE_RELATION_TYPES = frozenset(RelationType)

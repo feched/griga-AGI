@@ -42,6 +42,30 @@ _LONG_STORY_MIN_WORDS = 25
 # Приветствие с историей: больше 15 слов или несколько событий (M18).
 _GREETING_STORY_MIN_WORDS = 15
 
+# Вопросы о возможностях Гриши (M21).
+_ABILITY_WHO_RE = re.compile(r"\bкто\s+(?:ты|вы)\b")
+_ABILITY_CANNOT_RE = re.compile(
+    r"\bчто\s+(?:ты\s+)?не\s+(?:умеешь|можешь)\b"
+)
+_ABILITY_CAN_RE = re.compile(r"\bчто\s+(?:ты\s+)?(?:умеешь|можешь)\b")
+# Рефлексия о беседе (M21).
+_REFLECTION_NOUNS = frozenset(
+    {
+        "разговор",
+        "разговоре",
+        "разговора",
+        "беседа",
+        "беседе",
+        "беседы",
+        "общение",
+        "общении",
+        "общения",
+    }
+)
+_REFLECTION_CUES = frozenset(
+    {"думаешь", "скажешь", "впечатление", "понравилось"}
+)
+
 
 class Intent(str, Enum):
     """Стартовый набор ADR-004 + служебные намерения v0.1."""
@@ -63,6 +87,8 @@ class Intent(str, Enum):
     ACK_STORY = "ack_story"
     ANSWER_PERSONAL_FACT = "answer_personal_fact"
     ANSWER_WHY = "answer_why"
+    ANSWER_ABILITIES = "answer_abilities"
+    REFLECT_ON_DIALOGUE = "reflect_on_dialogue"
 
 
 @dataclass(frozen=True)
@@ -79,6 +105,10 @@ class IntentDecision:
     cause: Node | None = None
     # ``why`` / ``iz_za`` — выбор шаблона ответа.
     why_kind: str | None = None
+    # Цепочка причин от первопричины к событию (M21).
+    cause_chain: tuple[Node, ...] = ()
+    # ``can`` / ``cannot`` / ``about`` — вопрос о возможностях (M21).
+    ability_kind: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -140,8 +170,12 @@ def topic_node(
                 return node
 
     for item in memory:
-        if item.node.node_type is NodeType.CONCEPT:
-            return item.node
+        if item.node.node_type is not NodeType.CONCEPT:
+            continue
+        # Сид-модель себя не должна становиться темой случайного вопроса (M21).
+        if item.node.metadata.get("seed") == "self_model":
+            continue
+        return item.node
     return None
 
 
@@ -328,6 +362,33 @@ def transitive_edges(
     return paths
 
 
+def ability_kind(result: ParseResult) -> str | None:
+    """``can`` / ``cannot`` / ``about`` для вопроса о возможностях (M21)."""
+    text = normalize_word(result.text)
+    if _ABILITY_WHO_RE.search(text):
+        return "about"
+    if _ABILITY_CANNOT_RE.search(text):
+        return "cannot"
+    if _ABILITY_CAN_RE.search(text):
+        return "can"
+    return None
+
+
+def is_reflection_request(result: ParseResult) -> bool:
+    """«Что ты думаешь о нашем разговоре?», «Как тебе беседа?» (M21)."""
+    if not result.markers.is_question:
+        return False
+    text = normalize_word(result.text)
+    words = set(re.findall(r"[а-яе-]+", text))
+    if not words & _REFLECTION_NOUNS:
+        return False
+    return bool(
+        words & _REFLECTION_CUES
+        or "как тебе" in text
+        or "как вам" in text
+    )
+
+
 def _event_action_name(event: Node) -> str:
     return event.metadata.get("action") or event.name.split("_", 1)[0]
 
@@ -428,6 +489,101 @@ def why_target(
     return event, (causes[-1] if causes else None)
 
 
+def _event_signature(
+    graph: KnowledgeGraph, event: Node
+) -> tuple[str, str | None, frozenset[str]] | None:
+    """Признак события для склейки причины и следствия (M21)."""
+    if event.node_type is not NodeType.EVENT:
+        return None
+    action = (
+        event.metadata.get("action")
+        or event.metadata.get("action_form")
+        or event.name.split("_", 1)[0]
+    )
+    return (
+        action.casefold(),
+        event.metadata.get("date"),
+        frozenset(_event_object_names(graph, event)),
+    )
+
+
+def _same_event(graph: KnowledgeGraph, left: Node, right: Node) -> bool:
+    """Одно и то же событие, даже если узлы созданы в разных ходах."""
+    if left.id == right.id:
+        return True
+    left_signature = _event_signature(graph, left)
+    right_signature = _event_signature(graph, right)
+    if left_signature is None or right_signature is None:
+        return False
+    if (
+        left_signature[0] != right_signature[0]
+        or left_signature[1] != right_signature[1]
+    ):
+        return False
+    left_objects, right_objects = left_signature[2], right_signature[2]
+    if left_objects and right_objects:
+        return left_objects == right_objects
+    return True
+
+
+def _incoming_causes(
+    graph: KnowledgeGraph,
+    event: Node,
+    owner_id: uuid.UUID | None,
+) -> list[Node]:
+    """Входящие причины события и его эквивалентов из прошлых ходов."""
+    targets = [event]
+    targets.extend(
+        node
+        for node in graph.nodes.values()
+        if node.id != event.id and _same_event(graph, event, node)
+    )
+    causes: list[Node] = []
+    for target in targets:
+        for edge in graph.get_in_edges(target.id):
+            if edge.relation_type is not RelationType.CAUSES:
+                continue
+            if edge.is_negated:
+                continue
+            if owner_id is not None and edge.owner_id not in (
+                None,
+                owner_id,
+            ):
+                continue
+            cause = graph.nodes.get(edge.source_id)
+            if cause is not None and all(
+                cause.id != item.id for item in causes
+            ):
+                causes.append(cause)
+    return causes
+
+
+def causal_chain(
+    graph: KnowledgeGraph,
+    event: Node | None,
+    owner_id: uuid.UUID | None = None,
+    max_depth: int = 3,
+) -> tuple[Node, ...]:
+    """Цепочка причин от первопричины к событию, глубина до ``max_depth``."""
+    if event is None:
+        return ()
+    chain: list[Node] = []
+    current = event
+    seen = {event.id}
+    while len(chain) < max_depth:
+        causes = _incoming_causes(graph, current, owner_id)
+        if not causes:
+            break
+        cause = causes[-1]
+        if cause.id in seen:
+            break
+        chain.append(cause)
+        seen.add(cause.id)
+        current = cause
+    chain.reverse()
+    return tuple(chain)
+
+
 def choose_intent(
     result: ParseResult,
     graph: KnowledgeGraph,
@@ -496,14 +652,45 @@ def choose_intent(
         )
 
     if markers.is_question:
-        # «Почему …?», «Из-за чего …?» — ищем входящую причину (M20).
+        # «Что ты умеешь?», «Кто ты?» — ответ по сид-модели себя (M21).
+        kind = ability_kind(result)
+        if kind is not None:
+            self_node = graph.find_visible_node(
+                SELF_LEMMA, NodeType.SELF, owner_id
+            )
+            return IntentDecision(
+                Intent.ANSWER_ABILITIES,
+                confidence=1.0 if self_node is not None else 0.0,
+                topic=self_node,
+                ability_kind=kind,
+                reason="self abilities question",
+            )
+
+        # «Что ты думаешь о нашем разговоре?» — рефлексия по истории (M21).
+        if is_reflection_request(result):
+            return IntentDecision(
+                Intent.REFLECT_ON_DIALOGUE,
+                confidence=0.9,
+                reason="dialogue reflection",
+            )
+
+        # «Почему …?», «Из-за чего …?» — ищем входящую причину (M20),
+        # а затем цепочку причин до трёх шагов (M21).
         if markers.why_question:
             event, cause = why_target(result, graph, markers, owner_id)
+            chain = (
+                causal_chain(graph, event, owner_id)
+                if event is not None
+                else ()
+            )
+            if chain:
+                cause = chain[-1]
             return IntentDecision(
                 Intent.ANSWER_WHY,
                 confidence=0.8 if cause is not None else 0.0,
                 topic=event,
                 cause=cause,
+                cause_chain=chain,
                 why_kind=markers.why_kind,
                 reason=(
                     "cause found"

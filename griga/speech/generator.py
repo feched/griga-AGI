@@ -19,6 +19,7 @@ from griga.perception.models import (
     DESTINATION_PREPOSITIONS,
     EVENT_LABEL,
     PATH_NOUNS,
+    SELF_LEMMA,
     USER_LEMMA,
     USER_NAME_LABEL,
     EventInfo,
@@ -266,6 +267,12 @@ class Generator:
         if decision.intent is Intent.ANSWER_WHY:
             return self._why_candidates(decision)
 
+        if decision.intent is Intent.ANSWER_ABILITIES:
+            return self._ability_candidates(decision)
+
+        if decision.intent is Intent.REFLECT_ON_DIALOGUE:
+            return self._reflection_candidates(context)
+
         if decision.intent is Intent.ANSWER_PERSONAL_FACT:
             return self._personal_fact_candidates(decision)
 
@@ -484,18 +491,51 @@ class Generator:
 
         return f"{subject_text} {statement.label} {object_text}"
 
+    @staticmethod
+    def _event_phrase(node: Node) -> str:
+        return (
+            node.metadata.get("phrase")
+            or node.metadata.get("action_form")
+            or node.name.split("_", 1)[0]
+        )
+
     def _why_candidates(
         self,
         decision: IntentDecision,
     ) -> list[_Candidate]:
-        """Ответ на «Почему?» по входящей связи CAUSES (M20)."""
+        """Ответ на «Почему?» по входящей связи CAUSES (M20, M21)."""
+        chain = decision.cause_chain
+        if len(chain) >= 2 and decision.topic is not None:
+            nodes = list(chain) + [decision.topic]
+            names = ("X", "Y", "Z", "W")
+            values: dict[str, SlotValue] = {}
+            for name, node in zip(names, nodes):
+                phrase = self._event_phrase(node)
+                values[name] = SlotValue(
+                    lemma=phrase,
+                    pos="NOUN",
+                    text=phrase,
+                    node_id=node.id,
+                )
+            construction_id = (
+                "answer_why_chain"
+                if len(nodes) == 3
+                else "answer_why_chain_deep"
+            )
+            chain_candidates = [
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.ANSWER_WHY, values=values
+                )
+                if candidate.construction.id == construction_id
+            ]
+            if chain_candidates:
+                return chain_candidates
+
         if decision.cause is None:
             return self._simple_candidates(Intent.ANSWER_WHY)
 
-        phrase = (
-            decision.cause.metadata.get("phrase")
-            or decision.cause.name
-        )
+        phrase = self._event_phrase(decision.cause)
         values = {
             "X": SlotValue(
                 lemma=phrase,
@@ -516,6 +556,161 @@ class Generator:
             "answer_why_reason"
             if decision.why_kind == "iz_za"
             else "answer_why_cause"
+        )
+        preferred = [
+            candidate
+            for candidate in candidates
+            if candidate.construction.id == preferred_id
+        ]
+        rest = [
+            candidate
+            for candidate in candidates
+            if candidate.construction.id != preferred_id
+        ]
+        return preferred + rest
+
+    def _ability_nodes(
+        self,
+        self_node: Node,
+        relation: RelationType,
+    ) -> list[Node]:
+        result: list[Node] = []
+        for edge in self.graph.get_out_edges(self_node.id):
+            if edge.relation_type is not relation or edge.is_negated:
+                continue
+            target = self.graph.nodes.get(edge.target_id)
+            if target is not None:
+                result.append(target)
+        return result
+
+    def _ability_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Что ты умеешь?» и «Кто ты?» по сид-модели себя (M21)."""
+        self_node = decision.topic
+        if self_node is None:
+            self_node = self.graph.find_visible_node(
+                SELF_LEMMA, NodeType.SELF
+            )
+        if self_node is None:
+            return self._simple_candidates(Intent.ANSWER_ABILITIES)
+
+        can_nodes = self._ability_nodes(self_node, RelationType.CAN)
+        cannot_nodes = self._ability_nodes(
+            self_node, RelationType.CANNOT
+        )
+        values: dict[str, SlotValue] = {}
+        if can_nodes:
+            values["X"] = SlotValue(
+                lemma=can_nodes[0].name,
+                pos="NOUN",
+                text=can_nodes[0].name,
+                node_id=can_nodes[0].id,
+            )
+        if cannot_nodes:
+            values["Y"] = SlotValue(
+                lemma=cannot_nodes[0].name,
+                pos="NOUN",
+                text=cannot_nodes[0].name,
+                node_id=cannot_nodes[0].id,
+            )
+
+        kind = decision.ability_kind or "about"
+        allowed = {
+            "can": {"answer_abilities"},
+            "cannot": {"answer_abilities_cannot"},
+            "about": {
+                "answer_abilities_about",
+                "answer_abilities",
+            },
+        }.get(kind, {"answer_abilities_about", "answer_abilities"})
+        candidates = [
+            candidate
+            for candidate in self._simple_candidates(
+                Intent.ANSWER_ABILITIES, values=values
+            )
+            if candidate.construction.id in allowed
+        ]
+        if candidates:
+            return candidates
+        if kind in {"can", "cannot"}:
+            # Нет нужной стороны — честно говорим о себе в целом,
+            # но не отвечаем на «не умеешь» списком умений.
+            unknown = [
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.ANSWER_ABILITIES
+                )
+                if candidate.construction.id == "answer_abilities_unknown"
+            ]
+            if unknown:
+                return unknown
+        return self._simple_candidates(Intent.ANSWER_ABILITIES)
+
+    def _reflection_topic(
+        self,
+        context: TurnContext,
+    ) -> tuple[str, int] | None:
+        """Самый частый объект последних событий и фактов (M21)."""
+        counts: dict[str, int] = {}
+        display: dict[str, str] = {}
+
+        def add(lemma: str | None, node_type) -> None:
+            if not lemma:
+                return
+            key = lemma.casefold()
+            if key in {USER_LEMMA, SELF_LEMMA}:
+                return
+            if node_type in {
+                NodeType.USER,
+                NodeType.SELF,
+                NodeType.EVENT,
+            }:
+                return
+            counts[key] = counts.get(key, 0) + 1
+            # Лемма, а не словоформа: шаблон сам поставит нужный падеж.
+            display.setdefault(key, lemma)
+
+        # События точнее передают тему беседы; факты — запасной путь,
+        # когда событий в контексте нет (M21).
+        for event in context.recent_events[-10:]:
+            if event.object:
+                add(event.object, NodeType.CONCEPT)
+        if not counts:
+            for statement in context.recent_facts[-10:]:
+                if not statement.is_fact:
+                    continue
+                add(statement.object.lemma, statement.object.node_type)
+                add(statement.subject.lemma, statement.subject.node_type)
+
+        if not counts:
+            return None
+        key = max(counts, key=lambda item: (counts[item], display[item]))
+        return display[key], counts[key]
+
+    def _reflection_candidates(
+        self,
+        context: TurnContext,
+    ) -> list[_Candidate]:
+        """«Что ты думаешь о нашем разговоре?» по последним ходам (M21)."""
+        topic = self._reflection_topic(context)
+        if topic is None:
+            return self._simple_candidates(Intent.REFLECT_ON_DIALOGUE)
+
+        display, count = topic
+        values = {
+            "TOPIC": SlotValue(
+                lemma=display,
+                pos="NOUN",
+                proper=self.morph.is_proper_word(display),
+            )
+        }
+        candidates = self._simple_candidates(
+            Intent.REFLECT_ON_DIALOGUE, values=values
+        )
+        preferred_id = (
+            "reflect_topic" if count >= 2 else "reflect_single"
         )
         preferred = [
             candidate

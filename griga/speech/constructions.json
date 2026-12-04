@@ -1045,6 +1045,108 @@
       "weight": 1.0
     },
     {
+      "id": "answer_why_chain",
+      "intent": "answer_why",
+      "template": "Потому что {X}, из-за этого {Y}, а затем {Z}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"},
+        "Z": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 2.0
+    },
+    {
+      "id": "answer_why_chain_deep",
+      "intent": "answer_why",
+      "template": "Потому что {X}, из-за этого {Y}, а затем {Z}, и поэтому {W}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"},
+        "Z": {"pos": "noun", "case": "nominative"},
+        "W": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 2.1
+    },
+    {
+      "id": "answer_abilities",
+      "intent": "answer_abilities",
+      "template": "Я Гриша. Я умею {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "answer_abilities_cannot",
+      "intent": "answer_abilities",
+      "template": "Я пока не умею {Y}, я ведь модель мира.",
+      "graph_pattern": {},
+      "slots": {
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.4
+    },
+    {
+      "id": "answer_abilities_about",
+      "intent": "answer_abilities",
+      "template": "Я Гриша, модель мира. Я умею {X}, но пока не умею {Y}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
+      "id": "answer_abilities_unknown",
+      "intent": "answer_abilities",
+      "template": "Я Гриша, модель мира. Я умею запоминать факты и отвечать на вопросы.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "reflect_topic",
+      "intent": "reflect_on_dialogue",
+      "template": "Мне кажется, мы много говорили про {TOPIC}. Это была интересная беседа.",
+      "graph_pattern": {},
+      "slots": {
+        "TOPIC": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "reflect_mentioned",
+      "intent": "reflect_on_dialogue",
+      "template": "Я заметил, что ты часто упоминал {TOPIC}.",
+      "graph_pattern": {},
+      "slots": {
+        "TOPIC": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.3
+    },
+    {
+      "id": "reflect_single",
+      "intent": "reflect_on_dialogue",
+      "template": "Мне запомнилась тема «{TOPIC}».",
+      "graph_pattern": {},
+      "slots": {
+        "TOPIC": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "reflect_empty",
+      "intent": "reflect_on_dialogue",
+      "template": "Пока мне нечего сказать о нашей беседе. Давай поговорим ещё.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.5
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",

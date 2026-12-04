@@ -169,6 +169,9 @@ def test_dialogue_writes_personal_facts(storage, directory):
     dialogue.turn("Трава — это растение.")
 
     for edge in graph.edges.values():
+        # Self-Model — общая структурная модель, не личный факт (M21).
+        if edge.metadata.get("seed") == "self_model":
+            continue
         assert edge.owner_id == alice.id
     for node in graph.nodes.values():
         if node.name in {"алиса", "кофе", "трава", "растение"}:

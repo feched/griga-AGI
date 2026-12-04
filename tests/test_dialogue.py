@@ -53,14 +53,23 @@ def test_dialogue_does_not_store_questions(dialogue):
     dialogue.turn("Что такое трава?")
 
     assert dialogue.graph.find_node("трава") is None
-    assert not dialogue.graph.edges
+    # Базовые рёбра Self-Model не считаются фактами из реплики (M21).
+    assert not [
+        edge
+        for edge in dialogue.graph.edges.values()
+        if edge.metadata.get("seed") != "self_model"
+    ]
 
 
 def test_dialogue_does_not_store_negations(dialogue):
     turn = dialogue.turn("Трава не синяя.")
 
     assert turn.construction_id == "ack_negation"
-    assert not dialogue.graph.edges
+    assert not [
+        edge
+        for edge in dialogue.graph.edges.values()
+        if edge.metadata.get("seed") != "self_model"
+    ]
 
 
 def test_dialogue_keeps_history_and_last_response(dialogue):

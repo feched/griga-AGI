@@ -15,8 +15,10 @@ import uuid
 from dataclasses import dataclass, field
 
 from griga.config import Config, load_config
+from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
+from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
 from griga.perception import AppliedParse, PerceptionParser, apply_parse
 from griga.perception.models import (
@@ -102,14 +104,78 @@ class Dialogue:
         """Сид-узел [Гриша]: «ты/тебе/тебя» в речи пользователя (M13)."""
         existing = self.graph.find_node(SELF_LEMMA, NodeType.SELF)
         if existing is not None:
+            self._seed_self_model(existing)
             return existing
-        return self.graph.add_node(
+        node = self.graph.add_node(
             Node(
                 SELF_NAME,
                 NodeType.SELF,
                 metadata={"pos": "PROPN", "form": SELF_NAME, "self": "true"},
             )
         )
+        self._seed_self_model(node)
+        return node
+
+    def _seed_self_model(self, self_node: Node) -> None:
+        """Базовые факты о себе: кто я и что умею (M21).
+
+        Сид идемпотентен: повторный ``Dialogue`` на том же графе не
+        создаёт дублей. Целевые узлы — глобальные, без владельца.
+        """
+        seed = (
+            ("сущность", NodeType.CONCEPT, RelationType.IS_A, "NOUN"),
+            (
+                "разговорчивый",
+                NodeType.PROPERTY,
+                RelationType.HAS_PROPERTY,
+                "ADJ",
+            ),
+            (
+                "запоминать факты",
+                NodeType.CONCEPT,
+                RelationType.CAN,
+                "INFN",
+            ),
+            ("писать код", NodeType.CONCEPT, RelationType.CANNOT, "INFN"),
+            ("ходить", NodeType.CONCEPT, RelationType.CANNOT, "INFN"),
+        )
+        for name, node_type, relation, pos in seed:
+            target = next(
+                (
+                    node
+                    for node in self.graph.nodes.values()
+                    if node.owner_id is None
+                    and node.node_type is node_type
+                    and node.name.casefold() == name.casefold()
+                ),
+                None,
+            )
+            if target is None:
+                target = self.graph.add_node(
+                    Node(
+                        name,
+                        node_type,
+                        metadata={"pos": pos, "seed": "self_model"},
+                    )
+                )
+            if (
+                self.graph.find_edge(
+                    self_node.id, target.id, relation
+                )
+                is None
+            ):
+                self.graph.add_edge(
+                    Edge(
+                        self_node.id,
+                        target.id,
+                        relation,
+                        weight=1.0,
+                        metadata={
+                            "label": relation.label_ru,
+                            "seed": "self_model",
+                        },
+                    )
+                )
 
     def turn(self, text: str) -> TurnResult:
         parse = self.parser.parse(text)
