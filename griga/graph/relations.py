@@ -22,6 +22,10 @@ class RelationType(str, Enum):
     CAN = "can"
     # Граница возможностей: [Гриша] --(CANNOT)--> [писать код] (M21).
     CANNOT = "cannot"
+    # Профессия: [пользователь] --(WORKS_AS)--> [преподаватель] (M24).
+    WORKS_AS = "works_as"
+    # Место работы: [пользователь] --(WORKS_IN)--> [колледж] (M24).
+    WORKS_IN = "works_in"
 
     @property
     def label_ru(self) -> str:
@@ -37,6 +41,8 @@ _LABELS_RU: dict[RelationType, str] = {
     RelationType.CAUSES: "вызывает",
     RelationType.CAN: "умеет",
     RelationType.CANNOT: "не_умеет",
+    RelationType.WORKS_AS: "работает",
+    RelationType.WORKS_IN: "работает_в",
 }
 
 BASE_RELATION_TYPES = frozenset(RelationType)

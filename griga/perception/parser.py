@@ -94,6 +94,7 @@ _QUESTION_WORDS = frozenset(
         "как",
         "какой",
         "какая",
+        "какое",
         "какие",
         "каков",
         "чей",
@@ -282,6 +283,12 @@ _DEFINITION_CONTINUATION_RE = re.compile(
 )
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
+# «…, который передаёт знания» — придаточное определительное (M24).
+# Разбираем его как отдельное предложение, подставив антецедент.
+_RELATIVE_CLAUSE_RE = re.compile(
+    r",\s*котор(?:ый|ая|ое|ые|ого|ому|ым|ой|ую|ых|ыми|ом)\b",
+    re.IGNORECASE,
+)
 # «…, а …», «…, и …», «…, но …»: сочинительная связь. UDPipe может
 # отдать её как conj, parataxis или cc, поэтому делим по союзу и
 # разбираем каждую часть отдельно (M15).
@@ -596,6 +603,39 @@ def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def _split_relative_clauses(
+    sentences: tuple[str, ...], morph: Morphology
+) -> tuple[str, ...]:
+    """«X, который Y» → «X» + «Y» с подставленным антецедентом (M24).
+
+    Придаточное определительное описывает главное существительное, а не
+    продолжает именную часть сказуемого. Поэтому «Преподаватель — это
+    специалист, который передаёт знания» даёт два факта: «преподаватель
+    — это специалист» и «специалист передаёт знания».
+    """
+    parts: list[str] = []
+    for sentence in sentences:
+        match = _RELATIVE_CLAUSE_RE.search(sentence)
+        if match is None:
+            parts.append(sentence)
+            continue
+
+        head_text = sentence[: match.start()].strip()
+        tail = sentence[match.end() :].strip()
+        antecedent = None
+        for word in reversed(_WORD_RE.findall(head_text)):
+            if morph.pos(word) in {"NOUN", "PROPN"}:
+                antecedent = word
+                break
+        if not head_text or not tail or antecedent is None:
+            parts.append(sentence)
+            continue
+
+        parts.append(head_text)
+        parts.append(f"{antecedent} {tail}")
+    return tuple(parts)
+
+
 def _has_negation(sentence: str) -> bool:
     return bool(_NEGATION_RE.search(" " + sentence + " "))
 
@@ -659,10 +699,13 @@ class PerceptionParser:
             else None
         )
         markers = self._build_markers(normalized, sentences, first_tree)
+        # Придаточные «который …» разбираем отдельно: иначе их слова
+        # приклеиваются к именной части главного предложения (M24).
+        expanded = _split_relative_clauses(sentences, self.morph)
         # Сочинительные части разбираем как отдельные предложения: так
         # «X — это Y, а Y — это Z» даёт два факта, даже если UDPipe
         # пометил связь как parataxis/cc, а не conj (M15).
-        clauses = _split_coordinated(sentences)
+        clauses = _split_coordinated(expanded)
         reuse_first_tree = clauses == sentences
 
         mentions: list[Mention] = []
@@ -770,6 +813,20 @@ class PerceptionParser:
                     copula_mentions, copula_statements = self._parse_copula(
                         head, markers, is_question
                     )
+            if copula_statements:
+                # Связка «X это Y» уже разобрана структурно; не дублируем
+                # её упрощённым фактом из дерева, если у Y есть
+                # прилагательное («оплачиваемое занятие») (M24).
+                copula_subjects = {
+                    (statement.subject.lemma, statement.relation)
+                    for statement in copula_statements
+                }
+                sentence_statements = [
+                    statement
+                    for statement in sentence_statements
+                    if (statement.subject.lemma, statement.relation)
+                    not in copula_subjects
+                ]
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
             if is_question and markers.definition:
@@ -2047,6 +2104,12 @@ class PerceptionParser:
         polarity = self._sentence_polarity(sentence, markers)
         statements: list[Statement] = []
         events: list[EventInfo] = []
+        # «Я преподаватель в колледже» — профессия и место работы (M24).
+        statements.extend(
+            self._profession_statements(
+                tree, sentence, polarity, is_question
+            )
+        )
         # Причину разбираем отдельно: её узел должен получить фразу для
         # ответа «Почему?», а не потеряться среди обычных событий (M20).
         causal = self._causal_tree(tree)
@@ -2282,6 +2345,74 @@ class PerceptionParser:
 
         return mentions, statements, events
 
+    def _profession_statements(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        polarity: Polarity,
+        is_question: bool,
+    ) -> list[Statement]:
+        """«Я преподаватель в колледже» → works_as + works_in (M24).
+
+        Профессия — именной корень в именительном падеже с подлежащим
+        «я». Место работы — зависимое существительное с предлогом
+        «в»/«на».
+        """
+        if is_question:
+            return []
+
+        statements: list[Statement] = []
+        for root in tree.tokens:
+            if root.deprel != "root" or not root.is_noun:
+                continue
+            if root.upos == "PROPN":
+                continue
+            case = str(root.feats.get("Case") or "").casefold()
+            if case and case not in {"nom", "nominative"}:
+                continue
+            subject = tree.subject_of(root)
+            if subject is None or not self._is_first_person(subject):
+                continue
+
+            profession = self._mention(root)
+            if profession is None:
+                continue
+            user = self._user_mention()
+            statements.append(
+                self._statement(
+                    user,
+                    RelationType.WORKS_AS,
+                    profession,
+                    RelationType.WORKS_AS.label_ru,
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                )
+            )
+            for child in root.children:
+                if (
+                    child.deprel not in {"nmod", "obl"}
+                    or not child.is_noun
+                    or child.preposition not in {"в", "на"}
+                ):
+                    continue
+                place = self._mention(child)
+                if place is None:
+                    continue
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.WORKS_IN,
+                        place,
+                        RelationType.WORKS_IN.label_ru,
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                    )
+                )
+                break
+        return statements
+
     @staticmethod
     def _has_demonstrative_copula(
         tree: SyntaxTree, subject: SyntaxToken, noun: SyntaxToken
@@ -2313,6 +2444,7 @@ class PerceptionParser:
         sentence: str,
         polarity: Polarity,
         is_question: bool,
+        merge_adjectives: bool = False,
     ) -> tuple[Mention | None, list[Statement], list[Mention]]:
         """Собирает именную часть сказуемого из цепочки слов.
 
@@ -2320,6 +2452,8 @@ class PerceptionParser:
         Правила структурные:
 
         - прилагательное перед существительным — свойство;
+        - в определении «работа — это оплачиваемое занятие» прилагательное
+          входит в концепт, но остаётся и отдельным свойством (M24);
         - родительный падеж после существительного — ``part_of``;
         - если прилагательных нет, существительное + родительный падеж
           склеиваются в составной термин («промежуток времени»);
@@ -2357,6 +2491,31 @@ class PerceptionParser:
 
         has_dependents = bool(properties or after)
         description = right_text.strip() if has_dependents else None
+
+        # «Работа — это оплачиваемое занятие»: прилагательное входит в
+        # концепт, а has_property остаётся отдельным фактом (M24).
+        # Составной термин с родительным падежом («конкретный промежуток
+        # времени») по-прежнему раскладывается на свойство и part_of.
+        participle_properties = [
+            prop
+            for prop in properties
+            if self.morph.pos(prop.form) in {"PRTF", "PRTS"}
+        ]
+        if merge_adjectives and participle_properties and not after:
+            adjective_forms = [
+                normalize_word(prop.form) for prop in properties
+            ]
+            features = dict(head.features)
+            if description:
+                features["description"] = description
+            merged = Mention(
+                lemma=f"{' '.join(adjective_forms)} {head.lemma}",
+                form=f"{' '.join(prop.form for prop in properties)} {head.form}",
+                pos="NOUN",
+                node_type=NodeType.CONCEPT,
+                features=features,
+            )
+            return merged, extra, [merged]
 
         # «Промежуток времени» — устойчивый составной термин: склеиваем
         # существительное с зависимым родительным падежом. Если перед
@@ -2460,6 +2619,7 @@ class PerceptionParser:
             sentence=sentence,
             polarity=polarity,
             is_question=is_question,
+            merge_adjectives=True,
         )
         if obj is not None:
             relation = (
@@ -2547,6 +2707,7 @@ class PerceptionParser:
             sentence=sentence,
             polarity=polarity,
             is_question=is_question,
+            merge_adjectives=True,
         )
         if obj is None:
             return left + right, []
@@ -2927,6 +3088,86 @@ class PerceptionParser:
             effect_events,
         )
 
+    def _profession_heuristic(
+        self,
+        analyzed: list[tuple[str, str | None, Mention | None]],
+        sentence: str,
+        polarity: Polarity,
+        is_question: bool,
+    ) -> list[Statement]:
+        """Эвристический аналог правила «я + профессия + в + место» (M24)."""
+        if is_question:
+            return []
+        if any(pos in {"VERB", "INFN"} for _, pos, _ in analyzed):
+            return []
+        # Только явное «я/мы»: «это моя фамилия» — не профессия.
+        first = next(
+            (
+                index
+                for index, (word, _, _) in enumerate(analyzed)
+                if normalize_word(word) in {"я", "мы"}
+            ),
+            None,
+        )
+        if first is None:
+            return []
+
+        profession_index: int | None = None
+        place_index: int | None = None
+        preposition: str | None = None
+        for index, (word, pos, mention) in enumerate(analyzed):
+            if index <= first:
+                continue
+            normalized = normalize_word(word)
+            if normalized in {"в", "на"}:
+                preposition = normalized
+                continue
+            if pos != "NOUN" or mention is None:
+                continue
+            if profession_index is None and preposition is None:
+                profession_index = index
+            elif (
+                profession_index is not None
+                and place_index is None
+                and preposition in {"в", "на"}
+            ):
+                place_index = index
+                break
+
+        if profession_index is None:
+            return []
+        profession = analyzed[profession_index][2]
+        if profession is None:
+            return []
+
+        user = self._user_mention()
+        statements = [
+            self._statement(
+                user,
+                RelationType.WORKS_AS,
+                profession,
+                RelationType.WORKS_AS.label_ru,
+                polarity=polarity,
+                is_question=is_question,
+                sentence=sentence,
+            )
+        ]
+        if place_index is not None:
+            place = analyzed[place_index][2]
+            if place is not None:
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.WORKS_IN,
+                        place,
+                        RelationType.WORKS_IN.label_ru,
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                    )
+                )
+        return statements
+
     def _parse_heuristic(
         self,
         sentence: str,
@@ -3009,6 +3250,13 @@ class PerceptionParser:
             for word in _WORD_RE.findall(copula.group("left"))
         ):
             return mentions, [], []
+
+        # «Я преподаватель в колледже» — профессия и место (M24).
+        profession = self._profession_heuristic(
+            analyzed, sentence, polarity, is_question
+        )
+        if profession:
+            return mentions, profession, []
 
         verb_index = next(
             (i for i, (_, pos, _) in enumerate(analyzed) if pos in {"VERB", "INFN"}),

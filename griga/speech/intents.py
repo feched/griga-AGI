@@ -65,6 +65,12 @@ _REFLECTION_NOUNS = frozenset(
 _REFLECTION_CUES = frozenset(
     {"думаешь", "скажешь", "впечатление", "понравилось"}
 )
+# «Зачем ты каждый раз говоришь мне, что ты Гриша?» — мета-вопрос о
+# собственном поведении, а не запрос факта из графа (M24).
+_META_QUESTION_WORDS = frozenset({"зачем", "почему", "как"})
+_META_QUESTION_PRONOUNS = frozenset({"ты", "тебя", "тебе", "тобой"})
+_META_SPEECH_PREFIXES = ("говор", "называ")
+_WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+")
 
 
 class Intent(str, Enum):
@@ -89,6 +95,7 @@ class Intent(str, Enum):
     ANSWER_WHY = "answer_why"
     ANSWER_ABILITIES = "answer_abilities"
     REFLECT_ON_DIALOGUE = "reflect_on_dialogue"
+    META_QUESTION = "meta_question"
 
 
 @dataclass(frozen=True)
@@ -374,6 +381,22 @@ def ability_kind(result: ParseResult) -> str | None:
     return None
 
 
+def is_meta_question(result: ParseResult) -> bool:
+    """Вопрос о собственном речевом поведении Гриши (M24).
+
+    «Зачем ты каждый раз говоришь мне, что ты Гриша?» — это не запрос
+    факта из графа, а просьба объяснить, почему Гриша представляется.
+    """
+    if not result.markers.is_question:
+        return False
+    words = _WORD_RE.findall(normalize_word(result.text))
+    if not any(word in _META_QUESTION_WORDS for word in words):
+        return False
+    if not any(word in _META_QUESTION_PRONOUNS for word in words):
+        return False
+    return any(word.startswith(_META_SPEECH_PREFIXES) for word in words)
+
+
 def is_reflection_request(result: ParseResult) -> bool:
     """«Что ты думаешь о нашем разговоре?», «Как тебе беседа?» (M21)."""
     if not result.markers.is_question:
@@ -652,6 +675,13 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # «Зачем ты каждый раз говоришь мне, что ты Гриша?» — вопрос о
+        # собственном поведении, а не о факте из графа (M24).
+        if is_meta_question(result):
+            return IntentDecision(
+                Intent.META_QUESTION, reason="meta question about speech"
+            )
+
         # «Что ты умеешь?», «Кто ты?» — ответ по сид-модели себя (M21).
         kind = ability_kind(result)
         if kind is not None:

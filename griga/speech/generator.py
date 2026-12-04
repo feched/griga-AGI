@@ -65,6 +65,10 @@ _EMOTION_ADVERBS = {
 }
 
 _FALLBACK_TEXT = "Я запутался, давай переформулируем."
+# Вопросы «какой/какая/какое/какие?» ищут свойства и прямые определения.
+_KIND_QUESTION_WORDS = frozenset(
+    {"какой", "какая", "какое", "какие", "чей"}
+)
 
 # Личные местоимения для узла «пользователь» (DEBT-217).
 _USER_PRONOUNS = {
@@ -229,6 +233,9 @@ class Generator:
 
         if decision.intent is Intent.REFUSE:
             return self._simple_candidates(Intent.REFUSE)
+
+        if decision.intent is Intent.META_QUESTION:
+            return self._simple_candidates(Intent.META_QUESTION)
 
         if decision.intent is Intent.EMPATHIZE:
             emotion = result.markers.emotion
@@ -1143,13 +1150,11 @@ class Generator:
             return []
 
         candidates: list[_Candidate] = []
+        question_word = result.markers.question_word
+        kind_question = question_word in _KIND_QUESTION_WORDS
         # «Какая трава?» — все свойства сразу: «Трава — зелёная и мягкая»
         # (DEBT-208).
-        if (
-            not result.markers.definition
-            and result.markers.question_word
-            in {"какой", "какая", "какое", "какие", "чей"}
-        ):
+        if not result.markers.definition and kind_question:
             candidates.extend(
                 self._aggregate_property_candidates(topic, intents)
             )
@@ -1158,6 +1163,23 @@ class Generator:
             edges = definition_edges(self.graph, topic, owner_id)
         else:
             edges = visible_edges(self.graph, topic, owner_id)
+        # «Какое занятие?» — сначала свойства и прямые определения.
+        # Входящее is_a («работа → занятие») оставляем только как
+        # крайний случай, когда других связей нет (M24).
+        if kind_question and any(
+            edge.source_id == topic.id
+            and edge.relation_type
+            in {RelationType.HAS_PROPERTY, RelationType.IS_A}
+            for edge in edges
+        ):
+            edges = [
+                edge
+                for edge in edges
+                if not (
+                    edge.target_id == topic.id
+                    and edge.relation_type is RelationType.IS_A
+                )
+            ]
         edges = sorted(
             edges,
             key=lambda item: item.weight,
@@ -1178,6 +1200,7 @@ class Generator:
                         direction="forward",
                         intents=intents,
                         yes_no=False,
+                        question_word=question_word,
                     )
                 )
             else:
@@ -1189,13 +1212,13 @@ class Generator:
                         direction="reverse",
                         intents=intents,
                         yes_no=False,
+                        question_word=question_word,
                     )
                 )
 
         # Сначала прямые ответы, затем оговорки; внутри — релевантность
         # типу вопроса («что такое» → is_a, «где» → глагольная связь).
         order = {intent: index for index, intent in enumerate(intents)}
-        question_word = result.markers.question_word
         return sorted(
             candidates,
             key=lambda item: (
@@ -1266,7 +1289,7 @@ class Generator:
                 RelationType.IS_A,
                 RelationType.HAS_PROPERTY,
             ]
-        elif question_word in {"какой", "какая", "какие", "чей"}:
+        elif question_word in _KIND_QUESTION_WORDS:
             order = [
                 RelationType.HAS_PROPERTY,
                 RelationType.IS_A,
@@ -1294,6 +1317,7 @@ class Generator:
         direction: str,
         intents: list[Intent],
         yes_no: bool | None = None,
+        question_word: str | None = None,
     ) -> list[_Candidate]:
         if direction == "forward":
             subject, obj = topic, other
@@ -1316,6 +1340,16 @@ class Generator:
 
                 if construction.id.startswith("no_"):
                     # Отрицательные ответы собирает _negative_candidates.
+                    continue
+                if construction.id == "answer_properties":
+                    # Агрегацию нескольких свойств собирает
+                    # _aggregate_property_candidates.
+                    continue
+                if (
+                    construction.id == "answer_what_kind"
+                    and question_word not in _KIND_QUESTION_WORDS
+                ):
+                    # Короткий ответ «Оплачиваемое.» только на «какое …?».
                     continue
                 if pattern.relation is None:
                     continue
@@ -1546,6 +1580,13 @@ class Generator:
     # --- служебные преобразования -------------------------------------
 
     def _slot_from_node(self, node: Node) -> SlotValue:
+        # Для причастий («оплачиваемое») лемма в графе — глагол
+        # («оплачивать»). Сохранённая форма точнее для ответа (M24).
+        text = None
+        if node.node_type is NodeType.PROPERTY:
+            form = node.metadata.get("form")
+            if form:
+                text = str(form)
         return SlotValue(
             lemma=node.name,
             node_type=node.node_type,
@@ -1553,6 +1594,7 @@ class Generator:
             pos=str(node.metadata.get("pos") or "NOUN"),
             is_user=node.name.casefold() == USER_LEMMA,
             proper=self._is_proper_name(node),
+            text=text,
         )
 
     def _is_proper_name(self, node: Node) -> bool:

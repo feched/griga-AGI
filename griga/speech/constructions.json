@@ -125,6 +125,16 @@
       "weight": 1.0
     },
     {
+      "id": "answer_what_kind",
+      "intent": "ответить_прямо",
+      "template": "{Y}.",
+      "graph_pattern": {"relation": "has_property", "direction": "forward"},
+      "slots": {
+        "Y": {"pos": "adjective", "case": "nominative", "agree_with": "X"}
+      },
+      "weight": 1.05
+    },
+    {
       "id": "answer_part",
       "intent": "ответить_прямо",
       "template": "{X} — часть {Y}.",
@@ -660,6 +670,28 @@
       "weight": 0.4
     },
     {
+      "id": "ack_works_as",
+      "intent": "запомнить_факт",
+      "template": "Запомнил: {X} — {Y}.",
+      "graph_pattern": {"relation": "works_as", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "ack_works_in",
+      "intent": "запомнить_факт",
+      "template": "Запомнил: {X} работаешь в {Y}.",
+      "graph_pattern": {"relation": "works_in", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "prepositional"}
+      },
+      "weight": 1.0
+    },
+    {
       "id": "narrative_start",
       "intent": "начать_рассказ",
       "template": "Расскажи, я слушаю.",
@@ -736,6 +768,22 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 1.0
+    },
+    {
+      "id": "meta_question_politeness",
+      "intent": "meta_question",
+      "template": "Я так устроен: при знакомстве я всегда представляюсь. Извини, если это надоедает.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "meta_question_stop",
+      "intent": "meta_question",
+      "template": "Я просто пытаюсь быть вежливым. Больше не буду.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.9
     },
     {
       "id": "answer_self",
