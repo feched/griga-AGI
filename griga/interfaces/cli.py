@@ -1,4 +1,4 @@
-"""CLI v0.1: статус проекта и интерактивный диалог."""
+"""CLI v0.2: статус проекта и интерактивный диалог."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from griga.config import load_config
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="griga",
-        description="Griga AGI v0.1 — граф знаний и символический диалог.",
+        description="Griga AGI v0.2 — граф знаний и символический диалог.",
     )
     parser.add_argument("--version", action="store_true", help="показать версию")
     parser.add_argument(
@@ -114,7 +114,7 @@ def _run_chat(
             return 0
 
         print(f"Пользователь: {user.name}")
-        print("Гриша v0.1. Пиши факты или вопросы. Выход: «выход».")
+        print("Гриша v0.2. Пиши факты или вопросы. Выход: «выход».")
         while True:
             try:
                 raw = input("Вы: ")
@@ -273,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "safety":
         return _run_safety(cfg)
 
-    print(f"Griga AGI v0.1 ({__version__}) — каркас проекта.")
+    print(f"Griga AGI v{__version__} — каркас проекта.")
     print(f"storage: {cfg.storage.backend} ({cfg.storage.database_url_env})")
     print(
         "activation: "

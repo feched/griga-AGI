@@ -10,7 +10,7 @@ def test_version(capsys):
 def test_status_reports_adr_parameters(capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
-    assert "Griga AGI v0.1" in out
+    assert f"Griga AGI v{__version__}" in out
     assert "D=0.85" in out
     assert "T=0.1" in out
     assert "eta=0.05" in out
