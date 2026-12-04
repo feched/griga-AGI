@@ -9,11 +9,11 @@
 
 ## Документы
 
-- [`docs/VISION.md`](docs/VISION.md) — что и зачем.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — как устроено.
-- [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — термины.
-- [`docs/adr/`](docs/adr/README.md) — журнал архитектурных решений.
-- [`CHANGELOG.md`](CHANGELOG.md) — история релизов.
+- [`VISION.md`](VISION.md) — что и зачем.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — как устроено.
+- [`GLOSSARY.md`](GLOSSARY.md) — термины.
+- [`adr/`](adr/README.md) — журнал архитектурных решений.
+- [`CHANGELOG.md`](../CHANGELOG.md) — история релизов.
 
 ## Scope v0.1 (ADR-015)
 
@@ -53,7 +53,7 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Схема лежит в [`griga/storage/schema.sql`](griga/storage/schema.sql).
+Схема лежит в [`griga/storage/schema.sql`](../griga/storage/schema.sql).
 
 ### Активация (ADR-003)
 
@@ -244,7 +244,7 @@ Copy-Item .env.example .env
 `/user`, `/verbose`, `/clear`, `/quit`. После каждого ответа — компактная
 трасса: намерение, конструкция, число попыток. Граф по-прежнему живёт в
 PostgreSQL; `/export` сохраняет снимок в `interfaces/graph_snapshot.json`
-(файл не коммитится). Подробнее — [`interfaces/README.md`](interfaces/README.md).
+(файл не коммитится). Подробнее — [`interfaces/README.md`](../interfaces/README.md).
 
 Ярлык **Griga Graph** открывает живой D3-визуализатор в браузере. Его
 можно держать рядом с окном чата: сервер перечитывает граф из PostgreSQL
@@ -262,7 +262,7 @@ PostgreSQL; `/export` сохраняет снимок в `interfaces/graph_snaps
 .\.venv\Scripts\python.exe -m scripts.run_eval --json
 ```
 
-Набор лежит в [`eval/`](eval/): `corpus.txt` (18 фактов) и
+Набор лежит в [`eval/`](../eval/): `corpus.txt` (18 фактов) и
 `questions.json` (20 вопросов). Раннер пишет корпус в память, задаёт
 вопросы и проверяет не только ожидаемые слова (с учётом склонения), но и
 инварианты: намерение, отсутствие fallback, отсутствие дословного повтора
@@ -279,7 +279,7 @@ PostgreSQL; `/export` сохраняет снимок в `interfaces/graph_snaps
 .\.venv\Scripts\python.exe -m scripts.run_multi_turn --json
 ```
 
-Набор лежит в [`eval/multi_turn/`](eval/multi_turn/): знакомство и личные
+Набор лежит в [`eval/multi_turn/`](../eval/multi_turn/): знакомство и личные
 факты, свойства, «не знаю → факт → ответ», коррекция отрицанием и
 мини-история. Каждый сценарий идёт на **чистом** in-memory графе. Кроме
 слов и намерений проверяются **инварианты графа** — например, что после
@@ -294,7 +294,7 @@ PostgreSQL; `/export` сохраняет снимок в `interfaces/graph_snaps
 транзитивный вывод (DEBT-213) и капитализацию имён (DEBT-218);
 фаза 4 — банк уточнений (DEBT-214) и умную коррекцию свойств
 (DEBT-216). Подробнее —
-[`eval/multi_turn/README.md`](eval/multi_turn/README.md).
+[`eval/multi_turn/README.md`](../eval/multi_turn/README.md).
 
 ## Структура
 
