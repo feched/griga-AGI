@@ -369,6 +369,15 @@ _FIRST_PERSON_FORMS = frozenset(
 )
 _NAME_VERBS = frozenset({"звать", "называть", "называться"})
 
+# Императивы восприятия в начале реплики — дискурсивные маркеры, а не
+# команда что-то сделать: «Смотри, я поел суп» (M22).
+_DISCOURSE_MARKERS = frozenset({"смотри", "слушай", "представь", "гляди"})
+_DISCOURSE_MARKER_RE = re.compile(
+    r"^\s*(?:смотри|слушай|представь|гляди)(?:\s*[-–—]\s*ка)?"
+    r"\s*[,:;—–-]\s*",
+    re.IGNORECASE,
+)
+
 _PROPERTY_POS = frozenset({"ADJF", "ADJS", "COMP", "PRTF", "PRTS"})
 
 # Части речи, которые могут быть синонимами: наречия и прилагательные.
@@ -546,6 +555,20 @@ def _split_sentences(text: str) -> tuple[str, ...]:
     return tuple(part for part in parts if part)
 
 
+def _strip_discourse_markers(text: str) -> str:
+    """Убирает «смотри/слушай/представь/гляди» в начале предложения (M22)."""
+    cleaned: list[str] = []
+    for sentence in _split_sentences(text):
+        rest = sentence
+        while True:
+            stripped = _DISCOURSE_MARKER_RE.sub("", rest, count=1).strip()
+            if not stripped or stripped == rest:
+                break
+            rest = stripped
+        cleaned.append(rest or sentence)
+    return " ".join(cleaned)
+
+
 def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
     """Делит предложения по сочинительным союзам (M15).
 
@@ -626,6 +649,8 @@ class PerceptionParser:
         # Опечатки исправляем до синтаксиса: «рассказтть» → «рассказать»
         # (M12 фаза 5). Слова, которых нет в словаре, остаются как есть.
         normalized = self.morph.correct_words(raw)
+        # «Смотри, я поел суп» — маркер восприятия, а не команда (M22).
+        normalized = _strip_discourse_markers(normalized)
 
         sentences = _split_sentences(normalized)
         first_tree = (
@@ -659,6 +684,19 @@ class PerceptionParser:
             intent_only = index == 0 and (
                 markers.narrative_start or markers.explain_failure
             )
+
+            # «Моё имя Васильев Александр Ильич» — личный факт об имени,
+            # а не определение слова «имя» (M22).
+            name_statement = self._name_noun_statement(
+                sentence,
+                is_question,
+                self._sentence_polarity(sentence, markers),
+            )
+            if name_statement is not None:
+                mentions.append(name_statement.object)
+                if not intent_only:
+                    statements.append(name_statement)
+                continue
 
             # Связка через тире обрабатывается до синтаксиса: это структура
             # «X — это Y», «X — часть Y», «X — зелёная».
@@ -942,12 +980,27 @@ class PerceptionParser:
                 if (
                     lemma in _NARRATIVE_VERBS
                     and verb.feats.get("VerbForm") == "Fin"
-                    and any(
+                ):
+                    if any(
                         child.deprel in {"ccomp", "advcl", "xcomp"}
                         for child in verb.children
-                    )
-                ):
-                    return True
+                    ):
+                        return True
+                    # «Расскажу о поездке», «Поведаю, как всё было»:
+                    # глагол речи с «как/о» — начало рассказа (M22).
+                    if any(
+                        child.form.lower() in {"как", "о", "об", "про"}
+                        or child.deprel == "mark"
+                        for child in verb.children
+                    ):
+                        return True
+                    # Предлог может быть ребёнком существительного
+                    # («расскажу [о поездке]»), поэтому смотрим слова.
+                    if any(
+                        normalize_word(word) in {"как", "о", "об", "про"}
+                        for word in _WORD_RE.findall(sentence)
+                    ):
+                        return True
             return False
 
         words = _WORD_RE.findall(sentence)
@@ -968,6 +1021,12 @@ class PerceptionParser:
             if lemma in _NARRATIVE_VERBS and self.morph.pos(word) == "VERB":
                 rest = words[index + 1 :]
                 if any(self.morph.pos(item) == "VERB" for item in rest):
+                    return True
+                # «Расскажу о поездке», «Поведаю, как всё было» (M22).
+                if any(
+                    normalize_word(item) in {"как", "о", "об", "про"}
+                    for item in rest
+                ):
                     return True
         return False
 
@@ -1834,7 +1893,11 @@ class PerceptionParser:
         subject_token = tree.subject_of(verb)
         if subject_token is not None and self._is_first_person(subject_token):
             subject_token = None
-        name = self._mention(subject_token) if subject_token else None
+        name = (
+            self._name_mention(subject_token, tree)
+            if subject_token is not None
+            else None
+        )
         if name is not None and not name.is_concept:
             name = None
 
@@ -1853,6 +1916,114 @@ class PerceptionParser:
             sentence=sentence,
         )
         return statement, True
+
+    def _is_proper_token(self, token: SyntaxToken) -> bool:
+        if token.upos == "PROPN":
+            return True
+        return token.is_noun and self.morph.is_proper_word(token.form)
+
+    def _name_mention(
+        self, token: SyntaxToken, tree: SyntaxTree
+    ) -> Mention | None:
+        """Имя из одного или нескольких имён собственных подряд (M22).
+
+        «Васильев Александр Ильич» — один узел, а не три отдельных.
+        """
+        if not self._is_proper_token(token):
+            return self._mention(token)
+
+        tokens = sorted(tree.tokens, key=lambda item: item.id)
+        index = next(
+            (i for i, item in enumerate(tokens) if item.id == token.id),
+            None,
+        )
+        if index is None:
+            return self._mention(token)
+
+        run = [token]
+        cursor = index + 1
+        while cursor < len(tokens) and self._is_proper_token(tokens[cursor]):
+            run.append(tokens[cursor])
+            cursor += 1
+        cursor = index - 1
+        while cursor >= 0 and self._is_proper_token(tokens[cursor]):
+            run.insert(0, tokens[cursor])
+            cursor -= 1
+
+        if len(run) == 1:
+            return self._mention(token)
+        return self._combined_name_mention(
+            [item.form for item in run], dict(token.feats)
+        )
+
+    def _combined_name_mention(
+        self, forms: list[str], features: dict[str, str] | None = None
+    ) -> Mention:
+        lemmas = [self.morph.normal_form(form) for form in forms]
+        return Mention(
+            lemma=" ".join(lemmas),
+            form=" ".join(forms),
+            pos="PROPN",
+            node_type=NodeType.CONCEPT,
+            features=dict(features or {}),
+        )
+
+    def _drop_name_components(
+        self, mentions: list[Mention], name: Mention
+    ) -> list[Mention]:
+        """Убирает отдельные части ФИО, оставляя один составной узел (M22)."""
+        if " " not in name.lemma:
+            return mentions
+        parts = set(name.lemma.split())
+        return [
+            mention
+            for mention in mentions
+            if not (
+                mention.is_concept
+                and mention.lemma in parts
+                and self.morph.is_proper_word(mention.form)
+            )
+        ]
+
+    def _name_noun_statement(
+        self,
+        sentence: str,
+        is_question: bool,
+        polarity: Polarity,
+    ) -> Statement | None:
+        """«Моё имя Васильев Александр Ильич» → пользователь -[имя]-> … (M22)."""
+        if is_question:
+            return None
+        words = _WORD_RE.findall(sentence)
+        normalized = [normalize_word(word) for word in words]
+        if "имя" not in normalized:
+            return None
+        index = normalized.index("имя")
+        if not any(word in _FIRST_PERSON_FORMS for word in normalized[:index]):
+            return None
+
+        proper: list[str] = []
+        for word in words[index + 1 :]:
+            if normalize_word(word) in {"это", "является", "есть"}:
+                continue
+            if self.morph.is_proper_word(word):
+                proper.append(word)
+                continue
+            if proper:
+                break
+        if not proper:
+            return None
+
+        name = self._combined_name_mention(proper)
+        return self._statement(
+            self._user_mention(),
+            RelationType.RELATED_TO,
+            name,
+            USER_NAME_LABEL,
+            polarity=polarity,
+            is_question=False,
+            sentence=sentence,
+        )
 
     # --- разбор по дереву UDPipe ---------------------------------------
 
@@ -1907,6 +2078,10 @@ class PerceptionParser:
             if handled:
                 if name_statement is not None:
                     statements.append(name_statement)
+                    mentions[:] = self._drop_name_components(
+                        mentions, name_statement.object
+                    )
+                    mentions.append(name_statement.object)
                 continue
 
             # «Слово опять обозначает повторение»: мета-глагол говорит
@@ -2043,6 +2218,9 @@ class PerceptionParser:
         )
         for adjective in tree.adjectives:
             if definition_question:
+                continue
+            # «Второе имя» — составной термин, а не свойство (M22).
+            if self.morph.is_ordinal(adjective.form):
                 continue
             if adjective.deprel == "amod" and has_copula:
                 continue
@@ -2239,7 +2417,7 @@ class PerceptionParser:
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
         right_text = match.group("right")
-        right = self._phrase_mentions(right_text)
+        right = self._merge_ordinals(self._phrase_mentions(right_text))
         subject = next((item for item in left if item.is_concept), None)
         if subject is None or not right:
             syn_mentions, syn_statements = self._synonym_copula(
@@ -2329,7 +2507,7 @@ class PerceptionParser:
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
         right_text = match.group("right")
-        right = self._phrase_mentions(right_text)
+        right = self._merge_ordinals(self._phrase_mentions(right_text))
         subjects = [item for item in left if item.is_concept]
         if len(subjects) != 1 or not right:
             syn_mentions, syn_statements = self._synonym_copula(
@@ -2849,7 +3027,20 @@ class PerceptionParser:
                     and pos == "NOUN"
                     and mention is not None
                 ]
-                if name_mentions:
+                # «Васильев Александр Ильич» — один узел имени (M22).
+                # Берём непрерывную цепочку имён после глагола, чтобы не
+                # склеить имя с другим собственным словом в предложении.
+                proper_words: list[str] = []
+                for index, (word, _, _) in enumerate(analyzed):
+                    if index <= verb_index:
+                        continue
+                    if self.morph.is_proper_word(word):
+                        proper_words.append(word)
+                    elif proper_words:
+                        break
+                if proper_words:
+                    obj = self._combined_name_mention(proper_words)
+                elif name_mentions:
                     obj = name_mentions[-1]
                 elif is_question and markers.question_word is not None:
                     obj = self._open_mention(markers.question_word)
@@ -2867,6 +3058,8 @@ class PerceptionParser:
                             sentence=sentence,
                         )
                     )
+                    mentions[:] = self._drop_name_components(mentions, obj)
+                    mentions.append(obj)
                 return mentions, statements, events
 
             subject = next(
@@ -3166,10 +3359,57 @@ class PerceptionParser:
             if normalized in _SECOND_PERSON_FORMS:
                 result.append(self._self_mention())
                 continue
-            item = self._mention_from_form(word)
+            if self.morph.is_ordinal(word):
+                item = self._ordinal_mention(word)
+            else:
+                item = self._mention_from_form(word)
             if item is not None:
                 result.append(item)
         return result
+
+    def _ordinal_mention(self, form: str) -> Mention | None:
+        """Порядковое числительное как часть составного термина (M22).
+
+        «Второе имя» — это узел «второе имя», а не свойство «имя второе».
+        """
+        lemma = normalize_word(form)
+        if not self._is_node_word(lemma):
+            return None
+        return Mention(
+            lemma=lemma,
+            form=form,
+            pos="ADJF",
+            node_type=NodeType.PROPERTY,
+            features={"ordinal": "true"},
+        )
+
+    def _merge_ordinals(self, mentions: list[Mention]) -> list[Mention]:
+        """Склеивает только «порядковое числительное + существительное» (M22)."""
+        merged: list[Mention] = []
+        index = 0
+        while index < len(mentions):
+            mention = mentions[index]
+            if (
+                mention.is_property
+                and mention.features.get("ordinal")
+                and index + 1 < len(mentions)
+                and mentions[index + 1].is_concept
+            ):
+                noun = mentions[index + 1]
+                merged.append(
+                    Mention(
+                        lemma=f"{normalize_word(mention.form)} {noun.lemma}",
+                        form=f"{mention.form} {noun.form}",
+                        pos="NOUN",
+                        node_type=NodeType.CONCEPT,
+                        features=dict(noun.features),
+                    )
+                )
+                index += 2
+                continue
+            merged.append(mention)
+            index += 1
+        return merged
 
     def _merge_terms(self, mentions: list[Mention]) -> list[Mention]:
         """Склеивает «прилагательное + существительное» в один концепт.
@@ -3187,7 +3427,9 @@ class PerceptionParser:
             if mention.is_concept and adjectives:
                 gender = self.morph.gender(mention.lemma)
                 adjective_lemmas = [
-                    normalize_word(
+                    normalize_word(item.form)
+                    if item.features.get("ordinal")
+                    else normalize_word(
                         self.morph.inflect_adjective(
                             item.lemma,
                             case="nominative",

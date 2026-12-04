@@ -74,6 +74,7 @@ _PREPOSITION_CASE = {
 
 
 _ALPHABET = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
+_VOWELS = frozenset("аеёиоуыэюя")
 _CORRECTION_WORD_RE = re.compile(r"[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)?")
 
 
@@ -95,6 +96,8 @@ class Morphology:
         self._morph = pymorphy2.MorphAnalyzer()
         self._cache: dict[str, Any] = {}
         self._known_cache: dict[str, bool] = {}
+        self._ordinal_cache: dict[str, bool] = {}
+        self._typo_cache: dict[str, str | None] = {}
 
     def parse(self, word: str):
         key = normalize_word(word)
@@ -145,6 +148,24 @@ class Morphology:
     def is_function(self, word: str) -> bool:
         return self.pos(word) in _FUNCTION_POS
 
+    def is_ordinal(self, word: str) -> bool:
+        """Порядковое числительное: «первый», «второе», «третий» (M22).
+
+        pymorphy2 иногда выбирает для формы «второе» разбор NOUN, поэтому
+        проверяем все варианты разбора, а не только первый. Признак
+        порядкового числительного — граммема ``Anum``.
+        """
+        key = normalize_word(word)
+        cached = self._ordinal_cache.get(key)
+        if cached is None:
+            cached = any(
+                "Anum" in parse.tag.grammemes
+                and parse.tag.POS in {"ADJF", "NUMR"}
+                for parse in self._morph.parse(key)
+            )
+            self._ordinal_cache[key] = cached
+        return cached
+
     # --- опечатки (M12 фаза 5) ----------------------------------------
 
     def word_is_known(self, word: str) -> bool:
@@ -180,23 +201,57 @@ class Morphology:
     def correct_typo(self, word: str) -> str | None:
         """Возвращает исправленное слово для опечатки или ``None``.
 
+        Результат кэшируется по нормальной форме: одно и то же слово в
+        разных ходах не пересчитывается (M22).
+        """
+        norm = normalize_word(word)
+        if norm in self._typo_cache:
+            return self._typo_cache[norm]
+        corrected = self._correct_typo(word)
+        self._typo_cache[norm] = corrected
+        return corrected
+
+    def _correct_typo(self, word: str) -> str | None:
+        """Внутренняя реализация :meth:`correct_typo` (M22).
+
         Правило не опирается на список слов: если pymorphy2 не знает
         слово, ищем ближайшее известное на расстоянии одной правки.
-        Имена собственные не трогаем, если исходное слово написано со
+        Для имён собственных дистанция расширена (M22): известные имена
+        допускают схлопывание повторных гласных («Алеександр» →
+        «Александр»), неизвестные — поиск на расстоянии до двух правок.
+        Обычные слова не трогаем, если исходное слово написано со
         строчной буквы.
         """
         norm = normalize_word(word)
-        if len(norm) < 5 or self.word_is_known(norm):
-            return None
-        if "-" in norm:
+        if len(norm) < 5 or "-" in norm:
             return None
 
         def rank(candidate: str) -> tuple[bool, bool, int]:
+            # Отрицательная разница длин: из двух кандидатов ближе тот,
+            # чья длина совпадает с исходным словом (M22).
             return (
                 candidate[:1] == norm[:1],
                 candidate[-1:] == norm[-1:],
-                abs(len(candidate) - len(norm)),
+                -abs(len(candidate) - len(norm)),
             )
+
+        proper = word[:1].isupper() and self.is_proper_word(word)
+
+        if self.word_is_known(norm):
+            # Известное имя может быть опечаткой-дублем: pymorphy2 знает
+            # «Алеександр» как отдельное имя. Схлопываем только повторы
+            # гласных, чтобы не портить «Анна» или «Филипп».
+            if not proper:
+                return None
+            collapsed = [
+                candidate
+                for candidate in self._vowel_run_collapse_candidates(norm)
+                if self.word_is_known(candidate)
+                and self.is_proper_word(candidate)
+            ]
+            if not collapsed:
+                return None
+            return self._match_case(word, max(collapsed, key=rank))
 
         # Повтор буквы: «пппрошло» → «прошло», «генееральную» →
         # «генеральную». Это структурная правка, а не список слов.
@@ -209,30 +264,55 @@ class Morphology:
             best = max(collapsed, key=rank)
             return self._match_case(word, best)
 
-        known = [
-            candidate
-            for candidate in self._edit_candidates(norm)
-            if self.word_is_known(candidate)
-        ]
+        if proper:
+            known = [
+                candidate
+                for candidate in self._edit_candidates(norm)
+                if self.word_is_known(candidate)
+                and self.is_proper_word(candidate)
+            ]
+            # Две правки — только если одной не хватило: перебор второго
+            # уровня дорогой, поэтому он остаётся запасным вариантом.
+            if not known:
+                known = list(self._distance_two_candidates(norm))
+        else:
+            known = [
+                candidate
+                for candidate in self._edit_candidates(norm)
+                if self.word_is_known(candidate)
+            ]
+            if not word[:1].isupper():
+                not_names = [
+                    candidate
+                    for candidate in known
+                    if not self.is_proper_word(candidate)
+                ]
+                if not_names:
+                    known = not_names
+
         if not known:
             return None
-
-        if not word[:1].isupper():
-            not_names = [
-                candidate
-                for candidate in known
-                if not self.is_proper_word(candidate)
-            ]
-            if not_names:
-                known = not_names
-
         best = max(known, key=rank)
         return self._match_case(word, best)
 
     @staticmethod
     def _run_collapse_candidates(word: str) -> set[str]:
         """Варианты с схлопнутыми повторами: каждая серия — 1 или 2 буквы."""
-        runs = list(re.finditer(r"(.)\1+", word))
+        return Morphology._collapse_runs(word, re.finditer(r"(.)\1+", word))
+
+    @staticmethod
+    def _vowel_run_collapse_candidates(word: str) -> set[str]:
+        """Схлопывание только повторных гласных (M22)."""
+        runs = [
+            match
+            for match in re.finditer(r"(.)\1+", word)
+            if match.group(1) in _VOWELS
+        ]
+        return Morphology._collapse_runs(word, runs)
+
+    @staticmethod
+    def _collapse_runs(word: str, runs) -> set[str]:
+        runs = list(runs)
         if not runs:
             return set()
         variants: set[str] = set()
@@ -247,6 +327,31 @@ class Morphology:
             variants.add("".join(parts))
         variants.discard(word)
         return variants
+
+    def _distance_two_candidates(self, word: str) -> set[str]:
+        """Известные имена собственные на расстоянии до двух правок (M22).
+
+        Перебор второго уровня дорогой, поэтому промежуточные варианты
+        отсекаются: имя должно начинаться с той же буквы и отличаться по
+        длине не больше чем на две буквы.
+        """
+        if len(word) > 12:
+            return set()
+        found: set[str] = set()
+        for first in self._edit_candidates(word):
+            if (
+                first[:1] != word[:1]
+                or abs(len(first) - len(word)) > 2
+            ):
+                continue
+            if self.word_is_known(first) and self.is_proper_word(first):
+                found.add(first)
+            for second in self._edit_candidates(first):
+                if second[:1] != word[:1]:
+                    continue
+                if self.word_is_known(second) and self.is_proper_word(second):
+                    found.add(second)
+        return found
 
     @staticmethod
     def _match_case(original: str, corrected: str) -> str:

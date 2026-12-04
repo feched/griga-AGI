@@ -11,8 +11,9 @@
 
 from __future__ import annotations
 
+import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from griga.config import Config, load_config
 from griga.graph.edge import Edge
@@ -25,8 +26,10 @@ from griga.perception.models import (
     SELF_LEMMA,
     SELF_NAME,
     EventInfo,
+    Mention,
     ParseError,
     ParseResult,
+    Polarity,
     SpeechAct,
     Statement,
 )
@@ -99,6 +102,8 @@ class Dialogue:
         # Контекст для «о чём мы говорили?» (M16).
         self.recent_events: list[EventInfo] = []
         self.recent_facts: list[Statement] = []
+        # Последний объект прошлого хода для «Нет, это …» (M22).
+        self._last_object_id: uuid.UUID | None = None
 
     def _ensure_self_node(self) -> Node:
         """Сид-узел [Гриша]: «ты/тебе/тебя» в речи пользователя (M13)."""
@@ -177,11 +182,81 @@ class Dialogue:
                     )
                 )
 
+    def _resolve_correction_coreference(
+        self, parse: ParseResult
+    ) -> ParseResult:
+        """«Нет, это моя фамилия» → [прошлый объект] -[is_a]-> [фамилия] (M22).
+
+        Упрощённая кореференция «это»: если коррекция не дала фактов, но
+        назвала новый концепт, привязываем его к последнему объекту
+        предыдущего хода.
+        """
+        if (
+            not parse.markers.correction
+            or parse.statements
+            or self._last_object_id is None
+            or not re.search(r"\bэто\b", parse.text.casefold())
+        ):
+            return parse
+
+        target = next(
+            (
+                mention
+                for mention in reversed(parse.nodes)
+                if mention.node_type is NodeType.CONCEPT
+            ),
+            None,
+        )
+        source = self.graph.nodes.get(self._last_object_id)
+        if target is None or source is None:
+            return parse
+
+        subject = Mention(
+            lemma=source.name,
+            form=str(source.metadata.get("form", source.name)),
+            pos=str(source.metadata.get("pos", "NOUN")),
+            node_type=source.node_type,
+            features={},
+        )
+        statement = Statement(
+            subject=subject,
+            relation=RelationType.IS_A,
+            object=target,
+            label=RelationType.IS_A.label_ru,
+            polarity=Polarity.ASSERTED,
+            confidence=0.55,
+            is_question=False,
+            source_text=parse.text,
+            metadata={"parser": "coreference"},
+        )
+        return replace(parse, statements=parse.statements + (statement,))
+
+    def _remember_last_object(self, parse: ParseResult) -> None:
+        for statement in parse.statements:
+            if not statement.is_fact:
+                continue
+            obj = self.graph.find_visible_node(
+                statement.object.lemma,
+                statement.object.node_type,
+                self.owner_id,
+            )
+            subject = self.graph.find_visible_node(
+                statement.subject.lemma,
+                statement.subject.node_type,
+                self.owner_id,
+            )
+            if obj is not None:
+                self._last_object_id = obj.id
+            elif subject is not None:
+                self._last_object_id = subject.id
+
     def turn(self, text: str) -> TurnResult:
         parse = self.parser.parse(text)
+        parse = self._resolve_correction_coreference(parse)
         applied = apply_parse(
             parse, self.graph, owner_id=self.owner_id
         )
+        self._remember_last_object(parse)
 
         anomalies: tuple[Anomaly, ...] = ()
         if applied.edge_count or applied.node_count:
