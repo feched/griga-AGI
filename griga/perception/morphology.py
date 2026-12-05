@@ -110,6 +110,31 @@ class Morphology:
     def normal_form(self, word: str) -> str:
         return normalize_word(self.parse(word).normal_form)
 
+    def proper_name_lemma(self, word: str) -> str:
+        """Начальная форма имени, устойчивая к омонимии падежей (M26).
+
+        pymorphy2 для «Ульяну» даёт два равновероятных разбора: мужское
+        дательное «ульян» и женское винительное «ульяна». Для узла графа
+        нужна именительная форма, поэтому при равном счёте предпочитаем
+        вариант, оканчивающийся на «-а/-я».
+        """
+        key = normalize_word(word)
+        parses = self._morph.parse(key)
+        if parses:
+            best = max(item.score for item in parses)
+            candidates = [
+                item for item in parses if item.score == best
+            ]
+            if key.endswith(("у", "ю")):
+                feminine = [
+                    item
+                    for item in candidates
+                    if normalize_word(item.normal_form).endswith(("а", "я"))
+                ]
+                if feminine:
+                    return normalize_word(feminine[0].normal_form)
+        return self.normal_form(word)
+
     def pos(self, word: str) -> str | None:
         return self.parse(word).tag.POS
 

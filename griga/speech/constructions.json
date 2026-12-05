@@ -589,6 +589,18 @@
       "weight": 1.0
     },
     {
+      "id": "ack_possessive",
+      "intent": "запомнить_факт",
+      "template": "{X} — твоя {Y}.",
+      "graph_pattern": {"relation": "is_a", "direction": "forward"},
+      "label": "притяжательное",
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
       "id": "ack_synonym",
       "intent": "запомнить_факт",
       "template": "Понял: {X} — то же самое, что {Y}.",

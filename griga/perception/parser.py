@@ -382,6 +382,69 @@ _FIRST_PERSON_FORMS = frozenset(
 )
 _NAME_VERBS = frozenset({"звать", "называть", "называться"})
 
+# Притяжательные формы первого лица: «Ульяна моя девушка» (M26).
+_FIRST_PERSON_POSSESSIVES = frozenset(
+    {
+        "мой",
+        "моя",
+        "моё",
+        "мое",
+        "мои",
+        "моего",
+        "моей",
+        "моему",
+        "моим",
+        "моих",
+        "моими",
+        "моем",
+        "моём",
+        "наш",
+        "наша",
+        "наше",
+        "наши",
+        "нашего",
+        "нашей",
+        "нашему",
+        "нашим",
+        "наших",
+        "нашими",
+    }
+)
+
+# Местоимения, которые могут отсылать к предыдущему существительному:
+# «про Ульяну, это моя девушка, я её люблю» (M26).
+_ANAPHORIC_PRONOUNS = frozenset(
+    {
+        "это",
+        "этот",
+        "эта",
+        "эти",
+        "тот",
+        "та",
+        "те",
+        "он",
+        "она",
+        "оно",
+        "они",
+        "его",
+        "ее",
+        "её",
+        "их",
+        "ему",
+        "ей",
+        "им",
+        "ими",
+        "него",
+        "нее",
+        "неё",
+        "них",
+        "нем",
+        "ней",
+        "ним",
+        "ними",
+    }
+)
+
 # Императивы восприятия в начале реплики — дискурсивные маркеры, а не
 # команда что-то сделать: «Смотри, я поел суп» (M22).
 _DISCOURSE_MARKERS = frozenset({"смотри", "слушай", "представь", "гляди"})
@@ -712,6 +775,20 @@ class PerceptionParser:
             else None
         )
         markers = self._build_markers(normalized, sentences, first_tree)
+        # «Доброе утро» — чистое приветствие: не создаём узлы «утро» и
+        # «добрый» (M26). Если в реплике есть ещё факты, разбираем как обычно.
+        if (
+            markers.speech_act is SpeechAct.GREETING
+            and sentences
+            and all(self._is_pure_greeting(sentence) for sentence in sentences)
+        ):
+            greeting_text = markers.greeting or normalized
+            return ParseResult(
+                text=greeting_text.capitalize(),
+                markers=markers,
+                sentences=(greeting_text,),
+                error=None,
+            )
         # Придаточные «который …» разбираем отдельно: иначе их слова
         # приклеиваются к именной части главного предложения (M24).
         expanded = _split_relative_clauses(sentences, self.morph)
@@ -1234,6 +1311,32 @@ class PerceptionParser:
                     return greeting
                 break
         return None
+
+    def _is_pure_greeting(self, sentence: str) -> bool:
+        """«Доброе утро» — только приветствие, а не факт «утро доброе».
+
+        Если вся реплика состоит из приветствия и допустимых частиц
+        перед ним, синтаксис не должен создавать узлы (M26).
+        """
+        words = _WORD_RE.findall(normalize_word(sentence))
+        if not words:
+            return False
+        for greeting in _GREETINGS:
+            parts = _WORD_RE.findall(greeting)
+            if not parts:
+                continue
+            if words == parts:
+                return True
+            if (
+                len(words) > len(parts)
+                and words[-len(parts) :] == parts
+                and all(
+                    self.morph.pos(word) in _GREETING_PREFIX_POS
+                    for word in words[: -len(parts)]
+                )
+            ):
+                return True
+        return False
 
     def _detect_attribution(self, sentences: tuple[str, ...]) -> str | None:
         for sentence in sentences:
@@ -1949,7 +2052,13 @@ class PerceptionParser:
         """
         current = verb
         for _ in range(3):
-            if current.deprel not in {"xcomp", "ccomp", "advcl", "conj"}:
+            if current.deprel not in {
+                "xcomp",
+                "ccomp",
+                "advcl",
+                "conj",
+                "parataxis",
+            }:
                 return None
             head = tree.token(current.head)
             if head is None or not head.is_verb:
@@ -1959,6 +2068,148 @@ class PerceptionParser:
                 return subject
             current = head
         return None
+
+    def _verb_polarity(
+        self, verb: SyntaxToken, markers: Markers, sentence: str
+    ) -> Polarity:
+        """Отрицание относится к своему глаголу, а не ко всей реплике (M26).
+
+        «Я не рассказывал про Ульяну, это моя девушка»: «не» гасит только
+        «рассказывал», а второй факт остаётся утвердительным.
+        """
+        if verb.negated:
+            # «Нет, я люблю чай» — коррекция, а не отрицание глагола.
+            if markers.correction:
+                negating = {
+                    child.form.lower()
+                    for child in verb.children
+                    if child.form.lower() in {"не", "нет", "ни"}
+                }
+                if not (negating & {"не", "ни"}):
+                    return self._polarity(False, markers, sentence)
+            return Polarity.NEGATED
+        return self._polarity(False, markers, sentence)
+
+    def _nominal_mention(self, token: SyntaxToken) -> Mention | None:
+        """Имя собственное, которое UDPipe ошибочно пометил ADJ.
+
+        «Ульяна моя девушка»: «Ульяна» — субъект-концепт, а не свойство
+        «девушка — ульяна» (M26).
+        """
+        if token.is_adjective and self.morph.is_proper_word(token.form):
+            lemma = self.morph.proper_name_lemma(token.form)
+            if not self._is_node_word(lemma):
+                return None
+            return Mention(
+                lemma=lemma,
+                form=token.form,
+                pos="PROPN",
+                node_type=NodeType.CONCEPT,
+                features=dict(token.feats),
+            )
+        return self._mention(token)
+
+    def _resolve_pronoun(
+        self, token: SyntaxToken, tree: SyntaxTree
+    ) -> Mention | None:
+        """Анафора «это/её» → ближайшее предшествующее имя (M26)."""
+        if not token.is_pronoun:
+            return None
+        if normalize_word(token.form) not in _ANAPHORIC_PRONOUNS:
+            return None
+        candidates = [
+            item
+            for item in tree.tokens
+            if item.id < token.id and item.is_noun
+        ]
+        if not candidates:
+            return None
+        proper = [item for item in candidates if item.is_proper_noun]
+        antecedent = proper[-1] if proper else candidates[-1]
+        return self._mention(antecedent)
+
+    def _is_possessive_name(
+        self, adjective: SyntaxToken, tree: SyntaxTree
+    ) -> bool:
+        """«Ульяна» в «Ульяна моя девушка» — имя, а не прилагательное."""
+        if not self.morph.is_proper_word(adjective.form):
+            return False
+        for noun in tree.nouns:
+            if noun.deprel not in {"nsubj", "root"}:
+                continue
+            if tree.token(noun.head) is not adjective:
+                continue
+            if any(
+                child.deprel in {"det", "poss"}
+                and normalize_word(child.form) in _FIRST_PERSON_POSSESSIVES
+                for child in noun.children
+            ):
+                return True
+        return False
+
+    def _possessive_statements(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        markers: Markers,
+        is_question: bool,
+    ) -> tuple[list[Mention], list[Statement]]:
+        """«Ульяна моя девушка» → Ульяна is_a девушка (M26).
+
+        Притяжательное «моя» не делает «девушку» субъектом. Субъект —
+        имя/местоимение, к которому относится притяжательное.
+        """
+        mentions: list[Mention] = []
+        statements: list[Statement] = []
+        polarity = self._polarity(False, markers, sentence)
+
+        for noun in tree.nouns:
+            if not any(
+                child.deprel in {"det", "poss"}
+                and normalize_word(child.form) in _FIRST_PERSON_POSSESSIVES
+                for child in noun.children
+            ):
+                continue
+
+            subject_token = tree.subject_of(noun)
+            if subject_token is None and noun.deprel in {"nsubj", "root"}:
+                head = tree.token(noun.head)
+                if head is not None and (
+                    head.is_noun or head.is_adjective
+                ):
+                    subject_token = head
+            if subject_token is None:
+                continue
+
+            if subject_token.is_pronoun:
+                subject = self._resolve_pronoun(subject_token, tree)
+            else:
+                subject = self._nominal_mention(subject_token)
+            obj = self._mention(noun)
+            if (
+                subject is None
+                or obj is None
+                or not subject.is_concept
+                or not obj.is_concept
+            ):
+                continue
+            if subject.lemma.casefold() == obj.lemma.casefold():
+                continue
+
+            mentions.extend([subject, obj])
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.IS_A,
+                    obj,
+                    "притяжательное",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                )
+            )
+
+        return mentions, statements
 
     def _name_statement(
         self,
@@ -2170,6 +2421,9 @@ class PerceptionParser:
             lemma = self.morph.normal_form(verb.form)
             if verb.upos == "AUX":
                 continue
+            verb_polarity = self._verb_polarity(
+                verb, markers, sentence
+            )
 
             # «Вася сказал, что ...» — глагол речи с придаточным:
             # сам по себе он не факт, придаточное разберётся отдельно.
@@ -2210,29 +2464,43 @@ class PerceptionParser:
             subject = self._subject_mention(tree.subject_of(verb))
             if subject is None:
                 subject = self._inherited_subject(verb, tree)
+            if subject is None and verb.feats.get("Tense") == "Past":
+                # Эллипсис подлежащего: «Сделал завтрак» = пользователь (M26).
+                subject = self._user_mention()
             if subject is None:
                 continue
 
-            object_tokens = [
-                (token, token.preposition)
-                for token in tree.objects_of(verb)
-            ]
-            object_tokens += [
-                (token, token.preposition)
-                for token in tree.prepositional_objects_of(verb)
-            ]
+            object_items: list[
+                tuple[SyntaxToken, str | None, Mention]
+            ] = []
+            for token in tree.objects_of(verb):
+                mention = self._mention(token)
+                if mention is not None:
+                    object_items.append((token, token.preposition, mention))
+            for token in tree.prepositional_objects_of(verb):
+                mention = self._mention(token)
+                if mention is not None:
+                    object_items.append((token, token.preposition, mention))
+            # «я её люблю»: местоимение-объект отсылает к имени (M26).
+            for child in verb.children:
+                if (
+                    child.is_pronoun
+                    and child.deprel in {"obj", "obl", "iobj"}
+                ):
+                    mention = self._resolve_pronoun(child, tree)
+                    if mention is not None:
+                        object_items.append(
+                            (child, child.preposition, mention)
+                        )
 
             usable_objects = [
-                (token, preposition)
-                for token, preposition in object_tokens
-                if self._mention(token) is not None
+                (token, preposition, mention)
+                for token, preposition, mention in object_items
+                if mention is not None
             ]
 
             if usable_objects:
-                for object_token, preposition in usable_objects:
-                    obj = self._mention(object_token)
-                    if obj is None:
-                        continue
+                for object_token, preposition, obj in usable_objects:
                     relation, label, swap = self._verb_relation(
                         lemma, preposition
                     )
@@ -2242,7 +2510,7 @@ class PerceptionParser:
                             relation,
                             subject if swap else obj,
                             label,
-                            polarity=polarity,
+                            polarity=verb_polarity,
                             is_question=is_question,
                             sentence=sentence,
                         )
@@ -2257,7 +2525,7 @@ class PerceptionParser:
                         relation,
                         subject if swap else obj,
                         label,
-                        polarity=polarity,
+                        polarity=verb_polarity,
                         is_question=True,
                         sentence=sentence,
                     )
@@ -2274,8 +2542,8 @@ class PerceptionParser:
             ):
                 event_pairs = [
                     (mention, preposition)
-                    for token, preposition in usable_objects
-                    if (mention := self._mention(token)) is not None
+                    for token, preposition, mention in usable_objects
+                    if mention is not None
                 ]
                 event_pair = self._best_event_object_pair(event_pairs)
                 event_object = (
@@ -2301,7 +2569,7 @@ class PerceptionParser:
                     subject,
                     event,
                     event_object,
-                    polarity=polarity,
+                    polarity=verb_polarity,
                     sentence=sentence,
                 )
                 mentions.extend(event_mentions)
@@ -2335,6 +2603,9 @@ class PerceptionParser:
                 continue
             # «Второе имя» — составной термин, а не свойство (M22).
             if self.morph.is_ordinal(adjective.form):
+                continue
+            # «Ульяна моя девушка»: имя, а не свойство «девушка — ульяна».
+            if self._is_possessive_name(adjective, tree):
                 continue
             if adjective.deprel == "amod" and has_copula:
                 continue
@@ -2393,6 +2664,15 @@ class PerceptionParser:
                     sentence=sentence,
                 )
             )
+
+        # 4. Притяжательные: «Ульяна моя девушка» (M26).
+        possessive_mentions, possessive_statements = (
+            self._possessive_statements(
+                tree, sentence, markers, is_question
+            )
+        )
+        mentions.extend(possessive_mentions)
+        statements.extend(possessive_statements)
 
         return mentions, statements, events
 
@@ -3657,7 +3937,13 @@ class PerceptionParser:
 
     def _mention(self, token: SyntaxToken) -> Mention | None:
         if token.is_noun:
-            return self._concept(token.form, token.upos, token.feats)
+            mention = self._concept(token.form, token.upos, token.feats)
+            if mention is not None and token.is_proper_noun:
+                # «про Ульяну» → узел «ульяна», а не «ульян» (M26).
+                lemma = self.morph.proper_name_lemma(token.form)
+                if lemma and self._is_node_word(lemma):
+                    mention = replace(mention, lemma=lemma)
+            return mention
         if token.is_adjective:
             return self._property(token.form, token.upos, token.feats)
         return None

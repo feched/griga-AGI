@@ -191,7 +191,8 @@ class Generator:
             if (
                 context.last_response
                 and normalized == _normalize_text(context.last_response)
-                and candidate.construction.id != "clarify_word_definition"
+                and candidate.construction.id
+                not in {"clarify_word_definition", "ack_possessive"}
                 and candidate.construction.intent
                 is not Intent.ANSWER_PERSONAL_FACT
             ):
@@ -1870,7 +1871,8 @@ class Generator:
         if (
             context.last_response
             and _normalize_text(text) == _normalize_text(context.last_response)
-            and candidate.construction.id != "clarify_word_definition"
+            and candidate.construction.id
+            not in {"clarify_word_definition", "ack_possessive"}
             and candidate.construction.intent
             is not Intent.ANSWER_PERSONAL_FACT
         ):
