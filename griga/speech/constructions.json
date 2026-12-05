@@ -764,7 +764,7 @@
     {
       "id": "refuse_action",
       "intent": "отказать",
-      "template": "В v0.1 я не выполняю действия и не пишу код. Могу поговорить и запомнить факты.",
+      "template": "В этой версии я не выполняю действия и не пишу код. Могу поговорить и запомнить факты.",
       "graph_pattern": {},
       "slots": {},
       "weight": 1.0
@@ -786,6 +786,44 @@
       "weight": 0.9
     },
     {
+      "id": "answer_identity_work",
+      "intent": "answer_identity",
+      "template": "Ты работаешь {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "answer_identity_who",
+      "intent": "answer_identity",
+      "template": "Ты — {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.1
+    },
+    {
+      "id": "tell_about_self",
+      "intent": "tell_about_self",
+      "template": "Я Гриша. Я умею общаться, запоминать факты и искать причины. Я не умею ходить и писать код.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.2
+    },
+    {
+      "id": "clarify_event_property",
+      "intent": "clarify_event",
+      "template": "Я запомнил событие: \"{X}\". А что именно тебя интересует в этом событии?",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 2.0
+    },
+    {
       "id": "answer_self",
       "intent": "ответить_о_себе",
       "template": "Я Гриша. Я слушаю тебя, запоминаю факты и отвечаю по тому, что уже знаю.",
@@ -796,7 +834,7 @@
     {
       "id": "answer_self_short",
       "intent": "ответить_о_себе",
-      "template": "Я Гриша, собеседник v0.1. Могу запоминать факты и отвечать на вопросы по графу.",
+      "template": "Я Гриша, собеседник этой версии. Могу запоминать факты и отвечать на вопросы по графу.",
       "graph_pattern": {},
       "slots": {},
       "weight": 0.9
@@ -816,6 +854,29 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 1.5
+    },
+    {
+      "id": "ack_event_object_time_prep",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION} {PREP} {OBJECT} {TIME}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"},
+        "TIME": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.55
+    },
+    {
+      "id": "ack_event_object_prep",
+      "intent": "запомнить_событие",
+      "template": "Ты {ACTION} {PREP} {OBJECT}. А что было дальше?",
+      "graph_pattern": {},
+      "slots": {
+        "ACTION": {"pos": "noun", "case": "nominative"},
+        "OBJECT": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.45
     },
     {
       "id": "ack_event_object_time",

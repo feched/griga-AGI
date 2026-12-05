@@ -71,6 +71,13 @@ _META_QUESTION_WORDS = frozenset({"зачем", "почему", "как"})
 _META_QUESTION_PRONOUNS = frozenset({"ты", "тебя", "тебе", "тобой"})
 _META_SPEECH_PREFIXES = ("говор", "называ")
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+")
+# «Расскажи о себе» — самопрезентация, а не команда (M25).
+_SELF_DISCLOSURE_RE = re.compile(
+    r"\bрасскажи(?:те)?\s+(?:мне\s+)?(?:о|про)\s+себ[ея]\b"
+)
+# «Кто я такой?», «Кем я работаю?» — вопросы о личности пользователя (M25).
+_IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
+_IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
 
 
 class Intent(str, Enum):
@@ -96,6 +103,9 @@ class Intent(str, Enum):
     ANSWER_ABILITIES = "answer_abilities"
     REFLECT_ON_DIALOGUE = "reflect_on_dialogue"
     META_QUESTION = "meta_question"
+    ANSWER_IDENTITY = "answer_identity"
+    TELL_ABOUT_SELF = "tell_about_self"
+    CLARIFY_EVENT = "clarify_event"
 
 
 @dataclass(frozen=True)
@@ -116,6 +126,10 @@ class IntentDecision:
     cause_chain: tuple[Node, ...] = ()
     # ``can`` / ``cannot`` / ``about`` — вопрос о возможностях (M21).
     ability_kind: str | None = None
+    # ``work`` / ``who`` — вопрос о личности пользователя (M25).
+    identity_kind: str | None = None
+    # Найденная профессия или категория пользователя (M25).
+    identity_target: Node | None = None
 
 
 def question_statements(result: ParseResult):
@@ -397,6 +411,76 @@ def is_meta_question(result: ParseResult) -> bool:
     return any(word.startswith(_META_SPEECH_PREFIXES) for word in words)
 
 
+def is_tell_about_self(result: ParseResult) -> bool:
+    """«Расскажи о себе» — самопрезентация, а не команда (M25)."""
+    return bool(_SELF_DISCLOSURE_RE.search(normalize_word(result.text)))
+
+
+def identity_kind(result: ParseResult) -> str | None:
+    """``work`` / ``who`` для «Кем я работаю?», «Кто я такой?» (M25)."""
+    if not result.markers.is_question:
+        return None
+    text = normalize_word(result.text)
+    words = set(_WORD_RE.findall(text))
+    if not words & _IDENTITY_PRONOUNS:
+        return None
+    if _IDENTITY_WORK_RE.search(text):
+        return "work"
+    if words & {"кто", "кем", "какой", "какая", "каков"}:
+        return "who"
+    return None
+
+
+def identity_target(
+    graph: KnowledgeGraph,
+    kind: str,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None]:
+    """Пользователь и его профессия/категория из графа (M25)."""
+    user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    if user is None:
+        return None, None
+    relations = (
+        (RelationType.WORKS_AS,)
+        if kind == "work"
+        else (RelationType.IS_A, RelationType.WORKS_AS)
+    )
+    for relation in relations:
+        for edge in graph.get_out_edges(user.id):
+            if edge.relation_type is not relation or edge.is_negated:
+                continue
+            if edge.weight < 0.5:
+                continue
+            if owner_id is not None and edge.owner_id not in (None, owner_id):
+                continue
+            target = graph.nodes.get(edge.target_id)
+            if target is not None:
+                return user, target
+    return user, None
+
+
+def recent_event_node(
+    graph: KnowledgeGraph,
+    memory: WorkingMemory,
+    owner_id: uuid.UUID | None = None,
+) -> Node | None:
+    """Последнее событие из рабочей памяти или графа (M25)."""
+    for item in memory:
+        node = item.node
+        if node.node_type is not NodeType.EVENT:
+            continue
+        if owner_id is not None and node.owner_id not in (None, owner_id):
+            continue
+        return node
+    events = [
+        node
+        for node in graph.nodes.values()
+        if node.node_type is NodeType.EVENT
+        and (owner_id is None or node.owner_id in (None, owner_id))
+    ]
+    return events[-1] if events else None
+
+
 def is_reflection_request(result: ParseResult) -> bool:
     """«Что ты думаешь о нашем разговоре?», «Как тебе беседа?» (M21)."""
     if not result.markers.is_question:
@@ -630,6 +714,12 @@ def choose_intent(
             )
         return IntentDecision(Intent.GREET, reason="greeting")
 
+    # «Расскажи о себе» — самопрезентация, а не команда (M25).
+    if is_tell_about_self(result):
+        return IntentDecision(
+            Intent.TELL_ABOUT_SELF, reason="self disclosure request"
+        )
+
     if markers.speech_act is SpeechAct.COMMAND:
         return IntentDecision(Intent.REFUSE, reason="command")
 
@@ -681,6 +771,49 @@ def choose_intent(
             return IntentDecision(
                 Intent.META_QUESTION, reason="meta question about speech"
             )
+
+        # «Кем я работаю?», «Кто я такой?» — личность пользователя (M25).
+        identity = identity_kind(result)
+        if identity is not None:
+            user, target = identity_target(graph, identity, owner_id)
+            if target is None:
+                return IntentDecision(
+                    Intent.ADMIT_IGNORANCE,
+                    confidence=0.0,
+                    topic=user,
+                    reason="identity not found",
+                )
+            return IntentDecision(
+                Intent.ANSWER_IDENTITY,
+                confidence=1.0,
+                topic=user,
+                identity_kind=identity,
+                identity_target=target,
+                reason="identity found",
+            )
+
+        # «Какая пара?» о событии: свойств у события нет, честно
+        # уточняем, что именно интересует (M25).
+        if markers.question_word in {
+            "какой",
+            "какая",
+            "какое",
+            "какие",
+        }:
+            event = (
+                topic
+                if topic is not None and topic.node_type is NodeType.EVENT
+                else None
+            )
+            if event is None and topic is None:
+                event = recent_event_node(graph, memory, owner_id)
+            if event is not None:
+                return IntentDecision(
+                    Intent.CLARIFY_EVENT,
+                    confidence=0.9,
+                    topic=event,
+                    reason="kind question about event",
+                )
 
         # «Что ты умеешь?», «Кто ты?» — ответ по сид-модели себя (M21).
         kind = ability_kind(result)

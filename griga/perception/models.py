@@ -210,6 +210,8 @@ class EventInfo:
     action_form: str
     object: str | None = None
     object_form: str | None = None
+    # Предлог объекта события: «пошел в колледж» (M25).
+    preposition: str | None = None
     time: str | None = None
     # Абсолютная дата события и её подпись: «2026-12-02», «вчера» (M19).
     date: str | None = None

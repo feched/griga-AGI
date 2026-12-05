@@ -63,8 +63,11 @@ _GREETINGS: tuple[str, ...] = (
     "здравствуй",
     "привет",
     "здорово",
+    "здарова",
+    "здаров",
     "салют",
     "хай",
+    "ку",
 )
 _GREETING_LEMMAS = frozenset(
     {
@@ -73,8 +76,11 @@ _GREETING_LEMMAS = frozenset(
         "здравствуй",
         "здравствуйте",
         "здорово",
+        "здарова",
+        "здаров",
         "салют",
         "хай",
+        "ку",
     }
 )
 # «Снова привет», «ну привет»: наречия/частицы перед приветствием не
@@ -689,6 +695,13 @@ class PerceptionParser:
         # Опечатки исправляем до синтаксиса: «рассказтть» → «рассказать»
         # (M12 фаза 5). Слова, которых нет в словаре, остаются как есть.
         normalized = self.morph.correct_words(raw)
+        # «Здарова» корректор может принять за опечатку и испортить
+        # приветствие; тогда оставляем исходный текст (M25).
+        if (
+            self._detect_greeting(_split_sentences(raw)) is not None
+            and self._detect_greeting(_split_sentences(normalized)) is None
+        ):
+            normalized = raw
         # «Смотри, я поел суп» — маркер восприятия, а не команда (M22).
         normalized = _strip_discourse_markers(normalized)
 
@@ -847,6 +860,21 @@ class PerceptionParser:
                 mentions.append(term)
 
         deduped_statements = self._dedupe_statements(statements)
+        # «Здарова, <мусор>»: приветствие без явного факта или события
+        # не должно тянуть остаток фразы в граф (M25).
+        if (
+            markers.is_greeting
+            and not deduped_statements
+            and not events
+            and not markers.is_question
+        ):
+            greeting_text = markers.greeting or normalized
+            return ParseResult(
+                text=greeting_text.capitalize(),
+                markers=markers,
+                sentences=(greeting_text,),
+                error=None,
+            )
         error = self._parse_error(raw, markers, deduped_statements)
         return ParseResult(
             text=normalized,
@@ -1404,6 +1432,8 @@ class PerceptionParser:
             features["date"] = event.date
         if event.date_label:
             features["date_label"] = event.date_label
+        if event.preposition:
+            features["preposition"] = event.preposition
         if event.phrase:
             features["phrase"] = event.phrase
         features.update(PerceptionParser._event_time_metadata(event))
@@ -1443,12 +1473,12 @@ class PerceptionParser:
             return normalize_word(analyzed[index - 1][0])
         return None
 
-    def _best_event_object(
+    def _best_event_object_pair(
         self,
         items: list[tuple[Mention, str | None]],
-    ) -> Mention | None:
-        """Объект события: предпочитаем место, а не «по пути» (M19)."""
-        best: Mention | None = None
+    ) -> tuple[Mention, str | None] | None:
+        """Объект события и его предлог (M25)."""
+        best: tuple[Mention, str | None] | None = None
         best_score = -1
         for mention, preposition in items:
             if preposition == "по" and mention.lemma in PATH_NOUNS:
@@ -1457,9 +1487,17 @@ class PerceptionParser:
                 2 if preposition in DESTINATION_PREPOSITIONS else 1
             )
             if score >= best_score:
-                best = mention
+                best = (mention, preposition)
                 best_score = score
         return best
+
+    def _best_event_object(
+        self,
+        items: list[tuple[Mention, str | None]],
+    ) -> Mention | None:
+        """Объект события: предпочитаем место, а не «по пути» (M19)."""
+        pair = self._best_event_object_pair(items)
+        return pair[0] if pair is not None else None
 
     # --- причинно-следственные связи (M20) ----------------------------
 
@@ -1606,7 +1644,11 @@ class PerceptionParser:
             subject = self._inherited_subject(verb, tree)
         if subject is None:
             return None, [], []
-        obj = self._best_event_object(self._object_pairs(verb, tree))
+        pair = self._best_event_object_pair(
+            self._object_pairs(verb, tree)
+        )
+        obj = pair[0] if pair is not None else None
+        preposition = pair[1] if pair is not None else None
         time = self._event_time_tree(verb, tree)
         date, date_label = event_date(time, self.clock())
         event = EventInfo(
@@ -1614,6 +1656,7 @@ class PerceptionParser:
             action_form=normalize_word(verb.form),
             object=obj.lemma if obj is not None else None,
             object_form=obj.form if obj is not None else None,
+            preposition=preposition,
             time=time,
             date=date,
             date_label=date_label,
@@ -1698,13 +1741,15 @@ class PerceptionParser:
                     subject = self._inherited_subject(cause_token, tree)
 
             if subject is not None:
-                obj = self._best_event_object(
+                pair = self._best_event_object_pair(
                     self._object_pairs(cause_token, tree)
                 )
+                obj = pair[0] if pair is not None else None
                 cause = replace(
                     cause,
                     object=obj.lemma if obj is not None else None,
                     object_form=obj.form if obj is not None else None,
+                    preposition=pair[1] if pair is not None else None,
                 )
                 cause_mentions, cause_statements = self._event_statements(
                     subject,
@@ -2232,7 +2277,10 @@ class PerceptionParser:
                     for token, preposition in usable_objects
                     if (mention := self._mention(token)) is not None
                 ]
-                event_object = self._best_event_object(event_pairs)
+                event_pair = self._best_event_object_pair(event_pairs)
+                event_object = (
+                    event_pair[0] if event_pair is not None else None
+                )
                 event_time = self._event_time_tree(verb, tree)
                 event_day, event_day_label = event_date(
                     event_time, self.clock()
@@ -2242,6 +2290,9 @@ class PerceptionParser:
                     action_form=verb.form.lower(),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
+                    preposition=(
+                        event_pair[1] if event_pair is not None else None
+                    ),
                     time=event_time,
                     date=event_day,
                     date_label=event_day_label,
@@ -2969,12 +3020,13 @@ class PerceptionParser:
             for index, (_, pos, mention) in enumerate(analyzed)
             if index > verb_index and pos == "NOUN" and mention is not None
         ]
-        obj = self._best_event_object(
+        pair = self._best_event_object_pair(
             [
                 (mention, self._preposition_before(analyzed, index))
                 for index, mention in object_items
             ]
         )
+        obj = pair[0] if pair is not None else None
         time = self._event_time_words(words, verb_index, text)
         date, date_label = event_date(time, self.clock())
         event = EventInfo(
@@ -2982,6 +3034,7 @@ class PerceptionParser:
             action_form=normalize_word(verb_word),
             object=obj.lemma if obj is not None else None,
             object_form=obj.form if obj is not None else None,
+            preposition=pair[1] if pair is not None else None,
             time=time,
             date=date,
             date_label=date_label,
@@ -3396,7 +3449,7 @@ class PerceptionParser:
                 and self.morph.feature(verb_word, "tense") == "past"
                 and action_lemma not in _EVENT_EXCLUDED_LEMMAS
             ):
-                event_object = self._best_event_object(
+                event_pair = self._best_event_object_pair(
                     [
                         (
                             mention,
@@ -3404,6 +3457,9 @@ class PerceptionParser:
                         )
                         for index, mention in object_items
                     ]
+                )
+                event_object = (
+                    event_pair[0] if event_pair is not None else None
                 )
                 event_time = self._event_time_words(
                     words, verb_index, sentence
@@ -3416,6 +3472,9 @@ class PerceptionParser:
                     action_form=normalize_word(verb_word),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
+                    preposition=(
+                        event_pair[1] if event_pair is not None else None
+                    ),
                     time=event_time,
                     date=event_day,
                     date_label=event_day_label,
@@ -3477,7 +3536,7 @@ class PerceptionParser:
                     )
                     if token_pos == "NOUN" and mention is not None
                 ]
-                event_object = self._best_event_object(
+                event_pair = self._best_event_object_pair(
                     [
                         (
                             mention,
@@ -3485,6 +3544,9 @@ class PerceptionParser:
                         )
                         for index, mention in extra_objects
                     ]
+                )
+                event_object = (
+                    event_pair[0] if event_pair is not None else None
                 )
                 if event_object is not None:
                     statement_index = extra_objects[0][0]
@@ -3518,6 +3580,9 @@ class PerceptionParser:
                     action_form=normalize_word(word),
                     object=event_object.lemma if event_object else None,
                     object_form=event_object.form if event_object else None,
+                    preposition=(
+                        event_pair[1] if event_pair is not None else None
+                    ),
                     time=event_time,
                     date=event_day,
                     date_label=event_day_label,

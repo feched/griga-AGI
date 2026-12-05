@@ -155,6 +155,7 @@ def _ensure_node(
             "date_label",
             "action",
             "action_form",
+            "preposition",
             "phrase",
         ):
             value = mention.features.get(key)
@@ -177,6 +178,7 @@ def _ensure_node(
         "date_label",
         "action",
         "action_form",
+        "preposition",
         "phrase",
     ):
         value = mention.features.get(key)

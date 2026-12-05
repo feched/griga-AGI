@@ -237,6 +237,15 @@ class Generator:
         if decision.intent is Intent.META_QUESTION:
             return self._simple_candidates(Intent.META_QUESTION)
 
+        if decision.intent is Intent.TELL_ABOUT_SELF:
+            return self._simple_candidates(Intent.TELL_ABOUT_SELF)
+
+        if decision.intent is Intent.ANSWER_IDENTITY:
+            return self._identity_candidates(decision)
+
+        if decision.intent is Intent.CLARIFY_EVENT:
+            return self._clarify_event_candidates(decision)
+
         if decision.intent is Intent.EMPATHIZE:
             emotion = result.markers.emotion
             return self._simple_candidates(
@@ -363,6 +372,10 @@ class Generator:
                 continue
             if greeting is not None and construction.greeting != greeting:
                 continue
+            if "{PREP}" in construction.template and not preposition:
+                # Шаблон «Ты пошел {PREP} {OBJECT}» без предлога
+                # дал бы «Ты пошел колледж» (M25).
+                continue
             if not construction.slot_names.issubset(values):
                 continue
             result.append(
@@ -416,7 +429,11 @@ class Generator:
                 pos="NOUN",
                 text=event.time,
             )
-        return self._simple_candidates(Intent.TELL_EVENT, values=values)
+        return self._simple_candidates(
+            Intent.TELL_EVENT,
+            values=values,
+            preposition=event.preposition,
+        )
 
     def _summary_candidates(
         self,
@@ -654,6 +671,63 @@ class Generator:
             if unknown:
                 return unknown
         return self._simple_candidates(Intent.ANSWER_ABILITIES)
+
+    def _identity_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Кем я работаю?» и «Кто я такой?» по графу пользователя (M25)."""
+        target = decision.identity_target
+        if target is None:
+            return []
+        preferred = (
+            "answer_identity_work"
+            if decision.identity_kind == "work"
+            else "answer_identity_who"
+        )
+        values = {"X": self._slot_from_node(target)}
+        return [
+            candidate
+            for candidate in self._simple_candidates(
+                Intent.ANSWER_IDENTITY, values=values
+            )
+            if candidate.construction.id == preferred
+        ]
+
+    def _clarify_event_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Какая пара?» об узле-событии: честное уточнение (M25)."""
+        event = decision.topic
+        if event is None:
+            return []
+        phrase = self._event_phrase(event)
+        preposition = event.metadata.get("preposition")
+        for edge in self.graph.get_out_edges(event.id):
+            if edge.is_negated:
+                continue
+            if edge.metadata.get("label") == EVENT_LABEL:
+                continue
+            obj = self.graph.nodes.get(edge.target_id)
+            if obj is None:
+                continue
+            if preposition:
+                phrase = f"{phrase} {preposition} {obj.name}"
+            else:
+                phrase = f"{phrase} {obj.name}"
+            break
+        values = {
+            "X": SlotValue(
+                lemma=phrase,
+                pos="NOUN",
+                text=phrase,
+                node_id=event.id,
+            )
+        }
+        return self._simple_candidates(
+            Intent.CLARIFY_EVENT, values=values
+        )
 
     def _reflection_topic(
         self,
