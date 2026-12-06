@@ -21,6 +21,7 @@ from griga.speech.intents import (
     topic_node,
     visible_edges,
 )
+from griga.speech.verifier import VerificationResult, Verifier
 
 __all__ = [
     "Construction",
@@ -32,6 +33,8 @@ __all__ = [
     "SlotSpec",
     "SlotValue",
     "TurnContext",
+    "VerificationResult",
+    "Verifier",
     "by_intent",
     "choose_intent",
     "load_constructions",

@@ -29,8 +29,9 @@ coverage.xml
 .env.*
 !.env.example
 
-# Local data
-data/
+# Local data; правила безопасности — часть кода (M29)
+data/*
+!data/safety_rules.json
 reports/
 *.log
 *.jsonl

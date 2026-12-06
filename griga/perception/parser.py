@@ -411,6 +411,40 @@ _FIRST_PERSON_POSSESSIVES = frozenset(
     }
 )
 
+# Притяжательные определения для приложения «Твоя девушка Ульяна» (M29).
+# Первое лицо уже покрыто _FIRST_PERSON_POSSESSIVES; здесь — остальные
+# формы, которые встречаются в ответах LLM.
+_POSSESSIVE_DETERMINERS = _FIRST_PERSON_POSSESSIVES | frozenset(
+    {
+        "твой",
+        "твоя",
+        "твоё",
+        "твое",
+        "твои",
+        "твоего",
+        "твоей",
+        "твоему",
+        "твоим",
+        "твоих",
+        "твоими",
+        "твоем",
+        "ваш",
+        "ваша",
+        "ваше",
+        "ваши",
+        "вашего",
+        "вашей",
+        "вашему",
+        "вашим",
+        "ваших",
+        "вашими",
+        "вашем",
+        "его",
+        "ее",
+        "их",
+    }
+)
+
 # Местоимения, которые могут отсылать к предыдущему существительному:
 # «про Ульяну, это моя девушка, я её люблю» (M26).
 _ANAPHORIC_PRONOUNS = frozenset(
@@ -2238,6 +2272,69 @@ class PerceptionParser:
 
         return mentions, statements
 
+    def _appositive_possessive_statements(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        markers: Markers,
+        is_question: bool,
+    ) -> tuple[list[Mention], list[Statement]]:
+        """«Твоя девушка Ульяна» → Ульяна is_a девушка (M29).
+
+        Имя-приложение идёт сразу за существительным с притяжательным
+        определением. Без этой связи фраза не давала факта, и верификатор
+        не мог поймать подмену «Твоя жена Ульяна».
+        """
+        mentions: list[Mention] = []
+        statements: list[Statement] = []
+        if is_question:
+            return mentions, statements
+
+        polarity = self._polarity(False, markers, sentence)
+        for noun in tree.nouns:
+            has_possessive = any(
+                child.deprel in {"det", "poss"}
+                and normalize_word(child.form) in _POSSESSIVE_DETERMINERS
+                for child in noun.children
+            )
+            if not has_possessive:
+                continue
+
+            appositive = next(
+                (
+                    child
+                    for child in noun.children
+                    if child.deprel == "appos"
+                    and child.is_proper_noun
+                    and child.id == noun.id + 1
+                ),
+                None,
+            )
+            if appositive is None:
+                continue
+
+            subject = self._nominal_mention(appositive)
+            obj = self._mention(noun)
+            if subject is None or obj is None:
+                continue
+            if subject.lemma.casefold() == obj.lemma.casefold():
+                continue
+
+            mentions.extend([subject, obj])
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.IS_A,
+                    obj,
+                    "притяжательное",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                )
+            )
+
+        return mentions, statements
+
     def _name_statement(
         self,
         verb: SyntaxToken,
@@ -2760,6 +2857,15 @@ class PerceptionParser:
         )
         mentions.extend(possessive_mentions)
         statements.extend(possessive_statements)
+
+        # 5. Имя-приложение: «Твоя девушка Ульяна» (M29).
+        appositive_mentions, appositive_statements = (
+            self._appositive_possessive_statements(
+                tree, sentence, markers, is_question
+            )
+        )
+        mentions.extend(appositive_mentions)
+        statements.extend(appositive_statements)
 
         return mentions, statements, events
 
