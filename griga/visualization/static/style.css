@@ -156,6 +156,44 @@ main {
   margin-top: 0;
 }
 
+.views,
+.users {
+  display: grid;
+  gap: 6px;
+}
+
+.view-button {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-soft);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.view-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.admin {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.admin h2 {
+  margin-top: 0;
+}
+
+.users-title {
+  margin: 12px 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 11px;
+}
+
 .stats {
   margin: 0;
   display: grid;

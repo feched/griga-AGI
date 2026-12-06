@@ -1219,7 +1219,11 @@ class Generator:
             return []
 
         topic = decision.topic or topic_node(
-            result, self.graph, memory, owner_id
+            result,
+            self.graph,
+            memory,
+            owner_id,
+            definition=result.markers.definition,
         )
         if topic is None:
             return []

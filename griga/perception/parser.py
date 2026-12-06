@@ -474,6 +474,15 @@ _WORD_DEFINITION_POS = frozenset(
 
 # Модальные глаголы, после которых инфинитив вводит рассказ (M12 фаза 5).
 _MODAL_LEMMAS = frozenset({"хотеть", "мочь", "собираться", "намереваться"})
+# «Сущность должна быть уникальной»: модальная связка + инфинитив «быть»
+# + прилагательное. Свойством становится прилагательное, а модальность
+# сохраняется в metadata (M27).
+_MODAL_PROPERTY_LEMMAS = {
+    "должный": "obligation",
+    "должен": "obligation",
+    "мочь": "possibility",
+    "хотеть": "desire",
+}
 # Вопрос о непонимании: «ты/тебе» + «понять/понятно».
 _UNDERSTANDING_LEMMAS = frozenset(
     {"понять", "понимать", "понятный", "понятно"}
@@ -1000,6 +1009,13 @@ class PerceptionParser:
         definition = any(
             _DEFINITION_RE.match(sentence) for sentence in sentences
         )
+        # «Ты не знаешь, что такое вредная?»: определение может быть
+        # встроено в вопрос, а не стоять в его начале. «Что такое» важнее
+        # обращения к «ты» (M27).
+        if not definition and is_question:
+            definition = any(
+                _DEFINITION_CUE_RE.search(sentence) for sentence in sentences
+            )
         # «Что значит X?» — вопрос об определении, даже если слова
         # идут без «такое» (M15).
         if meta_definition:
@@ -1419,7 +1435,13 @@ class PerceptionParser:
         polarity: Polarity,
         is_question: bool,
         sentence: str,
+        metadata: dict[str, str] | None = None,
     ) -> Statement:
+        statement_metadata = {
+            "parser": "udpipe" if self.syntax else "heuristic"
+        }
+        if metadata:
+            statement_metadata.update(metadata)
         return Statement(
             subject=subject,
             relation=relation,
@@ -1429,7 +1451,7 @@ class PerceptionParser:
             confidence=self._confidence(polarity, is_question),
             is_question=is_question,
             source_text=sentence,
-            metadata={"parser": "udpipe" if self.syntax else "heuristic"},
+            metadata=statement_metadata,
             correction=bool(_CORRECTION_RE.match(sentence.strip())),
         )
 
@@ -2037,7 +2059,10 @@ class PerceptionParser:
             return self._self_mention()
         if token.is_pronoun:
             return None
-        mention = self._mention(token)
+        # «Ульяна вредная»: UDPipe может пометить имя как ADJ/DET, но
+        # pymorphy2 знает, что это имя собственное. Такое имя становится
+        # субъектом свойства (M27).
+        mention = self._nominal_mention(token)
         if mention is None or not mention.is_concept:
             return None
         return mention
@@ -2094,9 +2119,11 @@ class PerceptionParser:
         """Имя собственное, которое UDPipe ошибочно пометил ADJ.
 
         «Ульяна моя девушка»: «Ульяна» — субъект-концепт, а не свойство
-        «девушка — ульяна» (M26).
+        «девушка — ульяна» (M26). UDPipe иногда помечает имя как ADJ
+        («Ульяна вредная») или DET («Саша умный»), поэтому проверяем
+        морфологию pymorphy2, а не только upos (M27).
         """
-        if token.is_adjective and self.morph.is_proper_word(token.form):
+        if not token.is_noun and self.morph.is_proper_word(token.form):
             lemma = self.morph.proper_name_lemma(token.form)
             if not self._is_node_word(lemma):
                 return None
@@ -2400,6 +2427,20 @@ class PerceptionParser:
         polarity = self._sentence_polarity(sentence, markers)
         statements: list[Statement] = []
         events: list[EventInfo] = []
+        definition_question = is_question and markers.definition
+        # «Узел это сущность»: именная связка важнее похожего на глагол
+        # слова слева. События в такой фразе не ищем (M27).
+        copula_left_forms = self._nominal_copula_left_forms(sentence)
+        # «Сущность должна быть уникальной»: свойство берём с
+        # прилагательного, модальность сохраняем в metadata (M27).
+        modal_chains = (
+            [] if definition_question else self._modal_property_chains(tree)
+        )
+        modal_chain_ids = {
+            token.id
+            for modal, prop, _ in modal_chains
+            for token in (modal, prop)
+        }
         # «Я преподаватель в колледже» — профессия и место работы (M24).
         statements.extend(
             self._profession_statements(
@@ -2420,6 +2461,17 @@ class PerceptionParser:
         for verb in tree.verbs:
             lemma = self.morph.normal_form(verb.form)
             if verb.upos == "AUX":
+                continue
+            # Модальная цепочка разбирается как свойство, а не как
+            # отдельное глагольное ребро (M27).
+            if verb.id in modal_chain_ids:
+                continue
+            # «Узел это сущность»: «Узел» ошибочно распознан как глагол,
+            # но структура — именная связка (M27).
+            if copula_left_forms and (
+                normalize_word(verb.form) in copula_left_forms
+                or lemma in _COPULA_LEMMAS
+            ):
                 continue
             verb_polarity = self._verb_polarity(
                 verb, markers, sentence
@@ -2535,6 +2587,7 @@ class PerceptionParser:
             #     Событие — отдельный узел, а не просто личный факт.
             if (
                 not is_question
+                and not copula_left_forms
                 and verb.feats.get("Tense") == "Past"
                 and lemma not in _EVENT_EXCLUDED_LEMMAS
                 and subject.lemma in {USER_LEMMA, SELF_LEMMA}
@@ -2592,14 +2645,36 @@ class PerceptionParser:
         #    Прилагательное-определение (amod) в вопросе «Что такое …?»
         #    или в связке «Чёрная дыра — это объект» — часть термина, а не
         #    факт «дыра чёрная» (DEBT-211).
-        definition_question = is_question and markers.definition
         has_copula = any(
             token.deprel == "cop"
             or token.form.lower() in {"это", "является"}
             for token in tree.tokens
         )
+        # «Сущность должна быть уникальной»: свойство — «уникальная»,
+        # модальность — obligation (M27).
+        for modal, property_token, modality in modal_chains:
+            subject_token = tree.subject_of(modal)
+            subject = self._subject_mention(subject_token)
+            obj = self._mention(property_token)
+            if subject is None or obj is None:
+                continue
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.HAS_PROPERTY,
+                    obj,
+                    "свойство",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                    metadata={"modality": modality},
+                )
+            )
+
         for adjective in tree.adjectives:
             if definition_question:
+                continue
+            if adjective.id in modal_chain_ids:
                 continue
             # «Второе имя» — составной термин, а не свойство (M22).
             if self.morph.is_ordinal(adjective.form):
@@ -2612,8 +2687,20 @@ class PerceptionParser:
             subject_token = tree.subject_of(adjective)
             if subject_token is None:
                 head = tree.token(adjective.head)
-                if head is not None and head.is_noun:
+                # «Ульяна вредная»: UDPipe пометил имя как ADJ, но для
+                # pymorphy2 это имя собственное (M27).
+                if head is not None and (
+                    head.is_noun
+                    or self._subject_mention(head) is not None
+                ):
                     subject_token = head
+            if subject_token is None:
+                # «Саша умный»: имя собственное прицеплено как det, а не
+                # nsubj. Ищем его среди зависимых прилагательного (M27).
+                for child in adjective.children:
+                    if self._subject_mention(child) is not None:
+                        subject_token = child
+                        break
             subject = self._subject_mention(subject_token)
             obj = self._mention(adjective)
             if subject is None or obj is None:
@@ -2758,6 +2845,97 @@ class PerceptionParser:
             }:
                 return True
         return False
+
+    def _nominal_copula_left_forms(self, sentence: str) -> set[str]:
+        """Слова слева от «это/является» в именной связке (M27).
+
+        «Узел это сущность»: UDPipe может принять «Узел» за глагол
+        прошедшего времени. Если pymorphy2 видит слева существительное,
+        а справа — существительное, это связка ``is_a``, а не событие.
+        """
+        match = _COPULA_RE.match(_strip_terminal(sentence))
+        if match is None:
+            return set()
+        left_words = _WORD_RE.findall(match.group("left"))
+        right_words = _WORD_RE.findall(match.group("right"))
+        if not left_words or not right_words:
+            return set()
+        if any(
+            self.morph.pos(word) in {"VERB", "INFN"} for word in left_words
+        ):
+            return set()
+        if not any(
+            self.morph.pos(word) in _NOMINAL_POS for word in left_words
+        ):
+            return set()
+        if not any(
+            self.morph.pos(word) in _NOMINAL_POS for word in right_words
+        ):
+            return set()
+        return {normalize_word(word) for word in left_words}
+
+    def _modal_property_chains(
+        self, tree: SyntaxTree
+    ) -> list[tuple[SyntaxToken, SyntaxToken, str]]:
+        """Модальные цепочки «X должен/может/хочет быть ADJ» (M27).
+
+        Возвращает ``(модальный_токен, прилагательное, модальность)``.
+        Требуется инфинитив «быть»: без него это не конструкция свойства.
+        """
+        be_tokens = [
+            token
+            for token in tree.tokens
+            if normalize_word(token.form) == "быть"
+            or self.morph.normal_form(token.form) == "быть"
+        ]
+        if not be_tokens:
+            return []
+
+        chains: list[tuple[SyntaxToken, SyntaxToken, str]] = []
+        used: set[int] = set()
+        for token in [*tree.adjectives, *tree.verbs]:
+            modality = _MODAL_PROPERTY_LEMMAS.get(
+                self.morph.normal_form(token.form)
+            )
+            if modality is None or token.id in used:
+                continue
+            property_token = self._modal_property(token, tree, be_tokens)
+            if property_token is None:
+                continue
+            chains.append((token, property_token, modality))
+            used.update({token.id, property_token.id})
+        return chains
+
+    def _modal_property(
+        self,
+        modal: SyntaxToken,
+        tree: SyntaxTree,
+        be_tokens: list[SyntaxToken],
+    ) -> SyntaxToken | None:
+        """Прилагательное, которое является свойством модальной цепочки."""
+        candidates = []
+        for adjective in tree.adjectives:
+            if adjective.id == modal.id:
+                continue
+            if self.morph.normal_form(adjective.form) in (
+                _MODAL_PROPERTY_LEMMAS
+            ):
+                continue
+            linked_to_be = any(
+                be.head == adjective.id for be in be_tokens
+            )
+            dependent = (
+                adjective.head == modal.id
+                and adjective.deprel in {"xcomp", "obl", "acomp"}
+            )
+            if linked_to_be or dependent:
+                candidates.append(adjective)
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda item: (item.head != modal.id, item.id)
+        )
+        return candidates[0]
 
     # --- именная часть сказуемого: составные термины (M12 фаза 5) ------
 

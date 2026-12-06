@@ -78,6 +78,11 @@ _SELF_DISCLOSURE_RE = re.compile(
 # «Кто я такой?», «Кем я работаю?» — вопросы о личности пользователя (M25).
 _IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
 _IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
+# «Что такое X?» и «Что значит X?» — определение, даже если в вопросе
+# есть «ты/тебя»: «Ты не знаешь, что такое вредная?» (M27).
+_DEFINITION_QUESTION_RE = re.compile(
+    r"\bчто\s+(?:такое|значит|означает)\b"
+)
 
 
 class Intent(str, Enum):
@@ -168,8 +173,15 @@ def topic_node(
     graph: KnowledgeGraph,
     memory: WorkingMemory,
     owner_id: uuid.UUID | None = None,
+    *,
+    definition: bool = False,
 ) -> Node | None:
-    """Первый концепт реплики, который реально есть в графе."""
+    """Первый концепт реплики, который реально есть в графе.
+
+    Для вопроса об определении тема — только названное слово. Если его
+    нет в графе, нельзя подменять тему случайно активным концептом:
+    «Что такое вредная?» не должно отвечать фактом о «сущности» (M27).
+    """
     for mention in result.concepts():
         node = graph.find_visible_node(
             mention.lemma, mention.node_type, owner_id
@@ -189,6 +201,9 @@ def topic_node(
             )
             if node is not None:
                 return node
+
+    if definition and topical_concepts(result):
+        return None
 
     for item in memory:
         if item.node.node_type is not NodeType.CONCEPT:
@@ -414,6 +429,84 @@ def is_meta_question(result: ParseResult) -> bool:
 def is_tell_about_self(result: ParseResult) -> bool:
     """«Расскажи о себе» — самопрезентация, а не команда (M25)."""
     return bool(_SELF_DISCLOSURE_RE.search(normalize_word(result.text)))
+
+
+def is_definition_question(result: ParseResult) -> bool:
+    """«Что такое X?» / «Что значит X?» — вопрос об определении (M27).
+
+    Проверка идёт по тексту, а не по позиции фразы: определение может
+    быть встроено в вопрос («Ты не знаешь, что такое вредная?»).
+    """
+    if not result.markers.is_question:
+        return False
+    return bool(
+        _DEFINITION_QUESTION_RE.search(normalize_word(result.text))
+    )
+
+
+def definition_intent(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    topic: Node | None,
+    owner_id: uuid.UUID | None = None,
+) -> IntentDecision:
+    """Ответ на вопрос «Что такое X?» (M27).
+
+    Определение приоритетнее вопросов о «ты»: «Ты не знаешь, что такое
+    вредная?» — это запрос значения слова, а не самопрезентация.
+    """
+    if result.error is not None and result.error.is_definition_unclear:
+        return IntentDecision(Intent.CLARIFY, reason="definition unclear")
+
+    # «Что такое ты?» — вопрос о самом Грише, а не о неизвестном
+    # концепте. Но «ты не знаешь, что значит X?» — это определение X,
+    # поэтому сам себя отвечаем только когда термин — само «ты» (M27).
+    definition_self = any(
+        mention.node_type is NodeType.SELF
+        and mention.features.get("definition_term") == "true"
+        for mention in result.nodes
+    )
+    if definition_self and not topical_concepts(result):
+        self_node = graph.find_visible_node(
+            SELF_LEMMA, NodeType.SELF, owner_id
+        )
+        if self_node is not None:
+            return IntentDecision(
+                Intent.ANSWER_SELF,
+                confidence=1.0,
+                topic=self_node,
+                reason="question about self",
+            )
+
+    # «Что такое X?» — определение ищется только по исходящим is_a:
+    # входящее «квазар → галактика» не делает галактику квазаром
+    # (DEBT-215).
+    if topic is None or topic.node_type is not NodeType.CONCEPT:
+        return IntentDecision(
+            Intent.ADMIT_IGNORANCE,
+            confidence=0.0,
+            reason="definition topic is unknown",
+        )
+    edges = definition_edges(graph, topic, owner_id)
+    if not edges:
+        return IntentDecision(
+            Intent.ADMIT_IGNORANCE,
+            confidence=0.0,
+            topic=topic,
+            reason="definition not found",
+        )
+    best = max(edge.weight for edge in edges)
+    intent = (
+        Intent.ANSWER_DIRECTLY
+        if best >= 0.5
+        else Intent.ANSWER_WITH_HEDGE
+    )
+    return IntentDecision(
+        intent,
+        confidence=best,
+        topic=topic,
+        reason="definition found",
+    )
 
 
 def identity_kind(result: ParseResult) -> str | None:
@@ -698,7 +791,10 @@ def choose_intent(
     owner_id: uuid.UUID | None = None,
 ) -> IntentDecision:
     markers = result.markers
-    topic = topic_node(result, graph, memory, owner_id)
+    definition = markers.definition or is_definition_question(result)
+    topic = topic_node(
+        result, graph, memory, owner_id, definition=definition
+    )
 
     if markers.is_greeting:
         # «Привет бро, а я уже дома, у меня сегодня было…» — это не
@@ -765,6 +861,11 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # «Что такое X?» / «Что значит X?» — приоритет определения над
+        # вопросами о «ты» (M27). Проверка стоит до meta/identity/ability.
+        if definition:
+            return definition_intent(result, graph, topic, owner_id)
+
         # «Зачем ты каждый раз говоришь мне, что ты Гриша?» — вопрос о
         # собственном поведении, а не о факте из графа (M24).
         if is_meta_question(result):
@@ -860,69 +961,6 @@ def choose_intent(
                     if cause is not None
                     else "cause not found"
                 ),
-            )
-
-        # «Что значит…» без понятного слова-термина — не yes/no и не
-        # справка о Грише, а просьба уточнить (M15).
-        if (
-            markers.definition
-            and result.error is not None
-            and result.error.is_definition_unclear
-        ):
-            return IntentDecision(
-                Intent.CLARIFY, reason="definition unclear"
-            )
-
-        # «Что такое ты?» — вопрос о самом Грише, а не о неизвестном
-        # концепте (M13). Срабатывает только когда других концептов нет.
-        if (
-            markers.definition
-            and not topical_concepts(result)
-            and any(
-                mention.node_type is NodeType.SELF
-                for mention in result.nodes
-            )
-        ):
-            self_node = graph.find_visible_node(
-                SELF_LEMMA, NodeType.SELF, owner_id
-            )
-            if self_node is not None:
-                return IntentDecision(
-                    Intent.ANSWER_SELF,
-                    confidence=1.0,
-                    topic=self_node,
-                    reason="question about self",
-                )
-
-        # «Что такое X?» — определение ищется только по исходящим is_a:
-        # входящее «квазар → галактика» не делает галактику квазаром
-        # (DEBT-215).
-        if markers.definition:
-            if topic is None or topic.node_type is not NodeType.CONCEPT:
-                return IntentDecision(
-                    Intent.ADMIT_IGNORANCE,
-                    confidence=0.0,
-                    reason="definition topic is unknown",
-                )
-            edges = definition_edges(graph, topic, owner_id)
-            if not edges:
-                return IntentDecision(
-                    Intent.ADMIT_IGNORANCE,
-                    confidence=0.0,
-                    topic=topic,
-                    reason="definition not found",
-                )
-            best = max(edge.weight for edge in edges)
-            intent = (
-                Intent.ANSWER_DIRECTLY
-                if best >= 0.5
-                else Intent.ANSWER_WITH_HEDGE
-            )
-            return IntentDecision(
-                intent,
-                confidence=best,
-                topic=topic,
-                reason="definition found",
             )
 
         # «Ты в это веришь?», «Что ты думаешь?» — вопрос о мнении.

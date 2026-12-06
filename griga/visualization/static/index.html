@@ -27,6 +27,20 @@
 
   <main>
     <aside class="panel">
+      <h2>Мир</h2>
+      <nav class="views">
+        <button id="view-global" type="button" class="view-button active"
+                data-scope="global">🌍 Общий мир</button>
+      </nav>
+
+      <section id="admin-panel" class="admin" hidden>
+        <h2>👑 Управление</h2>
+        <button id="view-self" type="button" class="view-button"
+                data-scope="self">🧠 Гриша (Self-Model)</button>
+        <p class="muted users-title">Пользователи</p>
+        <div id="admin-users" class="users"></div>
+      </section>
+
       <h2>Состояние</h2>
       <dl class="stats">
         <div><dt>Узлы</dt><dd id="stat-nodes">0</dd></div>
@@ -54,7 +68,8 @@
     <section class="stage">
       <svg id="graph" role="img" aria-label="Граф знаний"></svg>
       <div id="empty" class="empty" hidden>
-        Граф пуст. Добавь факты через <code>griga chat</code> или демо-скрипт.
+        В выбранном мире пока нет фактов. Добавь их через
+        <code>griga chat</code> или демо-скрипт.
       </div>
       <div id="error" class="error" hidden></div>
     </section>

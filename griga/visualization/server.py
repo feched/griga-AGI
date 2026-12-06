@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import threading
+import uuid
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,12 +18,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from griga.config import Config, load_config
+from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
+from griga.graph.node import Node, NodeType
 from griga.thinking.spreader import Spreader, WorkingMemory
 from griga.visualization.snapshot import (
     GraphSnapshot,
-    build_snapshot,
-    snapshot_for_node,
+    build_snapshot_from,
 )
 
 
@@ -39,6 +41,15 @@ _CONTENT_TYPES = {
 }
 
 
+def _scope_uuid(scope: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(scope)
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(
+            "owner_id must be a UUID, 'self' or omitted"
+        ) from exc
+
+
 class VisualizerServer:
     """Состояние визуализатора: граф, рабочая память и последний запрос."""
 
@@ -53,7 +64,6 @@ class VisualizerServer:
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
-        self.spreader = Spreader(graph, self.config)
         self.host = host
         self.port = port
         # Живой режим: перечитываем граф из хранилища на каждый запрос,
@@ -63,6 +73,8 @@ class VisualizerServer:
         self.memory: WorkingMemory | None = None
         self.last_query: str | None = None
         self.reload_error: str | None = None
+        # Полный граф (все владельцы) для админ-режима (M28).
+        self._all_graph_cache: KnowledgeGraph | None = None
 
     def _reload(self) -> None:
         if not self.live:
@@ -73,30 +85,136 @@ class VisualizerServer:
         except Exception as exc:  # noqa: BLE001 - показываем старый граф
             self.reload_error = str(exc)
 
-    def snapshot(self) -> GraphSnapshot:
+    def _all_graph(self) -> KnowledgeGraph:
+        """Граф всех пользователей: нужен для переключения подграфов."""
+        if self._all_graph_cache is None:
+            self._all_graph_cache = KnowledgeGraph(self.graph.storage)
+        elif self.live:
+            try:
+                self._all_graph_cache.reload()
+            except Exception as exc:  # noqa: BLE001
+                self.reload_error = str(exc)
+        return self._all_graph_cache
+
+    def users(self) -> list[dict[str, str]]:
+        """Список пользователей для админ-панели (M28)."""
+        loader = getattr(self.graph.storage, "load_users", None)
+        if not callable(loader):
+            return []
+        return [
+            {"id": str(row["id"]), "name": str(row["name"])}
+            for row in loader()
+        ]
+
+    def snapshot(self, scope: str | None = None) -> GraphSnapshot:
+        """Снимок выбранного мира.
+
+        ``scope=None`` — общий мир (owner_id IS NULL), ``"self"`` —
+        Self-Model Гриши, UUID — личный подграф пользователя (M28).
+        """
         self._reload()
-        meta: dict[str, Any] = {}
+        nodes, edges = self._scope_data(scope)
+        meta: dict[str, Any] = {"scope": scope or "global"}
         if self.last_query is not None:
             meta["last_query"] = self.last_query
         if self.reload_error is not None:
             meta["reload_error"] = self.reload_error
-        return build_snapshot(self.graph, self.memory, meta=meta)
+        return build_snapshot_from(nodes, edges, self.memory, meta=meta)
 
-    def activate(self, name: str) -> GraphSnapshot | None:
+    def activate(
+        self, name: str, scope: str | None = None
+    ) -> GraphSnapshot | None:
         self._reload()
-        node = snapshot_for_node(self.graph, name)
+        node = self._find_scope_node(name, scope)
         if node is None:
             return None
-        self.memory = self.spreader.activate(
+        graph = self._all_graph()
+        self.memory = Spreader(graph, self.config).activate(
             [node], top_k=self.config.memory.top_k
         )
         self.last_query = node.name
-        return self.snapshot()
+        return self.snapshot(scope)
 
-    def reset(self) -> GraphSnapshot:
+    def reset(self, scope: str | None = None) -> GraphSnapshot:
         self.memory = None
         self.last_query = None
-        return self.snapshot()
+        return self.snapshot(scope)
+
+    # --- scopes --------------------------------------------------------
+
+    def _scope_data(
+        self, scope: str | None
+    ) -> tuple[list[Node], list[Edge]]:
+        graph = self._all_graph()
+        nodes = list(graph.nodes.values())
+        edges = list(graph.edges.values())
+
+        if scope == "self":
+            return self._self_scope(nodes, edges)
+        if scope is None:
+            visible = [node for node in nodes if node.owner_id is None]
+            visible_ids = {node.id for node in visible}
+            return visible, [
+                edge
+                for edge in edges
+                if edge.owner_id is None
+                and edge.source_id in visible_ids
+                and edge.target_id in visible_ids
+            ]
+
+        owner_id = _scope_uuid(scope)
+        visible = [node for node in nodes if node.owner_id == owner_id]
+        visible_ids = {node.id for node in visible}
+        return visible, [
+            edge
+            for edge in edges
+            if edge.owner_id == owner_id
+            and edge.source_id in visible_ids
+            and edge.target_id in visible_ids
+        ]
+
+    @staticmethod
+    def _self_scope(
+        nodes: list[Node], edges: list[Edge]
+    ) -> tuple[list[Node], list[Edge]]:
+        by_id = {node.id: node for node in nodes}
+        self_nodes = {
+            node.id: node
+            for node in nodes
+            if node.node_type is NodeType.SELF
+        }
+        if not self_nodes:
+            return [], []
+        visible: dict[uuid.UUID, Node] = dict(self_nodes)
+        visible_edges: list[Edge] = []
+        for edge in edges:
+            if (
+                edge.source_id not in self_nodes
+                and edge.target_id not in self_nodes
+            ):
+                continue
+            visible_edges.append(edge)
+            for node_id in (edge.source_id, edge.target_id):
+                node = by_id.get(node_id)
+                if node is not None:
+                    visible[node.id] = node
+        return list(visible.values()), visible_edges
+
+    def _find_scope_node(
+        self, name: str, scope: str | None
+    ) -> Node | None:
+        wanted = name.strip().casefold()
+        if not wanted:
+            return None
+        nodes, _ = self._scope_data(scope)
+        return next(
+            (
+                node
+                for node in nodes
+                if node.name.strip().casefold() == wanted
+            ),
+            None,
+        )
 
     def url(self) -> str:
         return f"http://{self.host}:{self.port}/"
@@ -156,8 +274,22 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
 
+        scope = self._scope(parsed.query)
+
         if parsed.path == "/api/graph":
-            self._send_json(self.server.visualizer.snapshot().to_dict())
+            try:
+                snapshot = self.server.visualizer.snapshot(scope)
+            except ValueError as exc:
+                self._send_json(
+                    {"error": str(exc)},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self._send_json(snapshot.to_dict())
+            return
+
+        if parsed.path == "/api/users":
+            self._send_json(self.server.visualizer.users())
             return
 
         if parsed.path == "/api/activate":
@@ -168,7 +300,14 @@ class _Handler(BaseHTTPRequestHandler):
                     status=HTTPStatus.BAD_REQUEST,
                 )
                 return
-            snapshot = self.server.visualizer.activate(query)
+            try:
+                snapshot = self.server.visualizer.activate(query, scope)
+            except ValueError as exc:
+                self._send_json(
+                    {"error": str(exc)},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
             if snapshot is None:
                 self._send_json(
                     {"error": f"node {query!r} not found"},
@@ -187,17 +326,32 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/api/reset":
-            self._send_json(self.server.visualizer.reset().to_dict())
+            try:
+                snapshot = self.server.visualizer.reset(
+                    self._scope(parsed.query)
+                )
+            except ValueError as exc:
+                self._send_json(
+                    {"error": str(exc)},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self._send_json(snapshot.to_dict())
             return
         self._send_json(
             {"error": "not found"}, status=HTTPStatus.NOT_FOUND
         )
 
+    @staticmethod
+    def _scope(query: str) -> str | None:
+        raw = parse_qs(query).get("owner_id", [""])[0].strip()
+        return raw or None
+
     # --- responses -----------------------------------------------------
 
     def _send_json(
         self,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | list[Any],
         *,
         status: HTTPStatus = HTTPStatus.OK,
     ) -> None:

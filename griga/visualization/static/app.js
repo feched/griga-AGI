@@ -36,6 +36,8 @@ let positions = new Map();
 let lastSignature = "";
 let loading = false;
 let dragging = false;
+// Текущий мир: null — общий, "self" — Гриша, UUID — личный подграф (M28).
+let currentScope = null;
 const POLL_INTERVAL_MS = 2500;
 
 const zoom = d3
@@ -49,6 +51,32 @@ function measure() {
   const rect = svg.node().getBoundingClientRect();
   width = Math.max(320, rect.width);
   height = Math.max(240, rect.height);
+}
+
+function scopeQuery(scope) {
+  return scope ? `?owner_id=${encodeURIComponent(scope)}` : "";
+}
+
+function updateViewButtons() {
+  document.querySelectorAll("[data-scope]").forEach((button) => {
+    const value = button.dataset.scope;
+    const scope = value === "global" ? null : value;
+    button.classList.toggle("active", scope === currentScope);
+  });
+}
+
+async function switchView(scope) {
+  const next = scope || null;
+  if (next === currentScope) return;
+  currentScope = next;
+  lastSignature = "";
+  positions.clear();
+  if (simulation) {
+    simulation.stop();
+    simulation = null;
+  }
+  updateViewButtons();
+  await load();
 }
 
 function colorFor(type) {
@@ -315,7 +343,7 @@ async function fetchJson(url, options) {
   return response.json();
 }
 
-async function load(url = "/api/graph") {
+async function load(url = `/api/graph${scopeQuery(currentScope)}`) {
   if (loading) return;
   loading = true;
   try {
@@ -333,10 +361,10 @@ async function load(url = "/api/graph") {
 async function activate(name) {
   const value = (name || "").trim();
   if (!value) return;
+  const params = new URLSearchParams({ node: value });
+  if (currentScope) params.set("owner_id", currentScope);
   try {
-    const data = await fetchJson(
-      `/api/activate?node=${encodeURIComponent(value)}`
-    );
+    const data = await fetchJson(`/api/activate?${params.toString()}`);
     showError("");
     render(data);
   } catch (error) {
@@ -346,12 +374,52 @@ async function activate(name) {
 
 async function reset() {
   try {
-    const data = await fetchJson("/api/reset", { method: "POST" });
+    const data = await fetchJson(
+      `/api/reset${scopeQuery(currentScope)}`,
+      { method: "POST" }
+    );
     showError("");
     render(data);
   } catch (error) {
     showError(`Сброс не удался: ${error.message}`);
   }
+}
+
+async function loadUsers() {
+  const list = document.getElementById("admin-users");
+  list.innerHTML = "";
+  try {
+    const users = await fetchJson("/api/users");
+    if (!users.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Пользователей пока нет.";
+      list.append(empty);
+      return;
+    }
+    users.forEach((user) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "view-button";
+      button.dataset.scope = user.id;
+      button.textContent = `👤 ${user.name}`;
+      button.addEventListener("click", () => switchView(user.id));
+      list.append(button);
+    });
+    updateViewButtons();
+  } catch (error) {
+    const failed = document.createElement("p");
+    failed.className = "muted";
+    failed.textContent = `Не удалось загрузить пользователей: ${error.message}`;
+    list.append(failed);
+  }
+}
+
+function initAdmin() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("admin") !== "true") return;
+  document.getElementById("admin-panel").hidden = false;
+  loadUsers();
 }
 
 document.getElementById("search-form").addEventListener("submit", (event) => {
@@ -361,6 +429,12 @@ document.getElementById("search-form").addEventListener("submit", (event) => {
 
 document.getElementById("refresh").addEventListener("click", () => load());
 document.getElementById("reset").addEventListener("click", () => reset());
+document
+  .getElementById("view-global")
+  .addEventListener("click", () => switchView(null));
+document
+  .getElementById("view-self")
+  .addEventListener("click", () => switchView("self"));
 
 window.addEventListener("resize", () => {
   measure();
@@ -375,6 +449,8 @@ window.addEventListener("resize", () => {
 });
 
 measure();
+updateViewButtons();
+initAdmin();
 load();
 
 // Живой режим: граф в окне обновляется сам, пока идёт диалог в другом

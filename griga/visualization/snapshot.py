@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -137,19 +138,36 @@ def build_snapshot(
     meta: dict[str, Any] | None = None,
 ) -> GraphSnapshot:
     """Собирает снимок; активация берётся из рабочей памяти, если она есть."""
+    return build_snapshot_from(
+        graph.nodes.values(), graph.edges.values(), memory, meta=meta
+    )
+
+
+def build_snapshot_from(
+    nodes: Iterable[Node],
+    edges: Iterable[Edge],
+    memory: WorkingMemory | None = None,
+    *,
+    meta: dict[str, Any] | None = None,
+) -> GraphSnapshot:
+    """Собирает снимок из произвольного набора узлов и рёбер (M28).
+
+    Нужен для админ-режима: /api/graph отдаёт общий мир, личный подграф
+    или Self-Model, не создавая временный KnowledgeGraph.
+    """
     activation = memory.as_dict() if memory is not None else {}
     active_ids = set(activation)
-    nodes = tuple(
+    node_views = tuple(
         _node_view(node, activation.get(node.id))
-        for node in sorted(graph.nodes.values(), key=lambda item: item.name.casefold())
+        for node in sorted(nodes, key=lambda item: item.name.casefold())
     )
-    edges = tuple(
+    edge_views = tuple(
         _edge_view(edge, active_ids)
-        for edge in sorted(graph.edges.values(), key=lambda item: str(item.id))
+        for edge in sorted(edges, key=lambda item: str(item.id))
     )
     return GraphSnapshot(
-        nodes=nodes,
-        edges=edges,
+        nodes=node_views,
+        edges=edge_views,
         threshold=memory.threshold if memory is not None else 0.0,
         top_k=memory.top_k if memory is not None else 0,
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),

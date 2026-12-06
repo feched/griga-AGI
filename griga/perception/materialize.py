@@ -231,6 +231,9 @@ def _apply_statement(
         "pos_subject": statement.subject.pos,
         "pos_object": statement.object.pos,
     }
+    # Модальность и прочие признаки утверждения должны дойти до ребра:
+    # «должна быть уникальной» → metadata["modality"] = "obligation" (M27).
+    metadata.update(statement.metadata)
     if metadata_extra:
         metadata.update(metadata_extra)
 

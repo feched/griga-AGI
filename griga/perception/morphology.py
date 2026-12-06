@@ -416,7 +416,30 @@ class Morphology:
         case: str = "nominative",
         number: str = "singular",
     ) -> str:
-        """Склоняет существительное; при неудаче возвращает исходную лемму."""
+        """Склоняет существительное; при неудаче возвращает исходную лемму.
+
+        Винительный падеж неодушевлённых существительных мужского рода
+        совпадает с именительным: «собрать граф», а не «графа» (M27).
+        pymorphy2 для «граф» может первым вернуть одушевлённый разбор
+        (титул), поэтому явно ищем неодушевлённое прочтение.
+        """
+        key = normalize_word(word)
+        parses = self._morph.parse(key)
+        if case == "accusative" and number == "singular":
+            inanimate_masculine = [
+                item
+                for item in parses
+                if item.tag.POS == "NOUN"
+                and getattr(item.tag, "animacy", None) == "inan"
+                and getattr(item.tag, "gender", None) == "masc"
+                and getattr(item.tag, "number", None) == "sing"
+            ]
+            if inanimate_masculine:
+                result = inanimate_masculine[0].inflect(
+                    {"NOUN", "accs", "sing"}
+                )
+                if result is not None:
+                    return result.word
         parse = self.parse(word)
         grammemes = {"NOUN"}
         if case in _CASE_GRAMMEMES:
