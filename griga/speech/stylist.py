@@ -47,13 +47,13 @@ class LLMStylist:
     def endpoint(self) -> str:
         return f"{self.url}/api/chat"
 
-    def generate(
+    def build_messages(
         self,
         user_text: str,
         facts: Iterable[str],
         intent: str,
-    ) -> str | None:
-        """Возвращает текст ответа или ``None``, если Ollama недоступна."""
+    ) -> list[dict[str, str]]:
+        """Собирает messages для Ollama — их же можно записать в лог."""
         fact_lines = [
             f"- {str(fact).strip()}"
             for fact in facts
@@ -77,12 +77,25 @@ class LLMStylist:
             "4. Ответ должен быть коротким (1-3 предложения)."
         )
 
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_text},
+        ]
+
+    def generate(
+        self,
+        user_text: str,
+        facts: Iterable[str],
+        intent: str,
+    ) -> str | None:
+        """Возвращает текст ответа или ``None``, если Ollama недоступна."""
         payload = {
             "model": self.model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text},
-            ],
+            "messages": self.build_messages(
+                user_text=user_text,
+                facts=facts,
+                intent=intent,
+            ),
             "stream": False,
             "options": {
                 # Ниже температура — меньше фантазий.

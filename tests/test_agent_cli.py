@@ -138,6 +138,15 @@ def test_agent_parser_defaults():
 
     assert args.user is None
     assert args.no_learning is False
+    assert args.llm_stylist is None
+
+
+def test_agent_parser_llm_stylist_option():
+    parser = build_parser()
+
+    assert parser.parse_args(["--llm-stylist"]).llm_stylist == "on"
+    assert parser.parse_args(["--llm-stylist=on"]).llm_stylist == "on"
+    assert parser.parse_args(["--llm-stylist=off"]).llm_stylist == "off"
 
 
 def test_export_snapshot_writes_json(tmp_path):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from griga.config import Config, load_config
 from griga.graph.edge import Edge
@@ -22,6 +22,7 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
+from griga.logger import TraceLogger
 from griga.perception import AppliedParse, PerceptionParser, apply_parse
 from griga.perception.morphology import normalize_word
 from griga.perception.models import (
@@ -88,6 +89,8 @@ class Dialogue:
         use_llm_stylist: bool | None = None,
         stylist: LLMStylist | None = None,
         verifier: Verifier | None = None,
+        trace: bool = False,
+        trace_logger: TraceLogger | None = None,
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
@@ -118,6 +121,15 @@ class Dialogue:
         # Диагностика последнего хода: что сказала LLM и как её проверили.
         self.last_llm_text: str | None = None
         self.last_llm_verification: VerificationResult | None = None
+
+        # M30.2: трассировка хода в logs/. По умолчанию выключена, чтобы
+        # тесты и библиотечный запуск не плодили файлы с личными репликами.
+        if trace_logger is not None:
+            self.logger: TraceLogger | None = trace_logger
+        elif trace:
+            self.logger = TraceLogger()
+        else:
+            self.logger = None
         self.learning_enabled = learning
         self.hebb = HebbLearner(self.graph, self.config)
         self.forgetting = Forgetting(self.graph, self.config)
@@ -285,12 +297,52 @@ class Dialogue:
     def turn(self, text: str) -> TurnResult:
         self.last_llm_text = None
         self.last_llm_verification = None
+        self._trace("USER_INPUT", text)
+
         parse = self.parser.parse(text)
         parse = self._resolve_correction_coreference(parse)
+        self._trace(
+            "PARSER_NODES",
+            [
+                {
+                    "lemma": mention.lemma,
+                    "form": mention.form,
+                    "pos": mention.pos,
+                    "type": mention.node_type.value,
+                    "features": mention.features,
+                }
+                for mention in parse.nodes
+            ],
+        )
+        self._trace(
+            "PARSER_STATEMENTS",
+            [
+                {
+                    "s": statement.subject.lemma,
+                    "r": statement.relation.value,
+                    "o": statement.object.lemma,
+                    "polarity": statement.polarity.value,
+                    "question": statement.is_question,
+                }
+                for statement in parse.statements
+            ],
+        )
+        self._trace("PARSER_MARKERS", asdict(parse.markers))
+        if parse.error is not None:
+            self._trace("PARSER_ERROR", asdict(parse.error))
+
         applied = apply_parse(
             parse, self.graph, owner_id=self.owner_id
         )
         self._remember_last_object(parse)
+        self._trace(
+            "GRAPH_APPLIED",
+            {
+                "nodes": applied.node_count,
+                "edges": applied.edge_count,
+                "conflicts": applied.conflicting_edges,
+            },
+        )
 
         anomalies: tuple[Anomaly, ...] = ()
         if applied.edge_count or applied.node_count:
@@ -318,6 +370,17 @@ class Dialogue:
             self._seed_nodes(parse),
             top_k=self.config.memory.top_k,
         )
+        self._trace(
+            "ACTIVATION",
+            [
+                {
+                    "name": item.name,
+                    "type": item.node.node_type.value,
+                    "activation": round(item.activation, 4),
+                }
+                for item in memory.items
+            ],
+        )
         # Контекст прошлых ходов для «о чём мы говорили?» (M16).
         self.recent_events.extend(parse.events)
         self.recent_events = self.recent_events[-6:]
@@ -344,6 +407,8 @@ class Dialogue:
             ),
             owner_id=self.owner_id,
         )
+        self._trace("INTENT", generated.intent.value)
+        self._trace("SYMBOLIC_RESPONSE", generated.text)
         generated = self._stylize(generated, parse, memory, text)
 
         learned: tuple[EdgeChange, ...] = ()
@@ -375,6 +440,7 @@ class Dialogue:
         self.history.append((text, generated.text))
         self.last_response = generated.text
         self.turn_index += 1
+        self._trace("FINAL_RESPONSE", generated.text)
 
         return TurnResult(
             user_text=text,
@@ -394,6 +460,10 @@ class Dialogue:
                 "nodes_activated": len(memory.items),
             },
         )
+
+    def _trace(self, step: str, data: object) -> None:
+        if self.logger is not None:
+            self.logger.log(step, data)
 
     def _stylize(
         self,
@@ -417,11 +487,31 @@ class Dialogue:
             return generated
 
         allowed, facts = self._llm_context(parse, memory)
+        build_messages = getattr(self.stylist, "build_messages", None)
+        messages = (
+            build_messages(
+                user_text=text,
+                facts=facts,
+                intent=generated.intent.value,
+            )
+            if callable(build_messages)
+            else None
+        )
+        self._trace(
+            "LLM_PROMPT",
+            {
+                "system": messages[0]["content"] if messages else None,
+                "user": text,
+                "facts": facts,
+            },
+        )
+
         llm_text = self.stylist.generate(
             user_text=text,
             facts=facts,
             intent=generated.intent.value,
         )
+        self._trace("LLM_RAW_OUTPUT", llm_text)
         if not llm_text:
             return generated
 
@@ -429,7 +519,23 @@ class Dialogue:
             llm_text, allowed_facts=allowed
         )
         self.last_llm_verification = verification
+        self._trace(
+            "VERIFIER_RESULT",
+            {
+                "allowed": verification.allowed,
+                "reason": verification.reason,
+                "message": verification.message,
+                "violations": list(verification.violations),
+            },
+        )
         if not verification.allowed:
+            self._trace(
+                "LLM_REJECTED",
+                {
+                    "reason": verification.reason,
+                    "fallback": generated.text,
+                },
+            )
             logger.warning(
                 "Верификатор отклонил ответ LLM (%s): %s",
                 verification.reason,

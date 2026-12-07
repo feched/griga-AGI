@@ -36,6 +36,9 @@ reports/
 *.log
 *.jsonl
 
+# Локальные трассировки диалогов (M30.2): содержат личные реплики
+logs/
+
 # Local graph exports
 interfaces/graph_snapshot.json
 

@@ -238,8 +238,16 @@ Copy-Item .env.example .env
 # Интерактивная оболочка в стиле агентских CLI
 .\.venv\Scripts\python.exe -m griga.interfaces.agent
 
+# С локальной LLM (Ollama) и Верификатором
+.\.venv\Scripts\python.exe -m griga.interfaces.agent --llm-stylist=on
+
 # Или ярлык «Griga CLI» на рабочем столе (см. interfaces/create-shortcuts.ps1)
 ```
+
+Каждый запуск создаёт трассировку в `logs/session_<дата>_<время>.txt`
+в корне репозитория (каталог в `.gitignore`). В файле — разбор реплики,
+интент, промпт LLM, её сырой ответ и вердикт Верификатора. Путь к логу
+печатается при старте.
 
 Слэш-команды: `/help`, `/status`, `/history`, `/graph`, `/export`,
 `/user`, `/verbose`, `/clear`, `/quit`. После каждого ответа — компактная

@@ -3,6 +3,18 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии — [SemVer](https://semver.org/lang/ru/).
 
+## [Unreleased]
+
+### Добавлено
+
+- **Трассировка диалога (M30.2):** `TraceLogger` пишет каждый ход в
+  `logs/session_<дата>_<время>.txt` (каталог в `.gitignore`). В логе —
+  вход пользователя, узлы и факты парсера, активация, интент,
+  символический ответ, system-промпт, сырой ответ LLM и вердикт
+  Верификатора. Путь печатается при старте `griga chat` и
+  `griga.interfaces.agent`; логи всегда лежат в корне проекта.
+- **`--llm-stylist=on|off`** добавлен в `griga.interfaces.agent`.
+
 ## [0.3.0] — 2026-12-07
 
 ### Добавлено

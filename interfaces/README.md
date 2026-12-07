@@ -12,7 +12,15 @@
 
 # от имени пользователя
 .\.venv\Scripts\python.exe -m griga.interfaces.agent --user "Алиса"
+
+# с локальной LLM (Ollama) и Верификатором
+.\.venv\Scripts\python.exe -m griga.interfaces.agent --llm-stylist=on
 ```
+
+Каждый запуск пишет трассировку хода в `logs/session_<дата>_<время>.txt`
+(корень репозитория, каталог в `.gitignore`): разбор реплики, интент,
+промпт для LLM, сырой ответ и решение Верификатора. Путь печатается при
+старте. `--llm-stylist` без значения включает LLM; `off` — выключает.
 
 Или двойной клик по ярлыку **Griga CLI** на рабочем столе (создаётся
 `create-shortcuts.ps1`).

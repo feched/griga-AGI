@@ -137,7 +137,13 @@ def _run_chat(
             cfg,
             owner_id=user.id,
             use_llm_stylist=use_llm_stylist,
+            trace=True,
         )
+        if dialogue.logger is not None:
+            print(
+                f"Трассировка: {dialogue.logger.filepath}",
+                file=sys.stderr,
+            )
 
         if once_text:
             turn = dialogue.turn(once_text)

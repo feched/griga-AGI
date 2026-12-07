@@ -235,6 +235,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="отключить Хебба и забывание в этой сессии",
     )
+    parser.add_argument(
+        "--llm-stylist",
+        nargs="?",
+        const="on",
+        default=None,
+        choices=("on", "off"),
+        metavar="on|off",
+        help=(
+            "оформлять ответ через Ollama и проверять его Верификатором "
+            "(по умолчанию — значение из config.toml)"
+        ),
+    )
     return parser
 
 
@@ -260,11 +272,18 @@ def main(argv: list[str] | None = None) -> int:
         user = UserDirectory(storage).ensure(_resolve_user_name(args.user))
         graph = KnowledgeGraph(storage, owner_id=user.id)
         cfg = load_config()
+        use_llm = (
+            None
+            if args.llm_stylist is None
+            else args.llm_stylist == "on"
+        )
         dialogue = Dialogue(
             graph,
             cfg,
             owner_id=user.id,
             learning=not args.no_learning,
+            use_llm_stylist=use_llm,
+            trace=True,
         )
 
         verbose = True
@@ -273,6 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         last_intent: str | None = None
 
         print(format_banner(user.name, graph.node_count, graph.edge_count))
+        if dialogue.logger is not None:
+            print(f"Трассировка: {dialogue.logger.filepath}")
         while True:
             try:
                 raw = input("\nвы › ")
@@ -342,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
                     cfg,
                     owner_id=user.id,
                     learning=not args.no_learning,
+                    use_llm_stylist=use_llm,
+                    trace=True,
                 )
                 conflicts = 0
                 anomalies = 0
@@ -350,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
                     f"Пользователь: {user.name} · "
                     f"узлов: {graph.node_count} · рёбер: {graph.edge_count}"
                 )
+                if dialogue.logger is not None:
+                    print(f"Трассировка: {dialogue.logger.filepath}")
                 continue
             if name == "/verbose":
                 value = command.argument.casefold()
