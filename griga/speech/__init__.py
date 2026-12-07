@@ -21,6 +21,7 @@ from griga.speech.intents import (
     topic_node,
     visible_edges,
 )
+from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import VerificationResult, Verifier
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "GraphPattern",
     "Intent",
     "IntentDecision",
+    "LLMStylist",
     "SlotSpec",
     "SlotValue",
     "TurnContext",

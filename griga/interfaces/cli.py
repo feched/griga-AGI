@@ -11,6 +11,16 @@ from griga import __version__
 from griga.config import load_config
 
 
+def _switch(value: str) -> bool:
+    """Разбирает значение флага: `--llm-stylist=on/off`."""
+    normalized = value.strip().casefold()
+    if normalized in {"on", "1", "true", "yes", "да", "вкл"}:
+        return True
+    if normalized in {"off", "0", "false", "no", "нет", "выкл"}:
+        return False
+    raise argparse.ArgumentTypeError("ожидалось on или off")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="griga",
@@ -64,6 +74,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="сколько событий истории показать (по умолчанию 20)",
     )
     parser.add_argument(
+        "--llm-stylist",
+        nargs="?",
+        const=True,
+        default=None,
+        type=_switch,
+        metavar="on|off",
+        help=(
+            "оформлять ответ через Ollama и проверять его Верификатором "
+            "(по умолчанию выключено)"
+        ),
+    )
+    parser.add_argument(
         "command",
         nargs="?",
         choices=["chat", "status", "visualize", "users", "history", "safety"],
@@ -88,6 +110,7 @@ def _run_chat(
     cfg,
     once_text: str | None = None,
     user_name: str | None = None,
+    use_llm_stylist: bool | None = None,
 ) -> int:
     from griga.dialogue import Dialogue
     from griga.env import load_dotenv
@@ -106,7 +129,12 @@ def _run_chat(
     with storage:
         user = _resolve_user(storage, user_name)
         graph = KnowledgeGraph(storage, owner_id=user.id)
-        dialogue = Dialogue(graph, cfg, owner_id=user.id)
+        dialogue = Dialogue(
+            graph,
+            cfg,
+            owner_id=user.id,
+            use_llm_stylist=use_llm_stylist,
+        )
 
         if once_text:
             turn = dialogue.turn(once_text)
@@ -259,7 +287,12 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
 
     if args.command == "chat":
-        return _run_chat(cfg, args.text, args.user)
+        return _run_chat(
+            cfg,
+            args.text,
+            args.user,
+            use_llm_stylist=args.llm_stylist,
+        )
 
     if args.command == "visualize":
         return _run_visualize(cfg, args)

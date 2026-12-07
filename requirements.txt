@@ -1,5 +1,6 @@
 numpy==2.2.6
 psycopg2-binary==2.9.12
+requests>=2.31.0
 pymorphy2==0.9.1
 pymorphy2-dicts-ru==2.4.417127.4579844
 navec==0.10.0

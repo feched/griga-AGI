@@ -63,6 +63,16 @@ class PerceptionConfig:
 
 
 @dataclass(frozen=True)
+class LLMConfig:
+    """M30: локальный LLM-стилист через Ollama."""
+
+    use_llm_stylist: bool = False
+    model: str = "qwen2.5:7b"
+    url: str = "http://localhost:11434"
+    timeout: float = 30.0
+
+
+@dataclass(frozen=True)
 class SafetyConfig:
     """ADR-010: пороги аномалий и предел запрещённых попыток."""
 
@@ -81,6 +91,7 @@ class Config:
     memory: MemoryConfig = MemoryConfig()
     perception: PerceptionConfig = PerceptionConfig()
     safety: SafetyConfig = SafetyConfig()
+    llm: LLMConfig = LLMConfig()
 
 
 def _section(data: dict, name: str) -> dict:
@@ -117,6 +128,7 @@ def load_config(path: str | Path | None = None) -> Config:
     memory = _section(data, "memory")
     perception = _section(data, "perception")
     safety = _section(data, "safety")
+    llm = _section(data, "llm")
 
     cfg = Config(
         activation=ActivationConfig(
@@ -168,6 +180,12 @@ def load_config(path: str | Path | None = None) -> Config:
                 safety, "max_forbidden_attempts", 3
             ),
         ),
+        llm=LLMConfig(
+            use_llm_stylist=bool(llm.get("use_llm_stylist", False)),
+            model=str(llm.get("model", "qwen2.5:7b")),
+            url=str(llm.get("url", "http://localhost:11434")),
+            timeout=_number(llm, "timeout", 30.0),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -198,3 +216,9 @@ def _validate(cfg: Config) -> None:
         raise ValueError("safety.max_conflicts_per_turn must be >= 0")
     if cfg.safety.max_forbidden_attempts < 1:
         raise ValueError("safety.max_forbidden_attempts must be >= 1")
+    if cfg.llm.timeout <= 0.0:
+        raise ValueError("llm.timeout must be > 0")
+    if not cfg.llm.model.strip():
+        raise ValueError("llm.model must be non-empty")
+    if not cfg.llm.url.strip():
+        raise ValueError("llm.url must be non-empty")

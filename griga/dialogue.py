@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field, replace
@@ -22,6 +23,7 @@ from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
 from griga.perception import AppliedParse, PerceptionParser, apply_parse
+from griga.perception.morphology import normalize_word
 from griga.perception.models import (
     SELF_LEMMA,
     SELF_NAME,
@@ -41,7 +43,12 @@ from griga.speech.generator import (
     TurnContext,
 )
 from griga.speech.intents import Intent
+from griga.speech.stylist import LLMStylist
+from griga.speech.verifier import VerificationResult, Verifier
 from griga.thinking.spreader import Spreader, WorkingMemory
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,6 +85,9 @@ class Dialogue:
         generator: Generator | None = None,
         learning: bool = True,
         safety: SafetyShell | None = None,
+        use_llm_stylist: bool | None = None,
+        stylist: LLMStylist | None = None,
+        verifier: Verifier | None = None,
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
@@ -86,6 +96,28 @@ class Dialogue:
         self.parser = parser or PerceptionParser(self.config)
         self.generator = generator or Generator(self.graph, self.config)
         self.spreader = Spreader(self.graph, self.config)
+
+        # M30: LLM-стилист и обязательный Верификатор. Если флаг выключен,
+        # ни сеть, ни правила безопасности не трогаются.
+        self.use_llm_stylist = (
+            self.config.llm.use_llm_stylist
+            if use_llm_stylist is None
+            else use_llm_stylist
+        )
+        self.stylist = stylist
+        self.verifier = verifier
+        if self.use_llm_stylist:
+            if self.stylist is None:
+                self.stylist = LLMStylist(
+                    model_name=self.config.llm.model,
+                    url=self.config.llm.url,
+                    timeout=self.config.llm.timeout,
+                )
+            if self.verifier is None:
+                self.verifier = Verifier(parser=self.parser)
+        # Диагностика последнего хода: что сказала LLM и как её проверили.
+        self.last_llm_text: str | None = None
+        self.last_llm_verification: VerificationResult | None = None
         self.learning_enabled = learning
         self.hebb = HebbLearner(self.graph, self.config)
         self.forgetting = Forgetting(self.graph, self.config)
@@ -251,6 +283,8 @@ class Dialogue:
                 self._last_object_id = subject.id
 
     def turn(self, text: str) -> TurnResult:
+        self.last_llm_text = None
+        self.last_llm_verification = None
         parse = self.parser.parse(text)
         parse = self._resolve_correction_coreference(parse)
         applied = apply_parse(
@@ -310,6 +344,7 @@ class Dialogue:
             ),
             owner_id=self.owner_id,
         )
+        generated = self._stylize(generated, parse, memory, text)
 
         learned: tuple[EdgeChange, ...] = ()
         forgotten: tuple[EdgeChange, ...] = ()
@@ -360,6 +395,124 @@ class Dialogue:
             },
         )
 
+    def _stylize(
+        self,
+        generated: GeneratedResponse,
+        parse: ParseResult,
+        memory: WorkingMemory,
+        text: str,
+    ) -> GeneratedResponse:
+        """Подменяет шаблон живым ответом LLM, если Верификатор разрешил.
+
+        Любой сбой (Ollama недоступна, ответ отклонён) оставляет исходный
+        символический ответ — пользователь никогда не увидит непроверенный
+        текст.
+        """
+        if not self.use_llm_stylist or self.stylist is None:
+            return generated
+        if self.verifier is None:
+            logger.warning(
+                "LLM-стилист включён без Верификатора — ответ не подменён"
+            )
+            return generated
+
+        allowed, facts = self._llm_context(parse, memory)
+        llm_text = self.stylist.generate(
+            user_text=text,
+            facts=facts,
+            intent=generated.intent.value,
+        )
+        if not llm_text:
+            return generated
+
+        verification = self.verifier.verify(
+            llm_text, allowed_facts=allowed
+        )
+        self.last_llm_verification = verification
+        if not verification.allowed:
+            logger.warning(
+                "Верификатор отклонил ответ LLM (%s): %s",
+                verification.reason,
+                verification.message,
+            )
+            return generated
+
+        self.last_llm_text = llm_text
+        return replace(generated, text=llm_text)
+
+    def _llm_context(
+        self, parse: ParseResult, memory: WorkingMemory
+    ) -> tuple[list[Statement], list[str]]:
+        """Собирает факты для промпта и белый список Верификатора.
+
+        В белый список попадают только утверждённые факты: новые факты
+        реплики, недавние факты диалога и рёбра между активными узлами.
+        """
+        statements: list[Statement] = []
+        seen: set[tuple[str, str, str]] = set()
+
+        def add(statement: Statement) -> None:
+            if not statement.is_fact:
+                return
+            key = (
+                normalize_word(statement.subject.lemma),
+                statement.relation.value,
+                normalize_word(statement.object.lemma),
+            )
+            if key in seen:
+                return
+            seen.add(key)
+            statements.append(statement)
+
+        for statement in parse.statements:
+            add(statement)
+        for statement in self.recent_facts:
+            add(statement)
+
+        active_ids = set(memory.node_ids())
+        for edge in self.graph.edges.values():
+            if (
+                edge.source_id not in active_ids
+                or edge.target_id not in active_ids
+                or edge.is_negated
+            ):
+                continue
+            source = self.graph.nodes.get(edge.source_id)
+            target = self.graph.nodes.get(edge.target_id)
+            if source is None or target is None:
+                continue
+            add(
+                Statement(
+                    subject=Mention(
+                        source.name,
+                        source.name,
+                        "NOUN",
+                        source.node_type,
+                    ),
+                    relation=edge.relation_type,
+                    object=Mention(
+                        target.name,
+                        target.name,
+                        "NOUN",
+                        target.node_type,
+                    ),
+                    label=str(
+                        edge.metadata.get("label")
+                        or edge.relation_type.label_ru
+                    ),
+                    confidence=edge.weight,
+                )
+            )
+
+        facts = [_fact_line(statement) for statement in statements]
+        if not facts:
+            # Фактов нет — даём LLM хотя бы тему разговора.
+            facts = [
+                f"{item.name} ({item.node.node_type.value})"
+                for item in memory.items
+            ]
+        return statements, facts
+
     def _seed_nodes(self, parse: ParseResult):
         seeds = []
         seen: set[uuid.UUID] = set()
@@ -371,3 +524,19 @@ class Dialogue:
                 seen.add(node.id)
                 seeds.append(node)
         return seeds
+
+
+def _fact_line(statement: Statement) -> str:
+    """Человеческая строка факта для промпта LLM."""
+    subject = statement.subject.form or statement.subject.lemma
+    obj = statement.object.form or statement.object.lemma
+    relation = statement.relation
+    if relation is RelationType.IS_A:
+        return f"{subject} — это {obj}"
+    if relation in {
+        RelationType.HAS_PROPERTY,
+        RelationType.RELATED_TO,
+        RelationType.CAUSES,
+    }:
+        return f"{subject} — {obj}"
+    return f"{subject} — {relation.label_ru} — {obj}"

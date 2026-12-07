@@ -44,6 +44,14 @@ use_syntax = true
 # Путь относительно корня проекта. Если файла нет — включается эвристический fallback.
 udpipe_model = "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
 
+[llm]
+# M30: оформление ответа локальной моделью через Ollama.
+# Выключено по умолчанию; включается флагом `--llm-stylist` или здесь.
+use_llm_stylist = false
+model = "qwen2.5:7b"
+url = "http://localhost:11434"
+timeout = 30.0
+
 [safety]
 # ADR-010: пороги аномалий одного хода. Превышение пишется в audit-log.
 max_new_nodes_per_turn = 40
