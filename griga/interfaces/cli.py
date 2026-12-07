@@ -1,4 +1,4 @@
-"""CLI v0.2: статус проекта и интерактивный диалог."""
+"""CLI v0.3: статус проекта и интерактивный диалог."""
 
 from __future__ import annotations
 
@@ -24,7 +24,10 @@ def _switch(value: str) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="griga",
-        description="Griga AGI v0.2 — граф знаний и символический диалог.",
+        description=(
+            f"Griga AGI v{__version__} — граф знаний, "
+            "символическое ядро и LLM-стилист."
+        ),
     )
     parser.add_argument("--version", action="store_true", help="показать версию")
     parser.add_argument(
@@ -142,7 +145,7 @@ def _run_chat(
             return 0
 
         print(f"Пользователь: {user.name}")
-        print("Гриша v0.2. Пиши факты или вопросы. Выход: «выход».")
+        print("Гриша v0.3. Пиши факты или вопросы. Выход: «выход».")
         while True:
             try:
                 raw = input("Вы: ")
