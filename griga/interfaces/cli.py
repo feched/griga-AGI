@@ -89,14 +89,28 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--file",
+        default=None,
+        help="текстовый файл для команды ingest (UTF-8)",
+    )
+    parser.add_argument(
         "command",
         nargs="?",
-        choices=["chat", "status", "visualize", "users", "history", "safety"],
+        choices=[
+            "chat",
+            "ingest",
+            "status",
+            "visualize",
+            "users",
+            "history",
+            "safety",
+        ],
         default="status",
         help=(
-            "chat — диалог, visualize — граф в браузере, "
-            "users — пользователи, history — аудит изменений, "
-            "safety — политика безопасности, status — состояние"
+            "chat — диалог, ingest — прочитать текст в граф, "
+            "visualize — граф в браузере, users — пользователи, "
+            "history — аудит изменений, safety — политика безопасности, "
+            "status — состояние"
         ),
     )
     return parser
@@ -179,6 +193,73 @@ def _report_turn(turn) -> None:
             "  (заметка: факт противоречит уже известному — "
             "сохранён с низкой уверенностью)"
         )
+
+
+def _run_ingest(cfg, file_path: str | None, storage=None) -> int:
+    """Читает текст и пишет извлечённые факты в общий граф (M31)."""
+    from griga.graph.graph import KnowledgeGraph
+    from griga.perception.deep_parser import DeepParser
+    from griga.perception.materialize import apply_parse
+
+    if not file_path:
+        print("Укажи файл: python -m griga ingest --file <путь>")
+        return 2
+
+    path = Path(file_path)
+    if not path.is_file():
+        print(f"Файл не найден: {path}")
+        return 1
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"Не удалось прочитать {path}: {exc}")
+        return 1
+
+    # Только UDPipe + pymorphy2: LLM и Ollama здесь не вызываются.
+    parser = DeepParser(cfg)
+    result = parser.parse_deep(text)
+    facts = result.facts()
+
+    owns_storage = storage is None
+    if owns_storage:
+        from griga.env import load_dotenv
+        from griga.storage.postgres import PostgresStorage
+
+        load_dotenv()
+        try:
+            storage = PostgresStorage()
+            storage.init_schema()
+        except Exception as exc:  # noqa: BLE001 - CLI объясняет сбой
+            print(f"Не удалось подключиться к PostgreSQL: {exc}")
+            print(
+                "Проверь .env и запусти "
+                ".\\.venv\\Scripts\\python.exe -m scripts.init_db"
+            )
+            return 1
+
+    graph = KnowledgeGraph(storage)
+    before_nodes = len(graph.nodes)
+    before_edges = len(graph.edges)
+    try:
+        applied = apply_parse(result, graph, owner_id=None)
+        new_nodes = len(graph.nodes) - before_nodes
+        new_edges = len(graph.edges) - before_edges
+    finally:
+        if owns_storage:
+            storage.close()
+
+    print(
+        f"Прочитано {len(result.sentences)} предложений. "
+        f"Извлечено {len(facts)} фактов. "
+        f"Добавлено в граф: {new_edges} новых."
+    )
+    print(
+        f"Новых узлов: {new_nodes}; "
+        f"дубликатов: {applied.duplicate_edges}; "
+        f"пропущено: {applied.skipped_statements}; "
+        f"конфликтов: {applied.conflicting_edges}."
+    )
+    return 0
 
 
 def _run_visualize(cfg, args) -> int:
@@ -302,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
             args.user,
             use_llm_stylist=args.llm_stylist,
         )
+
+    if args.command == "ingest":
+        return _run_ingest(cfg, args.file)
 
     if args.command == "visualize":
         return _run_visualize(cfg, args)
