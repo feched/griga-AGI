@@ -784,6 +784,29 @@ def causal_chain(
     return tuple(chain)
 
 
+def describe_markers(markers: Markers) -> str:
+    """Человеческий контекст реплики для промпта LLM (M30.3).
+
+    Базовый интент остаётся одним (например, ``greeting``), но LLM
+    получает все сигналы сразу: приветствие, эмоцию, вопрос, команду.
+    Это снимает «intent hijack»: один маркер больше не скрывает остальные.
+    """
+    parts: list[str] = []
+    if markers.is_greeting:
+        parts.append("пользователь поздоровался")
+    if markers.emotion is not None:
+        parts.append(f"эмоция: {markers.emotion}")
+    if markers.is_question:
+        parts.append("это вопрос")
+    if markers.speech_act is SpeechAct.COMMAND:
+        parts.append("это команда")
+    if markers.has_negation:
+        parts.append("есть отрицание")
+    if markers.correction:
+        parts.append("пользователь поправляет")
+    return "; ".join(parts)
+
+
 def choose_intent(
     result: ParseResult,
     graph: KnowledgeGraph,

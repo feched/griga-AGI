@@ -798,6 +798,8 @@ class PerceptionParser:
         if not raw:
             return ParseResult(text=text, markers=Markers(speech_act=SpeechAct.UNKNOWN))
 
+        unknown_words = self._collect_unknown_words(raw)
+
         # Опечатки исправляем до синтаксиса: «рассказтть» → «рассказать»
         # (M12 фаза 5). Слова, которых нет в словаре, остаются как есть.
         normalized = self.morph.correct_words(raw)
@@ -829,6 +831,7 @@ class PerceptionParser:
             return ParseResult(
                 text=greeting_text.capitalize(),
                 markers=markers,
+                unknown_words=unknown_words,
                 sentences=(greeting_text,),
                 error=None,
             )
@@ -992,6 +995,7 @@ class PerceptionParser:
             return ParseResult(
                 text=greeting_text.capitalize(),
                 markers=markers,
+                unknown_words=unknown_words,
                 sentences=(greeting_text,),
                 error=None,
             )
@@ -1000,6 +1004,7 @@ class PerceptionParser:
             text=normalized,
             nodes=tuple(self._dedupe_mentions(mentions)),
             statements=tuple(deduped_statements),
+            unknown_words=unknown_words,
             markers=markers,
             sentences=sentences,
             error=error,
@@ -1291,6 +1296,28 @@ class PerceptionParser:
             word in _META_MEANING_FORMS
             or self.morph.normal_form(word) in _META_MEANING_LEMMAS
         )
+
+    def _collect_unknown_words(self, text: str) -> tuple[str, ...]:
+        """Слова вне словаря pymorphy2, которые не являются опечатками.
+
+        Они не мешают разбору (если факт собрался), но LLM полезно знать,
+        что именно в реплике осталось непонятым.
+        """
+        unknown: list[str] = []
+        seen: set[str] = set()
+        for word in _WORD_RE.findall(text):
+            if len(word) < 2:
+                continue
+            if self.morph.word_is_known(word):
+                continue
+            if self.morph.correct_typo(word) is not None:
+                continue
+            key = word.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unknown.append(word)
+        return tuple(unknown)
 
     def _parse_error(
         self,

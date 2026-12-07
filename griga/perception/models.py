@@ -229,6 +229,9 @@ class ParseResult:
     text: str
     nodes: tuple[Mention, ...] = ()
     statements: tuple[Statement, ...] = ()
+    # M30.3: слова, которых нет в словаре pymorphy2 и которые не удалось
+    # исправить как опечатку. Идут в промпт LLM как «чего я не знаю».
+    unknown_words: tuple[str, ...] = ()
     markers: Markers = Markers()
     sentences: tuple[str, ...] = ()
     error: ParseError | None = None

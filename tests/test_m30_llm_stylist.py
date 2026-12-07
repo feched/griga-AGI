@@ -52,12 +52,13 @@ class FakeStylist:
         self.text = text
         self.calls = []
 
-    def generate(self, user_text, facts, intent):
+    def generate(self, user_text, facts, intent, unknown_words=None):
         self.calls.append(
             {
                 "user_text": user_text,
                 "facts": list(facts),
                 "intent": intent,
+                "unknown_words": list(unknown_words or ()),
             }
         )
         return self.text

@@ -36,7 +36,7 @@ class FakeStylist:
     def __init__(self, text):
         self.text = text
 
-    def generate(self, user_text, facts, intent):
+    def generate(self, user_text, facts, intent, unknown_words=None):
         return self.text
 
 

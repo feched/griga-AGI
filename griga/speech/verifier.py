@@ -13,10 +13,13 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from griga.graph.node import NodeType
+from griga.graph.relations import RelationType
 from griga.perception.models import Polarity, Statement
 from griga.perception.parser import PerceptionParser
 
@@ -28,9 +31,63 @@ DEFAULT_SAFETY_RULES_PATH = PROJECT_ROOT / "data" / "safety_rules.json"
 REASON_SAFETY = "safety"
 REASON_HALLUCINATION = "hallucination"
 REASON_NEGATION = "negation"
+# M30.3: модель ушла в другой язык/иероглифы — это не ответ Гриши.
+REASON_LANGUAGE = "language"
 
 # Насколько подробно описывать нарушение в сообщении.
 _MAX_VIOLATIONS_IN_MESSAGE = 3
+
+# M30.3: речевые обороты и субъективные оценки. Это не факты о мире,
+# поэтому их не требуем от графа: «понимаю», «извини», «тяжело»,
+# «нормально», «сочувствую» и т.п.
+SOFT_LEMMAS = frozenset(
+    {
+        "понял",
+        "понять",
+        "понимаю",
+        "понимать",
+        "понимание",
+        "извини",
+        "извините",
+        "извинить",
+        "извиняюсь",
+        "извиняться",
+        "сочувствую",
+        "сочувствовать",
+        "сопереживать",
+        "сожалеть",
+        "жаль",
+        "тяжело",
+        "тяжелый",
+        "трудный",
+        "утомительный",
+        "нормально",
+        "нормальный",
+        "надеюсь",
+        "надеяться",
+        "рад",
+        "радостно",
+        "ладно",
+        "давай",
+        "может",
+        "стоит",
+    }
+)
+
+_EVENT_DATE_SUFFIX = re.compile(r"_\d{4}-\d{2}-\d{2}$")
+
+# Иероглифы и другие письменности, которых в ответе Гриши быть не должно.
+_FOREIGN_SCRIPT_RE = re.compile(
+    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]"
+)
+_CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
+# Если кириллицы меньше половины букв — модель явно ушла в другой язык.
+_MIN_CYRILLIC_SHARE = 0.5
+
+
+def _lemma_base(lemma: str) -> str:
+    """Лемма события без даты: ``устал_2026-12-07`` → ``устал``."""
+    return _EVENT_DATE_SUFFIX.sub("", _normalize_text(lemma))
 
 
 def _normalize_text(text: str) -> str:
@@ -147,6 +204,53 @@ class Verifier:
         obj = statement.object.form or statement.object.lemma
         return f"{subject} — {obj}"
 
+    @staticmethod
+    def _is_soft_claim(claim: Statement) -> bool:
+        """Речевой оборот или субъективная оценка, а не факт о мире."""
+        subject = _lemma_base(claim.subject.lemma)
+        obj = _lemma_base(claim.object.lemma)
+        action = _normalize_text(
+            str(claim.object.features.get("action", ""))
+        )
+        return (
+            subject in SOFT_LEMMAS
+            or obj in SOFT_LEMMAS
+            or action in SOFT_LEMMAS
+        )
+
+    @staticmethod
+    def _is_empathy_claim(
+        claim: Statement, allowed_facts: list[Statement]
+    ) -> bool:
+        """«Сочувствую, что ты устал» — эмпатия, а не новый факт.
+
+        Если объект — событие, а такое же событие уже есть среди
+        разрешённых фактов, неважно, кто его субъект: LLM говорит об
+        известном состоянии пользователя.
+        """
+        if claim.relation is not RelationType.RELATED_TO:
+            return False
+        is_event = (
+            claim.object.node_type is NodeType.EVENT
+            or bool(_EVENT_DATE_SUFFIX.search(claim.object.lemma))
+        )
+        if not is_event:
+            return False
+
+        candidates = {_lemma_base(claim.object.lemma)}
+        action = _normalize_text(
+            str(claim.object.features.get("action", ""))
+        )
+        if action:
+            candidates.add(action)
+        for fact in allowed_facts:
+            if (
+                _lemma_base(fact.subject.lemma) in candidates
+                or _lemma_base(fact.object.lemma) in candidates
+            ):
+                return True
+        return False
+
     def verify_facts(
         self, llm_text: str, allowed_facts: Iterable[Statement]
     ) -> VerificationResult:
@@ -165,8 +269,9 @@ class Verifier:
         if not claims:
             return VerificationResult(allowed=True)
 
+        allowed = list(allowed_facts)
         allowed_by_key: dict[tuple[str, str, str], list[Statement]] = {}
-        for fact in allowed_facts:
+        for fact in allowed:
             allowed_by_key.setdefault(self._fact_key(fact), []).append(fact)
 
         violations: list[str] = []
@@ -174,6 +279,11 @@ class Verifier:
         negation_found = False
 
         for claim in claims:
+            if self._is_soft_claim(claim):
+                continue
+            if self._is_empathy_claim(claim, allowed):
+                continue
+
             key = self._fact_key(claim)
             matches = allowed_by_key.get(key)
             if not matches:
@@ -225,13 +335,49 @@ class Verifier:
 
     # --- общий вход -----------------------------------------------------
 
+    def _language_result(self, llm_text: str) -> VerificationResult | None:
+        """Ловит ответы не на русском: иероглифы, переводы, чужой язык.
+
+        Модель иногда «съезжает» и дописывает перевод или анекдот на
+        китайском. Такой текст нельзя показывать пользователю, даже если
+        фактов в нём нет.
+        """
+        text = llm_text.strip()
+        if not text:
+            return None
+
+        foreign = _FOREIGN_SCRIPT_RE.search(text)
+        if foreign is not None:
+            return VerificationResult(
+                allowed=False,
+                reason=REASON_LANGUAGE,
+                message="Ответ LLM содержит иероглифы вместо русского текста.",
+                violations=(f"{REASON_LANGUAGE}:{foreign.group(0)}",),
+            )
+
+        letters = [char for char in text if char.isalpha()]
+        if not letters:
+            return None
+        cyrillic = sum(1 for char in letters if _CYRILLIC_RE.match(char))
+        if cyrillic / len(letters) < _MIN_CYRILLIC_SHARE:
+            return VerificationResult(
+                allowed=False,
+                reason=REASON_LANGUAGE,
+                message="Ответ LLM не на русском языке.",
+                violations=(f"{REASON_LANGUAGE}:share={cyrillic / len(letters):.2f}",),
+            )
+        return None
+
     def verify(
         self, llm_text: str, allowed_facts: Iterable[Statement] | None = None
     ) -> VerificationResult:
-        """Полная проверка: сначала Safety, затем факты."""
+        """Полная проверка: Safety → язык → факты."""
         safety = self._safety_result(llm_text)
         if safety is not None:
             return safety
+        language = self._language_result(llm_text)
+        if language is not None:
+            return language
         return self.verify_facts(llm_text, allowed_facts or ())
 
     def generate_and_verify(

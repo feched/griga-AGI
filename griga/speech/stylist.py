@@ -47,34 +47,71 @@ class LLMStylist:
     def endpoint(self) -> str:
         return f"{self.url}/api/chat"
 
+    def build_rich_prompt(
+        self,
+        user_input: str,
+        facts: list[str],
+        unknown_words: list[str],
+        intent_hint: str,
+    ) -> str:
+        """Собирает полный контекст: ситуация, факты, пробелы, задача.
+
+        В отличие от простого списка фактов, промпт явно разделяет «что
+        известно» и «чего я не знаю», а также напоминает про эмоции и
+        приветствие. Базовая интенция — только подсказка, не жёсткий
+        переключатель стиля.
+        """
+        facts_text = (
+            "\n".join(f"- {fact}" for fact in facts)
+            if facts
+            else "Нет известных фактов."
+        )
+        unknown_text = (
+            ", ".join(unknown_words)
+            if unknown_words
+            else "Все слова знакомы."
+        )
+
+        return (
+            "Ты — Гриша, дружелюбный ИИ-собеседник.\n"
+            "СИТУАЦИЯ:\n"
+            f'Пользователь написал: "{user_input}"\n\n'
+            f"БАЗОВОЕ НАМЕРЕНИЕ: {intent_hint}\n\n"
+            "ЧТО ТЫ ЗНАЕШЬ (Факты из твоего графа знаний):\n"
+            f"{facts_text}\n\n"
+            "ЧЕГО ТЫ НЕ ЗНАЕШЬ:\n"
+            f"{unknown_text}\n\n"
+            "ТВОЯ ЗАДАЧА:\n"
+            "1. Сформулируй живой, естественный ответ.\n"
+            "2. Если пользователь поздоровался, поздоровайся в ответ. "
+            "Если он выразил эмоцию (усталость, радость), отреагируй на "
+            "неё. Учти оба сигнала одновременно.\n"
+            "3. НЕ ДОБАВЛЯЙ никаких фактов, которых нет в списке "
+            "«ЧТО ТЫ ЗНАЕШЬ». Опирайся только на него.\n"
+            "4. Если фактов нет, но есть эмоция — просто прояви эмпатию "
+            "без выдумывания фактов.\n"
+            "5. Если есть непонятные слова, можешь спросить, что они "
+            "значат.\n"
+            "6. Не придумывай истории, анекдоты и новые факты. Если просят "
+            "рассказ, честно скажи, что у тебя нет истории в памяти.\n"
+            "7. Отвечай только по-русски, без переводов и пояснений на "
+            "других языках.\n"
+            "8. Ответ должен быть коротким (1-3 предложения)."
+        )
+
     def build_messages(
         self,
         user_text: str,
         facts: Iterable[str],
         intent: str,
+        unknown_words: Iterable[str] | None = None,
     ) -> list[dict[str, str]]:
         """Собирает messages для Ollama — их же можно записать в лог."""
-        fact_lines = [
-            f"- {str(fact).strip()}"
-            for fact in facts
-            if str(fact).strip()
-        ]
-        facts_str = (
-            "\n".join(fact_lines)
-            if fact_lines
-            else "Нет дополнительных фактов."
-        )
-
-        system_prompt = (
-            "Ты — Гриша, дружелюбный ИИ-собеседник. "
-            f"Твоя цель: {intent}.\n"
-            "Вот факты, которые ты точно знаешь из своей базы данных:\n"
-            f"{facts_str}\n"
-            "ИНСТРУКЦИЯ:\n"
-            "1. Сформулируй живой, естественный ответ пользователю.\n"
-            "2. НЕ ДОБАВЛЯЙ никаких фактов, которых нет в списке выше.\n"
-            "3. Если фактов нет, честно скажи, что не знаешь.\n"
-            "4. Ответ должен быть коротким (1-3 предложения)."
+        system_prompt = self.build_rich_prompt(
+            user_input=user_text,
+            facts=[str(fact) for fact in facts],
+            unknown_words=[str(word) for word in (unknown_words or ())],
+            intent_hint=intent,
         )
 
         return [
@@ -87,6 +124,7 @@ class LLMStylist:
         user_text: str,
         facts: Iterable[str],
         intent: str,
+        unknown_words: Iterable[str] | None = None,
     ) -> str | None:
         """Возвращает текст ответа или ``None``, если Ollama недоступна."""
         payload = {
@@ -95,6 +133,7 @@ class LLMStylist:
                 user_text=user_text,
                 facts=facts,
                 intent=intent,
+                unknown_words=unknown_words,
             ),
             "stream": False,
             "options": {

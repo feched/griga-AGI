@@ -28,6 +28,7 @@ from griga.perception.morphology import normalize_word
 from griga.perception.models import (
     SELF_LEMMA,
     SELF_NAME,
+    USER_LEMMA,
     EventInfo,
     Mention,
     ParseError,
@@ -43,7 +44,7 @@ from griga.speech.generator import (
     Generator,
     TurnContext,
 )
-from griga.speech.intents import Intent
+from griga.speech.intents import Intent, describe_markers
 from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import VerificationResult, Verifier
 from griga.thinking.spreader import Spreader, WorkingMemory
@@ -465,6 +466,55 @@ class Dialogue:
         if self.logger is not None:
             self.logger.log(step, data)
 
+    def _intent_hint(self, intent: str, parse: ParseResult) -> str:
+        """Базовый интент + все маркеры реплики для промпта (M30.3)."""
+        note = describe_markers(parse.markers)
+        return f"{intent} ({note})" if note else intent
+
+    def _unknown_words_for_prompt(self, parse: ParseResult) -> list[str]:
+        """Слова, которых нет ни в словаре, ни в графе.
+
+        Слова из уже разобранных фактов не считаются неизвестными: они
+        только что попали в граф и присутствуют в списке фактов.
+        """
+        words: list[str] = []
+        seen: set[str] = set()
+
+        def add(form: str) -> None:
+            form = str(form).strip()
+            key = normalize_word(form)
+            if not key or key in seen:
+                return
+            seen.add(key)
+            words.append(form)
+
+        for word in parse.unknown_words:
+            add(word)
+
+        fact_lemmas: set[str] = set()
+        for statement in parse.statements:
+            fact_lemmas.add(normalize_word(statement.subject.lemma))
+            fact_lemmas.add(normalize_word(statement.object.lemma))
+
+        for mention in parse.nodes:
+            # Спрашивать «что значит интересное?» бессмысленно: это
+            # прилагательное, а не неизвестная сущность.
+            if mention.node_type is not NodeType.CONCEPT:
+                continue
+            lemma = normalize_word(mention.lemma)
+            if lemma in fact_lemmas or lemma in {SELF_LEMMA, USER_LEMMA}:
+                continue
+            if (
+                self.graph.find_visible_node(
+                    mention.lemma, None, self.owner_id
+                )
+                is not None
+            ):
+                continue
+            add(mention.form or mention.lemma)
+
+        return words[:10]
+
     def _stylize(
         self,
         generated: GeneratedResponse,
@@ -487,12 +537,16 @@ class Dialogue:
             return generated
 
         allowed, facts = self._llm_context(parse, memory)
+        unknown_words = self._unknown_words_for_prompt(parse)
+        intent_hint = self._intent_hint(generated.intent.value, parse)
+
         build_messages = getattr(self.stylist, "build_messages", None)
         messages = (
             build_messages(
                 user_text=text,
                 facts=facts,
-                intent=generated.intent.value,
+                intent=intent_hint,
+                unknown_words=unknown_words,
             )
             if callable(build_messages)
             else None
@@ -503,13 +557,16 @@ class Dialogue:
                 "system": messages[0]["content"] if messages else None,
                 "user": text,
                 "facts": facts,
+                "unknown_words": unknown_words,
+                "intent_hint": intent_hint,
             },
         )
 
         llm_text = self.stylist.generate(
             user_text=text,
             facts=facts,
-            intent=generated.intent.value,
+            intent=intent_hint,
+            unknown_words=unknown_words,
         )
         self._trace("LLM_RAW_OUTPUT", llm_text)
         if not llm_text:
