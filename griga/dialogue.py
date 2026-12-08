@@ -503,10 +503,11 @@ class Dialogue:
         ]
         if len(sentences) > 3 or len(stripped) > 200:
             return True
-        # Плотный абзац из трёх предложений — тоже текст, а не болтовня
-        # («Марс — это планета. У него есть спутники. Учёные исследуют
-        # Марс.»): порог по символам отсекает короткие бытовые реплики.
-        return len(sentences) >= 3 and len(stripped) >= 120
+        # Плотный абзац из двух-трёх предложений — тоже текст, а не
+        # болтовня («Марс — это планета. У него есть спутники. Учёные
+        # исследуют Марс.»). Порог по символам отсекает короткие
+        # бытовые реплики.
+        return len(sentences) >= 2 and len(stripped) >= 100
 
     def _get_deep_parser(self) -> DeepParser:
         if self._deep_parser is None:
@@ -612,12 +613,26 @@ class Dialogue:
         """
         sentences: dict[str, set[str]] = {}
         mentions: Counter[str] = Counter()
-        forms: dict[str, str] = {}
         order: list[str] = []
+        sources: list[str] = []
         ignored = {normalize_word(USER_LEMMA), normalize_word(SELF_LEMMA)}
+
+        def canonical_source(source: str) -> str:
+            """Склеивает обрывок «Марс имеет два спутника» с полным
+            предложением, чтобы одно и то же предложение не считалось
+            дважды (M33: придаточное и приложение дают разные обрывки).
+            """
+            text = " ".join(source.split())
+            for known in sources:
+                if text in known or known in text:
+                    return known
+            sources.append(text)
+            return text
+
         for statement in parse.statements:
             if not statement.is_fact:
                 continue
+            source = canonical_source(statement.source_text)
             for mention in (statement.subject, statement.object):
                 if mention.node_type is not NodeType.CONCEPT:
                     continue
@@ -627,13 +642,15 @@ class Dialogue:
                 if lemma not in sentences:
                     order.append(lemma)
                     sentences[lemma] = set()
-                sentences[lemma].add(statement.source_text)
+                sentences[lemma].add(source)
                 mentions[lemma] += 1
-                forms.setdefault(lemma, mention.form or mention.lemma)
         if not order:
             return None
-        theme = max(order, key=lambda key: (len(sentences[key]), mentions[key]))
-        return forms[theme][:1].upper() + forms[theme][1:]
+        theme = max(
+            order,
+            key=lambda key: (len(sentences[key]), mentions[key]),
+        )
+        return theme[:1].upper() + theme[1:]
 
     def _learning_response(
         self, new_facts: int, theme: str | None

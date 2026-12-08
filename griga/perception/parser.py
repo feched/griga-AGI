@@ -4277,7 +4277,15 @@ class PerceptionParser:
             mention = self._concept(token.form, token.upos, token.feats)
             if mention is not None and token.is_proper_noun:
                 # «про Ульяну» → узел «ульяна», а не «ульян» (M26).
+                # Лемма UDPipe точнее pymorphy2 для редких имён:
+                # «Фобос» pymorphy2 принимает за прилагательное «фобосой»
+                # (M33). Если pymorphy2 видит обычное существительное,
+                # доверяем его начальной форме (иначе «Ульян»).
                 lemma = self.morph.proper_name_lemma(token.form)
+                if self.morph.pos(token.form) not in {"NOUN"}:
+                    udpipe_lemma = normalize_word(token.lemma or "")
+                    if udpipe_lemma and self._is_node_word(udpipe_lemma):
+                        lemma = udpipe_lemma
                 if lemma and self._is_node_word(lemma):
                     mention = replace(mention, lemma=lemma)
             return mention

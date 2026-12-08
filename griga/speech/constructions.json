@@ -135,6 +135,16 @@
       "weight": 1.05
     },
     {
+      "id": "answer_instances",
+      "intent": "ответить_прямо",
+      "template": "Это {X}.",
+      "graph_pattern": {"relation": "is_a", "direction": "reverse"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.45
+    },
+    {
       "id": "answer_part",
       "intent": "ответить_прямо",
       "template": "{X} — часть {Y}.",

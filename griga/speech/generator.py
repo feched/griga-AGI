@@ -1231,6 +1231,10 @@ class Generator:
         candidates: list[_Candidate] = []
         question_word = result.markers.question_word
         kind_question = question_word in _KIND_QUESTION_WORDS
+        # «Какие спутники у Марса?» — перечисление известных экземпляров
+        # важнее свойства «маленькие» (M33).
+        if not result.markers.definition and kind_question:
+            candidates.extend(self._instance_candidates(topic, intents))
         # «Какая трава?» — все свойства сразу: «Трава — зелёная и мягкая»
         # (DEBT-208).
         if not result.markers.definition and kind_question:
@@ -1302,6 +1306,8 @@ class Generator:
             candidates,
             key=lambda item: (
                 order.get(item.construction.intent, 99),
+                # Имена экземпляров информативнее общего свойства (M33).
+                0 if item.construction.id == "answer_instances" else 1,
                 self._relation_priority(
                     item.construction.graph_pattern.relation,
                     question_word,
@@ -1470,6 +1476,81 @@ class Generator:
             case="nominative",
             gender=self.morph.gender(topic.name),
         )
+
+    def _instance_candidates(
+        self,
+        topic: Node,
+        intents: list[Intent],
+    ) -> list[_Candidate]:
+        """«Какие спутники у Марса?» → «Это Фобос и Деймос.» (M33).
+
+        Экземпляры — входящие ``IS_A`` в тему: их имена полезнее общего
+        свойства «маленькие».
+        """
+        if Intent.ANSWER_DIRECTLY not in intents:
+            return []
+
+        weights: dict[uuid.UUID, float] = {}
+        nodes: dict[uuid.UUID, Node] = {}
+        for edge in self.graph.get_in_edges(topic.id):
+            if edge.relation_type is not RelationType.IS_A:
+                continue
+            if edge.is_negated or edge.weight < 0.5:
+                continue
+            node = self.graph.nodes.get(edge.source_id)
+            if node is None or node.node_type is not NodeType.CONCEPT:
+                continue
+            if node.id == topic.id:
+                continue
+            nodes[node.id] = node
+            weights[node.id] = max(weights.get(node.id, 0.0), edge.weight)
+        if len(nodes) < 2:
+            return []
+
+        ordered = sorted(
+            nodes.values(), key=lambda node: weights[node.id], reverse=True
+        )
+        names = [self._instance_name(node) for node in ordered[:5]]
+        text = ", ".join(names[:-1]) + " и " + names[-1]
+        construction = next(
+            (
+                item
+                for item in by_intent(
+                    self.constructions, Intent.ANSWER_DIRECTLY
+                )
+                if item.id == "answer_instances"
+            ),
+            None,
+        )
+        if construction is None:
+            return []
+
+        values = {
+            "X": SlotValue(
+                lemma=text,
+                node_type=NodeType.CONCEPT,
+                text=text,
+            ),
+            "Y": self._slot_from_node(topic),
+        }
+        return [
+            _Candidate(
+                construction=construction,
+                values=values,
+                confidence=min(weights.values()),
+            )
+        ]
+
+    def _instance_name(self, node: Node) -> str:
+        form = node.metadata.get("form")
+        text = (
+            str(form)
+            if form
+            else self.morph.inflect_noun(node.name, "nominative")
+        )
+        if self._is_proper_name(node):
+            text = text[:1].upper() + text[1:]
+        return text
 
     def _aggregate_property_candidates(
         self,

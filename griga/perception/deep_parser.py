@@ -4,7 +4,7 @@
 правила. Каждый факт сохраняет ``source_text`` — предложение, из которого он
 извлечён, поэтому результат можно проверить вручную.
 
-Три сложные конструкции, которые разбирает модуль поверх
+Сложные конструкции, которые разбирает модуль поверх
 :class:`~griga.perception.parser.PerceptionParser`:
 
 - относительные придаточные (``acl:relcl``): «специалист, который передаёт
@@ -12,6 +12,10 @@
 - причинно-следственные связи (``advcl`` + ``mark``): «я промок, потому что
   шёл дождь» → ``дождь --CAUSES--> промокнуть``;
 - кореференция местоимений: «Я увидел кота. Он был чёрным» → факт о коте.
+
+Четвёртое правило — владение (M33): «У Марса есть спутники» →
+``спутник --RELATED_TO--> марс``, а приложение «спутники Фобос и Деймос»
+даёт отдельные узлы имён.
 
 Простые предложения делегируются родительскому парсеру, поэтому DeepParser
 не дублирует уже написанные правила.
@@ -68,6 +72,16 @@ _ABBREVIATIONS = frozenset(
 _THIRD_PERSON_PRONOUNS = frozenset({"он", "она", "оно", "они"})
 _CAUSE_MARKERS = frozenset({"потому", "поскольку", "так"})
 _VERB_POS = frozenset({"VERB", "INFN", "PRTF", "PRTS", "GRND"})
+# M33: глаголы владения. «Есть» в значении «имеется» UDPipe лемматизирует
+# как «быть», поэтому проверяем поверхностную форму отдельно.
+_POSSESSION_VERB_LEMMAS = frozenset(
+    {"иметь", "обладать", "включать", "содержать", "насчитывать"}
+)
+_POSSESSION_EST_FORMS = frozenset({"есть", "имеется", "имеются"})
+_POSSESSIVE_PRONOUN_RE = re.compile(
+    r"(?<![А-Яа-яЁё])(у)\s+(него|неё|нее|них)(?![А-Яа-яЁё])",
+    re.IGNORECASE,
+)
 # Дата в имени события: «поел_2026-12-07». В документе дата разбора не
 # имеет смысла, поэтому такие узлы не попадают в граф (M31).
 _DATE_STAMPED_EVENT_RE = re.compile(r"_\d{4}-\d{2}-\d{2}(?:_\d{2}:\d{2})?$")
@@ -136,7 +150,10 @@ class DeepParser(PerceptionParser):
         previous_tree: SyntaxTree | None = None
 
         for sentence in sentences:
-            resolved = self._resolve_coreference(sentence, previous_tree)
+            resolved = self._resolve_possessive_pronoun(
+                sentence, previous_tree
+            )
+            resolved = self._resolve_coreference(resolved, previous_tree)
             parsed = super().parse(resolved)
             mentions.extend(parsed.nodes)
             for word in parsed.unknown_words:
@@ -171,9 +188,16 @@ class DeepParser(PerceptionParser):
             if statement.is_fact
             and not self._is_noise_statement(statement)
         ]
+        facts = self._drop_reversed_instance_facts(facts)
+        facts = self._drop_duplicate_possession_facts(facts)
         return ParseResult(
             text=raw,
-            nodes=tuple(self._dedupe_mentions(mentions)),
+            nodes=tuple(
+                self._drop_typo_instance_mentions(
+                    self._dedupe_mentions(mentions),
+                    facts,
+                )
+            ),
             statements=tuple(self._dedupe_statements(facts)),
             unknown_words=tuple(unknown_words),
             markers=Markers(speech_act=SpeechAct.STATEMENT),
@@ -260,6 +284,97 @@ class DeepParser(PerceptionParser):
             return token
         return None
 
+    def _resolve_possessive_pronoun(
+        self,
+        sentence: str,
+        previous_tree: SyntaxTree | None,
+    ) -> str:
+        """«У него есть спутники» → «У Марса есть спутники» (M33).
+
+        Обычная кореференция смотрит только на местоимение в начале
+        предложения, но посессивная конструкция прячет его после «у».
+        """
+        if previous_tree is None:
+            return sentence
+        match = _POSSESSIVE_PRONOUN_RE.search(sentence)
+        if match is None:
+            return sentence
+
+        pronoun = match.group(2)
+        number = self.morph.number(pronoun)
+        gender = self.morph.gender(pronoun)
+        antecedent = self._find_possessor_antecedent(
+            previous_tree,
+            gender=gender,
+            number=number,
+        )
+        if antecedent is None:
+            return sentence
+
+        lemma = normalize_word(antecedent.lemma or antecedent.form)
+        if not lemma or not self._is_node_word(lemma):
+            lemma = self.morph.proper_name_lemma(antecedent.form)
+        replacement = self.morph.inflect_noun(
+            lemma,
+            case="genitive",
+            number=number or "singular",
+        )
+        if not replacement:
+            return sentence
+        if antecedent.form[:1].isupper():
+            replacement = replacement[:1].upper() + replacement[1:]
+        return (
+            f"{sentence[:match.start(2)]}"
+            f"{replacement}"
+            f"{sentence[match.end(2):]}"
+        )
+
+    def _find_possessor_antecedent(
+        self,
+        tree: SyntaxTree,
+        *,
+        gender: str | None,
+        number: str | None,
+    ) -> SyntaxToken | None:
+        """Кто «он/она/они» в предыдущем предложении: тема, а не хвост.
+
+        Сначала подлежащее корня («Марс — планета» → Марс), затем само
+        имя, затем ближайшее подходящее существительное.
+        """
+
+        def matches(token: SyntaxToken) -> bool:
+            if not token.is_noun:
+                return False
+            if not self._is_node_word(
+                normalize_word(token.lemma or token.form)
+            ):
+                return False
+            if number and self.morph.number(token.form) != number:
+                return False
+            if (
+                number != "plur"
+                and gender
+                and self.morph.gender(token.form) != gender
+            ):
+                return False
+            return True
+
+        root = tree.root
+        if root is not None:
+            subject = tree.subject_of(root)
+            if subject is not None and matches(subject):
+                return subject
+            if root.is_noun and matches(root):
+                return root
+
+        for token in reversed(tree.nouns):
+            if token.is_proper_noun and matches(token):
+                return token
+        for token in reversed(tree.nouns):
+            if matches(token):
+                return token
+        return None
+
     # --- сложные связи --------------------------------------------------
 
     def _extract_complex_relations(
@@ -273,6 +388,7 @@ class DeepParser(PerceptionParser):
             tree, sentence, mentions, statements
         )
         self._causal_relations(tree, sentence, mentions, statements)
+        self._possession_relations(tree, sentence, mentions, statements)
         return mentions, statements
 
     def _relative_clause_relations(
@@ -348,6 +464,302 @@ class DeepParser(PerceptionParser):
         )
         mentions.extend((cause_mention, effect_mention))
         statements.append(statement)
+
+    # --- владение (M33) -------------------------------------------------
+
+    def _possession_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«У Марса есть спутники», «Марс имеет спутников» (M33).
+
+        Направление ребра — от того, чем владеют, к владельцу:
+        ``спутник --related_to--> марс``. Так же разбирает эту фразу
+        обычный FastParser, поэтому Верификатор узнаёт пересказ LLM
+        «У Марса есть спутники».
+        """
+        for token in tree.tokens:
+            if not self._is_possession_verb(token):
+                continue
+            possessor = self._possession_owner(tree, token)
+            possessed = self._possession_items(tree, token)
+            if possessor is None or not possessed:
+                continue
+            owner_mention = self._nominal_mention(possessor)
+            if owner_mention is None:
+                continue
+
+            for item in possessed:
+                item_mention = self._nominal_mention(item)
+                if item_mention is None:
+                    continue
+                if (
+                    normalize_word(item.lemma or item.form)
+                    == normalize_word(possessor.lemma or possessor.form)
+                ):
+                    continue
+                statement = self._statement(
+                    item_mention,
+                    RelationType.RELATED_TO,
+                    owner_mention,
+                    self._possession_label(token),
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "possession"},
+                )
+                mentions.extend((item_mention, owner_mention))
+                statements.append(statement)
+
+                # «Марс имеет Фобос и Деймос» — это два владения, а не
+                # приложение «Деймос — это Фобос».
+                if item.is_proper_noun:
+                    continue
+                for instance in self._possession_instances(item, tree):
+                    instance_mention = self._instance_mention(instance)
+                    if instance_mention is None:
+                        continue
+                    if (
+                        instance_mention.lemma.casefold()
+                        == item_mention.lemma.casefold()
+                    ):
+                        continue
+                    is_a = self._statement(
+                        instance_mention,
+                        RelationType.IS_A,
+                        item_mention,
+                        RelationType.IS_A.label_ru,
+                        polarity=Polarity.ASSERTED,
+                        is_question=False,
+                        sentence=sentence,
+                        metadata={"rule": "possession_instance"},
+                    )
+                    mentions.append(instance_mention)
+                    statements.append(is_a)
+
+    def _is_possession_verb(self, token: SyntaxToken) -> bool:
+        if not self._is_verb(token):
+            return False
+        form = normalize_word(token.form)
+        if form in _POSSESSION_EST_FORMS:
+            return True
+        return self._verb_lemma(token) in _POSSESSION_VERB_LEMMAS
+
+    def _possession_owner(
+        self,
+        tree: SyntaxTree,
+        verb: SyntaxToken,
+    ) -> SyntaxToken | None:
+        """Владелец: «у Марса» (obl + у) или подлежащее глагола."""
+        explicit_u = False
+        for child in verb.children:
+            if child.deprel not in {"obl", "nmod"}:
+                continue
+            if normalize_word(child.preposition or "") != "у":
+                continue
+            explicit_u = True
+            if child.is_noun:
+                return child
+        # «У него есть…»: местоимение не разрешилось, но владелец всё
+        # равно задан предлогом — подлежащее здесь не владелец.
+        if explicit_u:
+            return None
+        subject = tree.subject_of(verb)
+        if subject is not None and subject.is_noun:
+            return subject
+        return None
+
+    def _possession_items(
+        self,
+        tree: SyntaxTree,
+        verb: SyntaxToken,
+    ) -> list[SyntaxToken]:
+        """Чем владеют: подлежащее при «есть», объект при «имеет»."""
+        form = normalize_word(verb.form)
+        if form in _POSSESSION_EST_FORMS:
+            subject = tree.subject_of(verb)
+            if subject is None or not subject.is_noun:
+                return []
+            # «У Марса есть атмосфера и пыль»: однородные подлежащие.
+            return [subject] + [
+                child
+                for child in subject.children
+                if child.deprel == "conj" and child.is_noun
+            ]
+        return [item for item in tree.objects_of(verb) if item.is_noun]
+
+    @staticmethod
+    def _possession_label(verb: SyntaxToken) -> str:
+        if normalize_word(verb.form) in _POSSESSION_EST_FORMS:
+            return "есть_у"
+        return normalize_word(verb.lemma or verb.form)
+
+    def _possession_instances(
+        self,
+        possessed: SyntaxToken,
+        tree: SyntaxTree,
+    ) -> list[SyntaxToken]:
+        """Имена-приложения: «спутники Фобос и Деймос», «…которые …».
+
+        Также понимает придаточное «которые называются Фобос и Деймос»:
+        имена стоят внутри ``acl:relcl``.
+        """
+        found: list[SyntaxToken] = []
+        for child in possessed.children:
+            if child.deprel == "appos" and child.is_noun:
+                found.extend(self._with_conj(child))
+            elif child.deprel == "acl:relcl":
+                for nested in child.children:
+                    if nested.is_pronoun or not nested.is_noun:
+                        continue
+                    if nested.deprel not in {
+                        "nsubj",
+                        "nsubj:pass",
+                        "obj",
+                        "obl",
+                        "iobj",
+                    }:
+                        continue
+                    found.extend(self._with_conj(nested))
+        return found
+
+    @staticmethod
+    def _with_conj(token: SyntaxToken) -> list[SyntaxToken]:
+        result = [token]
+        for child in token.children:
+            if child.deprel == "conj" and child.is_noun:
+                result.append(child)
+        return result
+
+    def _instance_mention(self, token: SyntaxToken) -> Mention | None:
+        """Имя собственное как отдельный узел, без «фобосой» из pymorphy2."""
+        form = token.form
+        lemma = normalize_word(token.lemma or form)
+        if not lemma or not self._is_node_word(lemma):
+            lemma = self.morph.proper_name_lemma(form)
+        if not lemma or not self._is_node_word(lemma):
+            return None
+        return Mention(
+            lemma=lemma,
+            form=form,
+            pos="PROPN",
+            node_type=NodeType.CONCEPT,
+            features=dict(token.feats),
+        )
+
+    def _drop_reversed_instance_facts(
+        self,
+        statements: list[Statement],
+    ) -> list[Statement]:
+        """Убирает «спутник — это Фобос» от родительского парсера.
+
+        Приложение «спутники Фобос и Деймос» FastParser ошибочно читает
+        как определение в обратную сторону. Правильное ребро
+        ``фобос --is_a--> спутник`` добавляет правило владения (M33).
+        Учитываем и вариант после автокоррекции опечаток: pymorphy2
+        может превратить неизвестное имя «Деймос» в «Демос».
+        """
+        variants: dict[str, set[str]] = {}
+        for statement in statements:
+            if statement.metadata.get("rule") != "possession_instance":
+                continue
+            possessed = normalize_word(statement.object.lemma)
+            instance = normalize_word(statement.subject.lemma)
+            names = variants.setdefault(possessed, set())
+            names.add(instance)
+            corrected = self.morph.correct_typo(instance)
+            if corrected:
+                names.add(normalize_word(corrected))
+        if not variants:
+            return statements
+        return [
+            statement
+            for statement in statements
+            if not (
+                statement.relation is RelationType.IS_A
+                and normalize_word(statement.subject.lemma)
+                in variants
+                and normalize_word(statement.object.lemma)
+                in variants[normalize_word(statement.subject.lemma)]
+                and statement.metadata.get("rule")
+                != "possession_instance"
+            )
+        ]
+
+    def _drop_duplicate_possession_facts(
+        self,
+        statements: list[Statement],
+    ) -> list[Statement]:
+        """Убирает второе прочтение владения от FastParser (M33).
+
+        «Марс имеет спутников» родительский парсер иногда пишет как
+        ``part_of``, а наше правило — как ``related_to`` с меткой
+        «иметь». Оставляем одно каноническое ребро. Заодно исчезает
+        узел-опечатка «демос» вместо «деймос».
+        """
+        pairs: set[tuple[str, str]] = set()
+        for statement in statements:
+            if statement.metadata.get("rule") != "possession":
+                continue
+            subject = normalize_word(statement.subject.lemma)
+            obj = normalize_word(statement.object.lemma)
+            pairs.add((subject, obj))
+            corrected = self.morph.correct_typo(subject)
+            if corrected:
+                pairs.add((normalize_word(corrected), obj))
+        if not pairs:
+            return statements
+
+        def duplicates(statement: Statement) -> bool:
+            if statement.relation not in {
+                RelationType.RELATED_TO,
+                RelationType.PART_OF,
+            }:
+                return False
+            if statement.metadata.get("rule") == "possession":
+                return False
+            pair = (
+                normalize_word(statement.subject.lemma),
+                normalize_word(statement.object.lemma),
+            )
+            return pair in pairs or pair[::-1] in pairs
+
+        return [
+            statement
+            for statement in statements
+            if not duplicates(statement)
+        ]
+
+    def _drop_typo_instance_mentions(
+        self,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> list[Mention]:
+        """Не пускает в узлы автокоррекцию имени: «Деймос» → «демос»."""
+        names = {
+            normalize_word(statement.subject.lemma)
+            for statement in statements
+            if statement.metadata.get("rule") == "possession_instance"
+            or (
+                statement.metadata.get("rule") == "possession"
+                and statement.subject.pos == "PROPN"
+            )
+        }
+        junk = {
+            normalize_word(corrected)
+            for name in names
+            if (corrected := self.morph.correct_typo(name))
+        } - names
+        if not junk:
+            return mentions
+        return [
+            mention
+            for mention in mentions
+            if normalize_word(mention.lemma) not in junk
+        ]
 
     def _causal_pair(
         self, tree: SyntaxTree
