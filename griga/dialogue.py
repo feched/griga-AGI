@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 
 from griga.config import Config, load_config
@@ -23,7 +24,12 @@ from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
 from griga.logger import TraceLogger
-from griga.perception import AppliedParse, PerceptionParser, apply_parse
+from griga.perception import (
+    AppliedParse,
+    DeepParser,
+    PerceptionParser,
+    apply_parse,
+)
 from griga.perception.morphology import normalize_word
 from griga.perception.models import (
     SELF_LEMMA,
@@ -68,6 +74,8 @@ class TurnResult:
     anomalies: tuple[Anomaly, ...] = ()
     # Статистика хода для трассы CLI (M17).
     stats: dict[str, int] = field(default_factory=dict)
+    # Режим хода: ``chat`` или ``ingest`` (M32).
+    mode: str = "chat"
 
     @property
     def conflicts(self) -> int:
@@ -92,12 +100,16 @@ class Dialogue:
         verifier: Verifier | None = None,
         trace: bool = False,
         trace_logger: TraceLogger | None = None,
+        deep_parser: DeepParser | None = None,
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
         self._ensure_self_node()
         self.parser = parser or PerceptionParser(self.config)
+        # M32: DeepParser создаётся лениво и переиспользует модель UDPipe
+        # обычного парсера, чтобы не загружать её дважды.
+        self._deep_parser = deep_parser
         self.generator = generator or Generator(self.graph, self.config)
         self.spreader = Spreader(self.graph, self.config)
 
@@ -300,6 +312,11 @@ class Dialogue:
         self.last_llm_verification = None
         self._trace("USER_INPUT", text)
 
+        # M32: Meta-Router. Длинный текст без вопроса — это материал для
+        # обучения, а не реплика диалога.
+        if self._is_learning_text(text):
+            return self._turn_learning(text)
+
         parse = self.parser.parse(text)
         parse = self._resolve_correction_coreference(parse)
         self._trace(
@@ -465,6 +482,180 @@ class Dialogue:
     def _trace(self, step: str, data: object) -> None:
         if self.logger is not None:
             self.logger.log(step, data)
+
+    # --- M32: Meta-Router и режим обучения -----------------------------
+
+    @staticmethod
+    def _is_learning_text(text: str) -> bool:
+        """Длинный текст без вопроса — материал для DeepParser.
+
+        Порог намеренно простой (ADR: meta-router): больше трёх
+        предложений или больше 200 символов. Знак вопроса в конце
+        оставляет реплику в режиме разговора.
+        """
+        stripped = text.strip()
+        if not stripped or stripped.endswith("?"):
+            return False
+        sentences = [
+            part
+            for part in re.split(r"(?<=[.!?…])\s+|\n+", stripped)
+            if part.strip()
+        ]
+        if len(sentences) > 3 or len(stripped) > 200:
+            return True
+        # Плотный абзац из трёх предложений — тоже текст, а не болтовня
+        # («Марс — это планета. У него есть спутники. Учёные исследуют
+        # Марс.»): порог по символам отсекает короткие бытовые реплики.
+        return len(sentences) >= 3 and len(stripped) >= 120
+
+    def _get_deep_parser(self) -> DeepParser:
+        if self._deep_parser is None:
+            self._deep_parser = DeepParser(
+                self.config,
+                morph=getattr(self.parser, "morph", None),
+                syntax=getattr(self.parser, "syntax", None),
+                clock=getattr(self.parser, "clock", None),
+            )
+        return self._deep_parser
+
+    def _turn_learning(self, text: str) -> TurnResult:
+        """Ingest внутри чата: DeepParser пишет факты в общий граф (M32)."""
+        self._trace("TURN_MODE", "ingest")
+        parse = self._get_deep_parser().parse_deep(text)
+        self._trace(
+            "DEEP_PARSE",
+            {
+                "sentences": len(parse.sentences),
+                "facts": len(parse.statements),
+            },
+        )
+
+        applied = apply_parse(parse, self.graph, owner_id=None)
+        self._trace(
+            "GRAPH_APPLIED",
+            {
+                "nodes": applied.node_count,
+                "edges": applied.edge_count,
+                "conflicts": applied.conflicting_edges,
+            },
+        )
+
+        if applied.edge_count or applied.node_count:
+            self.safety.enforce(
+                Action(
+                    "write_fact",
+                    WRITE_FACT,
+                    payload={
+                        "nodes": applied.node_count,
+                        "edges": applied.edge_count,
+                        "conflicts": applied.conflicting_edges,
+                        "text": text,
+                    },
+                    actor="user",
+                )
+            )
+        anomalies = self.safety.observe_turn(
+            new_nodes=applied.node_count,
+            new_edges=applied.edge_count,
+            conflicts=applied.conflicting_edges,
+            turn_index=self.turn_index,
+        )
+
+        memory = self.spreader.activate(
+            self._seed_nodes(parse),
+            top_k=self.config.memory.top_k,
+        )
+        self.recent_facts.extend(
+            statement
+            for statement in parse.statements
+            if statement.is_fact
+            and statement.subject.node_type is not NodeType.EVENT
+            and statement.object.node_type is not NodeType.EVENT
+        )
+        self.recent_facts = self.recent_facts[-6:]
+
+        response = self._learning_response(
+            applied.edge_count,
+            self._main_theme(parse),
+        )
+        self.history.append((text, response))
+        self.last_response = response
+        self.last_error = None
+        self.turn_index += 1
+        self._trace("SYMBOLIC_RESPONSE", response)
+        self._trace("FINAL_RESPONSE", response)
+
+        return TurnResult(
+            user_text=text,
+            response=response,
+            parse=parse,
+            applied=applied,
+            memory=memory,
+            intent="ingest",
+            construction_id="ingest",
+            anomalies=anomalies,
+            stats={
+                "nodes_added": applied.node_count,
+                "edges_added": applied.edge_count,
+                "nodes_activated": len(memory.items),
+            },
+            mode="ingest",
+        )
+
+    @staticmethod
+    def _main_theme(parse: ParseResult) -> str | None:
+        """Самое частое существительное среди фактов текста (M32).
+
+        Считаем не упоминания, а предложения: «Марс» в двух разных
+        предложениях важнее, чем «учёный», дважды встреченный внутри
+        одного. Подлежащие и дополнения равноправны.
+        """
+        sentences: dict[str, set[str]] = {}
+        mentions: Counter[str] = Counter()
+        forms: dict[str, str] = {}
+        order: list[str] = []
+        ignored = {normalize_word(USER_LEMMA), normalize_word(SELF_LEMMA)}
+        for statement in parse.statements:
+            if not statement.is_fact:
+                continue
+            for mention in (statement.subject, statement.object):
+                if mention.node_type is not NodeType.CONCEPT:
+                    continue
+                lemma = normalize_word(mention.lemma)
+                if len(lemma) < 2 or lemma in ignored:
+                    continue
+                if lemma not in sentences:
+                    order.append(lemma)
+                    sentences[lemma] = set()
+                sentences[lemma].add(statement.source_text)
+                mentions[lemma] += 1
+                forms.setdefault(lemma, mention.form or mention.lemma)
+        if not order:
+            return None
+        theme = max(order, key=lambda key: (len(sentences[key]), mentions[key]))
+        return forms[theme][:1].upper() + forms[theme][1:]
+
+    def _learning_response(
+        self, new_facts: int, theme: str | None
+    ) -> str:
+        if new_facts > 0:
+            text = (
+                "Я прочитал этот текст. "
+                f"Узнал {self._facts_phrase(new_facts)}."
+            )
+        else:
+            text = "Я прочитал этот текст. Новых фактов не нашлось."
+        if theme:
+            text += f" Главная тема: {theme}."
+        return text
+
+    @staticmethod
+    def _facts_phrase(count: int) -> str:
+        if count % 10 == 1 and count % 100 != 11:
+            return f"{count} новый факт"
+        if count % 10 in {2, 3, 4} and count % 100 not in {12, 13, 14}:
+            return f"{count} новых факта"
+        return f"{count} новых фактов"
 
     def _intent_hint(self, intent: str, parse: ParseResult) -> str:
         """Базовый интент + все маркеры реплики для промпта (M30.3)."""

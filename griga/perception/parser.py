@@ -3218,7 +3218,15 @@ class PerceptionParser:
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
         right_text = match.group("right")
-        right = self._merge_ordinals(self._phrase_mentions(right_text))
+        long_definition = len(_WORD_RE.findall(body)) > 5
+        right_mentions = self._phrase_mentions(right_text)
+        # M32: в длинном определении порядковое числительное не склеиваем
+        # с существительным — иначе «четвёртая планета» станет узлом.
+        right = (
+            right_mentions
+            if long_definition
+            else self._merge_ordinals(right_mentions)
+        )
         subject = next((item for item in left if item.is_concept), None)
         if subject is None or not right:
             syn_mentions, syn_statements = self._synonym_copula(
@@ -3261,7 +3269,7 @@ class PerceptionParser:
             sentence=sentence,
             polarity=polarity,
             is_question=is_question,
-            merge_adjectives=True,
+            merge_adjectives=not long_definition,
         )
         if obj is not None:
             relation = (
@@ -3280,9 +3288,17 @@ class PerceptionParser:
                     sentence=sentence,
                 )
             )
-            statements.extend(extra)
+            # M32: у длинного определения оставляем только главный факт.
+            if not long_definition:
+                statements.extend(extra)
 
-        return left + extra_mentions + right, statements
+        mentions_out = left + right
+        if long_definition:
+            if obj is not None:
+                mentions_out.append(obj)
+        else:
+            mentions_out.extend(extra_mentions)
+        return mentions_out, statements
 
     # --- именное сказуемое без тире -----------------------------------
 
@@ -3309,7 +3325,15 @@ class PerceptionParser:
 
         left = self._merge_terms(self._phrase_mentions(match.group("left")))
         right_text = match.group("right")
-        right = self._merge_ordinals(self._phrase_mentions(right_text))
+        long_definition = (
+            len(_WORD_RE.findall(_strip_terminal(sentence))) > 5
+        )
+        right_mentions = self._phrase_mentions(right_text)
+        right = (
+            right_mentions
+            if long_definition
+            else self._merge_ordinals(right_mentions)
+        )
         subjects = [item for item in left if item.is_concept]
         if len(subjects) != 1 or not right:
             syn_mentions, syn_statements = self._synonym_copula(
@@ -3349,7 +3373,7 @@ class PerceptionParser:
             sentence=sentence,
             polarity=polarity,
             is_question=is_question,
-            merge_adjectives=True,
+            merge_adjectives=not long_definition,
         )
         if obj is None:
             return left + right, []
@@ -3368,6 +3392,8 @@ class PerceptionParser:
             is_question=is_question,
             sentence=sentence,
         )
+        if long_definition:
+            return left + right + [obj], [statement]
         return left + extra_mentions + right, [statement, *extra]
 
     # --- синонимы наречий и прилагательных (M14) -----------------------
