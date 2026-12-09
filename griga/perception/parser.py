@@ -983,6 +983,21 @@ class PerceptionParser:
                 mentions.append(term)
 
         deduped_statements = self._dedupe_statements(statements)
+        (
+            events,
+            deduped_statements,
+            mentions,
+            rejected_events,
+        ) = self._reject_implausible_events(
+            events, deduped_statements, mentions
+        )
+        if rejected_events:
+            # «мелено» вместо «медленно»: слово известно словарю как редкая
+            # форма, но событием быть не может. Отдаём его LLM как
+            # непонятое, а не пишем в граф (M36).
+            unknown_words = tuple(
+                dict.fromkeys((*unknown_words, *rejected_events))
+            )
         # «Здарова, <мусор>»: приветствие без явного факта или события
         # не должно тянуть остаток фразы в граф (M25).
         if (
@@ -2098,6 +2113,64 @@ class PerceptionParser:
                 )
             )
         return mentions, statements
+
+    # --- фильтр событий (M36) ------------------------------------------
+
+    def _event_is_credible(self, event: EventInfo) -> bool:
+        """Может ли слово события быть глаголом-действием.
+
+        Опечатка «мелено» есть в словаре pymorphy2 как причастие «мелить»
+        и раньше создавала событие «мелено_<дата>». Для события нужна
+        именно глагольная форма, а не причастие/прилагательное; слова вне
+        словаря тоже отбрасываются (M36).
+        """
+        form = normalize_word(event.action_form or "")
+        if not form or " " in form:
+            return False
+        if not self.morph.word_is_known(form):
+            return False
+        return self.morph.pos(form) == "VERB"
+
+    def _reject_implausible_events(
+        self,
+        events: list[EventInfo],
+        statements: list[Statement],
+        mentions: list[Mention],
+    ) -> tuple[
+        list[EventInfo], list[Statement], list[Mention], tuple[str, ...]
+    ]:
+        """Убирает события из не-глаголов и их рёбра из фактов.
+
+        Возвращает оставшиеся события, факты, узлы и слова, которые
+        нужно показать LLM как непонятые.
+        """
+        kept: list[EventInfo] = []
+        rejected_actions: set[str] = set()
+        rejected_words: list[str] = []
+        for event in events:
+            if self._event_is_credible(event):
+                kept.append(event)
+                continue
+            rejected_actions.add(normalize_word(event.action))
+            rejected_words.append(event.action_form)
+        if not rejected_actions:
+            return events, statements, mentions, ()
+
+        def bad(mention: Mention) -> bool:
+            return (
+                mention.node_type is NodeType.EVENT
+                and normalize_word(str(mention.features.get("action") or ""))
+                in rejected_actions
+            )
+
+        statements = [
+            statement
+            for statement in statements
+            if not bad(statement.subject) and not bad(statement.object)
+        ]
+        mentions = [mention for mention in mentions if not bad(mention)]
+        words = tuple(dict.fromkeys(rejected_words))
+        return kept, statements, mentions, words
 
     @staticmethod
     def _open_mention(question_word: str | None) -> Mention:

@@ -87,6 +87,29 @@ _POSSESSIVE_PRONOUN_RE = re.compile(
 _DATE_STAMPED_EVENT_RE = re.compile(r"_\d{4}-\d{2}-\d{2}(?:_\d{2}:\d{2})?$")
 # Служебные части речи, которые не должны становиться узлами графа.
 _FUNCTION_POS = frozenset({"ADP", "CCONJ", "SCONJ", "PART", "INTJ"})
+# M36: предлоги, которые делят факт на два ребра, а не склеивают его в
+# «планета солнце»: «планета от Солнца» → is_a планета + related_to Солнце.
+_PREPOSITIONAL_LABELS = frozenset(
+    {
+        "от",
+        "из",
+        "с",
+        "на",
+        "в",
+        "во",
+        "из-за",
+        "около",
+        "для",
+        "под",
+        "над",
+        "между",
+        "при",
+        "после",
+        "до",
+    }
+)
+# M36: «поэтому» связывает две части сложного предложения как CAUSES.
+_EFFECT_MARKERS = frozenset({"поэтому"})
 
 
 class _CachingSyntax:
@@ -147,6 +170,7 @@ class DeepParser(PerceptionParser):
         statements: list[Statement] = []
         unknown_words: list[str] = []
         seen_unknown: set[str] = set()
+        compound_components: dict[str, set[str]] = {}
         previous_tree: SyntaxTree | None = None
 
         for sentence in sentences:
@@ -168,17 +192,24 @@ class DeepParser(PerceptionParser):
                 else None
             )
             extra_statements: list[Statement] = []
+            base_statements = list(parsed.statements)
             if tree is not None:
-                extra_mentions, extra_statements = (
-                    self._extract_complex_relations(tree, resolved)
+                extra_mentions, extra_statements, components = (
+                    self._extract_complex_relations(
+                        tree, resolved, base_statements
+                    )
                 )
                 mentions.extend(extra_mentions)
+                compound_components[resolved] = components
+                base_statements = self._refine_base_statements(
+                    base_statements, extra_statements, tree, components
+                )
 
             # Правила Deep Parser идут первыми: при дедупликации у факта
             # остаётся полное исходное предложение, а не обрывок, который
             # собрал родительский парсер (M31).
             statements.extend(extra_statements)
-            statements.extend(parsed.statements)
+            statements.extend(base_statements)
 
             previous_tree = tree
 
@@ -188,17 +219,29 @@ class DeepParser(PerceptionParser):
             if statement.is_fact
             and not self._is_noise_statement(statement)
         ]
+        facts = self._drop_component_facts(facts, compound_components)
         facts = self._drop_reversed_instance_facts(facts)
         facts = self._drop_duplicate_possession_facts(facts)
+        unique_facts = self._dedupe_statements(facts)
+        unique_nodes = self._drop_orphan_mentions(
+            self._drop_typo_instance_mentions(
+                self._dedupe_mentions(mentions),
+                unique_facts,
+            ),
+            unique_facts,
+        )
+        # Имя, которое DeepParser уже сделал узлом, не показываем LLM как
+        # непонятое слово: «Фобос» — это спутник Марса, а не опечатка.
+        known = {normalize_word(mention.lemma) for mention in unique_nodes}
+        unknown_words = [
+            word
+            for word in unknown_words
+            if normalize_word(word) not in known
+        ]
         return ParseResult(
             text=raw,
-            nodes=tuple(
-                self._drop_typo_instance_mentions(
-                    self._dedupe_mentions(mentions),
-                    facts,
-                )
-            ),
-            statements=tuple(self._dedupe_statements(facts)),
+            nodes=tuple(unique_nodes),
+            statements=tuple(unique_facts),
             unknown_words=tuple(unknown_words),
             markers=Markers(speech_act=SpeechAct.STATEMENT),
             sentences=sentences,
@@ -381,15 +424,425 @@ class DeepParser(PerceptionParser):
         self,
         tree: SyntaxTree,
         sentence: str,
-    ) -> tuple[list[Mention], list[Statement]]:
+        base_statements: list[Statement],
+    ) -> tuple[list[Mention], list[Statement], set[str]]:
         mentions: list[Mention] = []
         statements: list[Statement] = []
+        compounds = self._compound_mentions(tree)
+        components: set[str] = set()
+        for token_id in compounds:
+            head_token = tree.token(token_id)
+            if head_token is None:
+                continue
+            components.add(normalize_word(head_token.lemma or head_token.form))
+            for child in head_token.children:
+                if (
+                    self._is_real_noun(child)
+                    and not child.is_proper_noun
+                    and not child.preposition
+                    and child.deprel in {"nmod", "compound", "flat"}
+                ):
+                    components.add(normalize_word(child.lemma or child.form))
         self._relative_clause_relations(
             tree, sentence, mentions, statements
         )
         self._causal_relations(tree, sentence, mentions, statements)
         self._possession_relations(tree, sentence, mentions, statements)
-        return mentions, statements
+        self._prepositional_relations(
+            tree, sentence, compounds, mentions, statements
+        )
+        self._genitive_relations(tree, sentence, mentions, statements)
+        self._comparative_property_relations(
+            tree, sentence, mentions, statements
+        )
+        self._verb_object_relations(
+            tree, sentence, base_statements, compounds, mentions, statements
+        )
+        return mentions, statements, components
+
+    # --- M36: предлоги, составные термины, поэтому ----------------------
+
+    def _is_real_noun(self, token: SyntaxToken) -> bool:
+        """Существительное и по UDPipe, и по pymorphy2 (M36).
+
+        Слабая модель иногда называет глагол «махнула» существительным
+        в родительном падеже. Тогда «хвостик махнула» становился составным
+        термином. Морфология pymorphy2 служит вторым голосом.
+        """
+        return token.is_noun and self.morph.pos(token.form) == "NOUN"
+
+    def _compound_mentions(
+        self, tree: SyntaxTree
+    ) -> dict[int, Mention]:
+        """«Оксид железа» — один концепт, а не два узла (M36).
+
+        Составным считается существительное с одним зависимым
+        существительным в родительном падеже без предлога. Имена
+        собственные («Атмосфера Марса») сюда не входят: это владение,
+        а не термин.
+        """
+        result: dict[int, Mention] = {}
+        for head in tree.nouns:
+            if not self._is_real_noun(head):
+                continue
+            modifiers = [
+                child
+                for child in head.children
+                if self._is_real_noun(child)
+                and not child.is_proper_noun
+                and not child.preposition
+                and child.deprel in {"nmod", "compound", "flat"}
+            ]
+            if len(modifiers) != 1:
+                continue
+            modifier = modifiers[0]
+            head_lemma = normalize_word(head.lemma or head.form)
+            modifier_form = normalize_word(modifier.form)
+            if not self._is_node_word(head_lemma):
+                continue
+            if not self._is_node_word(modifier_form):
+                continue
+            lemma = f"{head_lemma} {modifier_form}"
+            result[head.id] = Mention(
+                lemma=lemma,
+                form=f"{head.form} {modifier.form}",
+                pos="NOUN",
+                node_type=NodeType.CONCEPT,
+                features=dict(head.feats),
+            )
+        return result
+
+    def _sentence_topic(self, tree: SyntaxTree) -> Mention | None:
+        """О ком предложение: «Марс — это планета» → Марс (M36)."""
+        root = tree.root
+        if root is not None:
+            subject = tree.subject_of(root)
+            if subject is not None and subject.is_noun:
+                return self._nominal_mention(subject)
+            for child in root.children:
+                if child.deprel == "parataxis" and child.is_noun:
+                    mention = self._nominal_mention(child)
+                    if mention is not None:
+                        return mention
+            if subject is not None:
+                mention = self._topic_mention(subject)
+                if mention is not None:
+                    return mention
+        for token in tree.tokens:
+            if token.is_proper_noun:
+                mention = self._nominal_mention(token)
+                if mention is not None:
+                    return mention
+        return None
+
+    def _topic_mention(self, token: SyntaxToken) -> Mention | None:
+        """Подлежащее-существительное или субстантивированное слово.
+
+        «Учёные» UDPipe видит как ADJ, но в графе это концепт «ученый».
+        """
+        if token.is_noun:
+            return self._nominal_mention(token)
+        lemma = normalize_word(token.lemma or token.form)
+        if not self._is_node_word(lemma):
+            return None
+        return Mention(
+            lemma=lemma,
+            form=token.form,
+            pos="NOUN",
+            node_type=NodeType.CONCEPT,
+            features=dict(token.feats),
+        )
+
+    def _prepositional_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        compounds: dict[int, Mention],
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """Предлог делит факт: «планета от Солнца» → два ребра (M36)."""
+        topic = self._sentence_topic(tree)
+        for token in tree.tokens:
+            preposition = normalize_word(token.preposition or "")
+            if preposition not in _PREPOSITIONAL_LABELS:
+                continue
+            if token.deprel not in {"nmod", "obl"}:
+                continue
+            head = tree.token(token.head)
+            if head is None or not head.is_noun:
+                continue
+            obj = compounds.get(token.id) or self._nominal_mention(token)
+            if obj is None:
+                continue
+            if head.deprel in {"root", "advcl"} or head.id == (
+                tree.root.id if tree.root is not None else -1
+            ):
+                subject = topic
+            else:
+                subject = compounds.get(head.id) or self._nominal_mention(
+                    head
+                )
+            if subject is None:
+                continue
+            if normalize_word(subject.lemma) == normalize_word(obj.lemma):
+                continue
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.RELATED_TO,
+                    obj,
+                    preposition,
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "preposition"},
+                )
+            )
+            mentions.extend((subject, obj))
+
+    def _genitive_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«Атмосфера Марса» → атмосфера --related_to--> марс (M36)."""
+        for token in tree.tokens:
+            if token.deprel != "nmod":
+                continue
+            if token.preposition or not token.is_proper_noun:
+                continue
+            head = tree.token(token.head)
+            if head is None or not head.is_noun:
+                continue
+            subject = self._nominal_mention(head)
+            obj = self._nominal_mention(token)
+            if subject is None or obj is None:
+                continue
+            if normalize_word(subject.lemma) == normalize_word(obj.lemma):
+                continue
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.RELATED_TO,
+                    obj,
+                    "чей",
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "genitive"},
+                )
+            )
+            mentions.extend((subject, obj))
+
+    def _comparative_property_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«Известен как Красная планета» → марс --свойство--> красный."""
+        root = tree.root
+        if root is None or not root.is_adjective:
+            return
+        subject_token = tree.subject_of(root)
+        subject = self._topic_mention(subject_token) if subject_token else None
+        if subject is None:
+            return
+        for child in root.children:
+            if child.deprel != "advcl" or not child.is_noun:
+                continue
+            if not any(
+                nested.deprel == "mark"
+                and normalize_word(nested.form) == "как"
+                for nested in child.children
+            ):
+                continue
+            for nested in child.children:
+                if nested.deprel != "amod":
+                    continue
+                property_mention = self._mention(nested)
+                if property_mention is None:
+                    continue
+                statements.append(
+                    self._statement(
+                        subject,
+                        RelationType.HAS_PROPERTY,
+                        property_mention,
+                        "свойство",
+                        polarity=Polarity.ASSERTED,
+                        is_question=False,
+                        sentence=sentence,
+                        metadata={"rule": "comparative_property"},
+                    )
+                )
+                mentions.extend((subject, property_mention))
+
+    def _verb_object_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        base_statements: list[Statement],
+        compounds: dict[int, Mention],
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """Глагол + объект, если FastParser пропустил факт (M36).
+
+        «Учёные исследуют Марс» родительский парсер не пишет: подлежащее
+        помечено как ADJ. Правило добавляет ребро только когда такого
+        факта ещё нет, поэтому обычные фразы не дублируются.
+        """
+        for verb in tree.verbs:
+            if verb.upos == "AUX" or self._is_possession_verb(verb):
+                continue
+            subject_token = tree.subject_of(verb)
+            object_token = tree.object_of(verb)
+            if subject_token is None or object_token is None:
+                continue
+            subject = self._topic_mention(subject_token)
+            obj = compounds.get(object_token.id) or self._mention(
+                object_token
+            )
+            if subject is None or obj is None:
+                continue
+            if normalize_word(subject.lemma) == normalize_word(obj.lemma):
+                continue
+            if any(
+                normalize_word(statement.subject.lemma)
+                == normalize_word(subject.lemma)
+                and normalize_word(statement.object.lemma)
+                == normalize_word(obj.lemma)
+                for statement in base_statements
+            ):
+                continue
+            label = self._verb_lemma(verb)
+            statements.append(
+                self._statement(
+                    subject,
+                    RelationType.RELATED_TO,
+                    obj,
+                    label,
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "verb_object"},
+                )
+            )
+            mentions.extend((subject, obj))
+
+    def _refine_base_statements(
+        self,
+        base_statements: list[Statement],
+        extra_statements: list[Statement],
+        tree: SyntaxTree,
+        components: set[str],
+    ) -> list[Statement]:
+        """Убирает ложные прочтения, которые заменяют правила M36."""
+        root = tree.root
+        # Сравнение «известен как…» есть, только если при корне стоит
+        # придаточное с союзом «как». Иначе «кот был чёрным» — обычное
+        # свойство и его нельзя выбрасывать (M36).
+        has_comparative = root is not None and root.is_adjective and any(
+            child.deprel == "advcl"
+            and any(
+                nested.deprel == "mark"
+                and normalize_word(nested.form) == "как"
+                for nested in child.children
+            )
+            for child in root.children
+        )
+        comparative_root = (
+            normalize_word(root.lemma or root.form)
+            if has_comparative and root is not None
+            else None
+        )
+        replaced_properties = {
+            normalize_word(statement.object.lemma)
+            for statement in extra_statements
+            if statement.metadata.get("rule") == "comparative_property"
+        }
+        refined: list[Statement] = []
+        for statement in base_statements:
+            obj = normalize_word(statement.object.lemma)
+            if (
+                statement.relation is RelationType.HAS_PROPERTY
+                and comparative_root is not None
+                and obj == comparative_root
+            ):
+                # «Марс известен как…» — сравнение, а не свойство.
+                continue
+            if (
+                statement.relation is RelationType.HAS_PROPERTY
+                and obj in replaced_properties
+            ):
+                # «планета красная» заменено на «марс красный».
+                continue
+            if (
+                statement.relation is RelationType.RELATED_TO
+                and normalize_word(statement.object.lemma) in components
+                and normalize_word(statement.object.lemma)
+                != normalize_word(statement.subject.lemma)
+            ):
+                # Ребро к части составного термина («оксид», «железо»).
+                continue
+            refined.append(statement)
+        return refined
+
+    def _drop_component_facts(
+        self,
+        facts: list[Statement],
+        components_by_sentence: dict[str, set[str]],
+    ) -> list[Statement]:
+        """Не оставляет фактов о частях составного термина (M36).
+
+        Части ищутся только в том предложении, где встретился термин:
+        «оксид железа» в одном предложении не мешает факту о железе
+        в другом.
+        """
+        if not components_by_sentence:
+            return facts
+        return [
+            statement
+            for statement in facts
+            if normalize_word(statement.subject.lemma)
+            not in components_by_sentence.get(statement.source_text, set())
+            and normalize_word(statement.object.lemma)
+            not in components_by_sentence.get(statement.source_text, set())
+        ]
+
+    @staticmethod
+    def _drop_orphan_mentions(
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> list[Mention]:
+        """Оставляет только узлы, на которые ссылается факт (M36).
+
+        Иначе в граф попадают обрывки разбора: «четвёртая», «известный»,
+        второй узел «учёный» или слово, которое не стало фактом.
+        """
+        used: set[tuple[str, NodeType]] = set()
+        for statement in statements:
+            used.add(
+                (
+                    normalize_word(statement.subject.lemma),
+                    statement.subject.node_type,
+                )
+            )
+            used.add(
+                (
+                    normalize_word(statement.object.lemma),
+                    statement.object.node_type,
+                )
+            )
+        return [
+            mention
+            for mention in mentions
+            if (normalize_word(mention.lemma), mention.node_type) in used
+        ]
 
     def _relative_clause_relations(
         self,
@@ -611,6 +1064,10 @@ class DeepParser(PerceptionParser):
         for child in possessed.children:
             if child.deprel == "appos" and child.is_noun:
                 found.extend(self._with_conj(child))
+            elif child.deprel == "parataxis" and child.is_noun:
+                # «два спутника: Фобос и Деймос» — двоеточие даёт
+                # parataxis, а не appos (M36).
+                found.extend(self._with_conj(child))
             elif child.deprel == "acl:relcl":
                 for nested in child.children:
                     if nested.is_pronoun or not nested.is_noun:
@@ -781,6 +1238,19 @@ class DeepParser(PerceptionParser):
                 continue
             effect = tree.token(cause.head)
             if effect is None:
+                continue
+            return cause, effect
+
+        # M36: «разрежена, поэтому падает» — союз стоит в следствии,
+        # а не в причине, как «потому что».
+        for token in tree.tokens:
+            if normalize_word(token.form) not in _EFFECT_MARKERS:
+                continue
+            effect = tree.token(token.head)
+            if effect is None:
+                continue
+            cause = tree.token(effect.head)
+            if cause is None or not self._is_verb(cause):
                 continue
             return cause, effect
 
