@@ -219,10 +219,16 @@ class VisualizerServer:
     def url(self) -> str:
         return f"http://{self.host}:{self.port}/"
 
-    def serve_forever(self, *, open_browser: bool = True) -> None:
+    def admin_url(self) -> str:
+        """URL с включённой админ-панелью (`?admin=true`, M28)."""
+        return f"{self.url()}?admin=true"
+
+    def serve_forever(
+        self, *, open_browser: bool = True, admin: bool = False
+    ) -> None:
         httpd = self.make_httpd()
         self.port = httpd.server_address[1]
-        url = self.url()
+        url = self.admin_url() if admin else self.url()
         print(f"Визуализатор: {url}")
         print("Остановка: Ctrl+C")
         if open_browser:

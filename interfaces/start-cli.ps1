@@ -21,8 +21,14 @@ try {
 }
 
 $code = 0
+$useLlm = $true
+foreach ($item in $args) {
+    if ($item -like '--llm-stylist*') { $useLlm = $false }
+}
+$agentArgs = $args
+if ($useLlm) { $agentArgs = @('--llm-stylist=on') + $args }
 try {
-    & $python -m griga.interfaces.agent @args
+    & $python -m griga.interfaces.agent @agentArgs
     $code = $LASTEXITCODE
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

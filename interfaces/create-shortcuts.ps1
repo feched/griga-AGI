@@ -1,37 +1,41 @@
-# Creates desktop shortcuts: Griga CLI and Griga Docs (Obsidian vault).
+# Creates desktop shortcuts: Griga Chat (LLM), Griga Graph (admin), Griga Docs.
 # ASCII-only on purpose: Windows PowerShell 5 reads .ps1 as ANSI.
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shell = New-Object -ComObject WScript.Shell
-
-# --- Griga CLI ---------------------------------------------------------
-$shortcutPath = Join-Path $desktop 'Griga CLI.lnk'
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'interfaces\start-cli.ps1') + '"'
-$shortcut.WorkingDirectory = $root
-$shortcut.Description = 'Griga AGI v0.1 - interactive graph CLI'
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $pythonIcon = Join-Path $root '.venv\Scripts\python.exe'
-if (Test-Path $pythonIcon) {
-    $shortcut.IconLocation = $pythonIcon + ',0'
-}
-$shortcut.Save()
-Write-Host "Shortcut: $shortcutPath"
 
-# --- Griga Graph -------------------------------------------------------
-$graphShortcutPath = Join-Path $desktop 'Griga Graph.lnk'
-$graphShortcut = $shell.CreateShortcut($graphShortcutPath)
-$graphShortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$graphShortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'interfaces\start-graph.ps1') + '"'
-$graphShortcut.WorkingDirectory = $root
-$graphShortcut.Description = 'Griga AGI v0.1 - live D3 graph (works next to the CLI)'
-if (Test-Path $pythonIcon) {
-    $graphShortcut.IconLocation = $pythonIcon + ',0'
+function New-GrigaShortcut {
+    param(
+        [string]$Name,
+        [string]$Script,
+        [string]$Description
+    )
+    $path = Join-Path $desktop $Name
+    $shortcut = $shell.CreateShortcut($path)
+    $shortcut.TargetPath = $powershell
+    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root $Script) + '"'
+    $shortcut.WorkingDirectory = $root
+    $shortcut.Description = $Description
+    if (Test-Path $pythonIcon) {
+        $shortcut.IconLocation = $pythonIcon + ',0'
+    }
+    $shortcut.Save()
+    Write-Host "Shortcut: $path"
 }
-$graphShortcut.Save()
-Write-Host "Shortcut: $graphShortcutPath"
+
+# --- Griga Chat (LLM) --------------------------------------------------
+New-GrigaShortcut -Name 'Griga Chat (LLM).lnk' `
+    -Script 'interfaces\start-cli.ps1' `
+    -Description 'Griga AGI - chat with LLM stylist (Ollama + Verifier)'
+
+# --- Griga Graph (admin) -----------------------------------------------
+New-GrigaShortcut -Name 'Griga Graph (admin).lnk' `
+    -Script 'interfaces\start-graph.ps1' `
+    -Description 'Griga AGI - live D3 graph with admin panel'
 
 # --- Griga Docs (Obsidian vault) --------------------------------------
 $docs = Join-Path $root 'docs'
@@ -41,6 +45,15 @@ if (Test-Path $docs) {
     $content = "[InternetShortcut]`r`nURL=obsidian://open?path=$encoded`r`nIconFile=$env:SystemRoot\System32\shell32.dll`r`nIconIndex=70`r`n"
     Set-Content -Path $urlPath -Value $content -Encoding ASCII
     Write-Host "Shortcut: $urlPath"
+}
+
+# --- Old names (v0.4.0 and earlier) ------------------------------------
+foreach ($old in 'Griga CLI.lnk', 'Griga Graph.lnk') {
+    $oldPath = Join-Path $desktop $old
+    if (Test-Path $oldPath) {
+        Remove-Item -LiteralPath $oldPath -Force
+        Write-Host "Removed old shortcut: $oldPath"
+    }
 }
 
 Write-Host 'Done.'

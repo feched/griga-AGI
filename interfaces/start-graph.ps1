@@ -21,12 +21,13 @@ try {
     # Older console hosts may not allow changing the encoding.
 }
 try {
-    $Host.UI.RawUI.WindowTitle = 'Griga Graph (close this window to stop)'
+    $Host.UI.RawUI.WindowTitle = 'Griga Graph (admin) - close this window to stop'
 } catch {
     # Some hosts have no writable title.
 }
 
 $url = 'http://127.0.0.1:8765/'
+$adminUrl = "$url" + '?admin=true'
 $health = "$url" + 'api/health'
 
 # The graph window is often opened again: reuse a running server instead of
@@ -34,8 +35,8 @@ $health = "$url" + 'api/health'
 try {
     $response = Invoke-WebRequest -UseBasicParsing -Uri $health -TimeoutSec 2
     if ($response.StatusCode -eq 200) {
-        Write-Host "Graph is already running: $url"
-        Start-Process $url
+        Write-Host "Graph is already running: $adminUrl"
+        Start-Process $adminUrl
         Start-Sleep -Seconds 1
         exit 0
     }
@@ -45,7 +46,7 @@ try {
 
 $code = 0
 try {
-    & $python -m griga visualize @args
+    & $python -m griga visualize --admin @args
     $code = $LASTEXITCODE
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

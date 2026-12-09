@@ -220,9 +220,16 @@ ingest того же файла не удваивает рёбра. Сетевы
 # Другая стартовая активация, порт и без автозапуска браузера
 .\.venv\Scripts\python.exe -m griga visualize --node "трава" --port 9000 --no-browser
 
+# С админ-панелью: список пользователей и переключение миров
+.\.venv\Scripts\python.exe -m griga visualize --admin
+
 # Демо на данных в памяти процесса
 .\.venv\Scripts\python.exe -m scripts.demo_visualize --no-browser
 ```
+
+`--admin` открывает ту же страницу с `?admin=true`: сверху появляется
+панель со списком пользователей и кнопками «Общий мир» / «Гриша» /
+личные подграфы.
 
 Страница на D3.js (вендорная копия в `griga/visualization/static/vendor/`)
 показывает узлы, рёбра и рабочую память:
@@ -339,7 +346,9 @@ ingest того же файла не удваивает рёбра. Сетевы
 # С локальной LLM (Ollama) и Верификатором
 .\.venv\Scripts\python.exe -m griga.interfaces.agent --llm-stylist=on
 
-# Или ярлык «Griga CLI» на рабочем столе (см. interfaces/create-shortcuts.ps1)
+# Или ярлыки на рабочем столе (см. interfaces/create-shortcuts.ps1):
+#   «Griga Chat (LLM)»   — этот CLI, LLM включена по умолчанию
+#   «Griga Graph (admin)» — визуализатор с админ-панелью
 ```
 
 Каждый запуск создаёт трассировку в `logs/session_<дата>_<время>.txt`

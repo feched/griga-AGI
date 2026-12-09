@@ -236,3 +236,12 @@ def test_admin_flag_is_checked_in_js(world):
 
     assert 'params.get("admin")' in source
     assert "admin-panel" in source
+
+
+def test_server_admin_url_keeps_panel_query():
+    storage = AdminStorage()
+    graph = KnowledgeGraph(storage)
+    server = VisualizerServer(graph, Config(), host="127.0.0.1", port=8765)
+
+    assert server.url() == "http://127.0.0.1:8765/"
+    assert server.admin_url() == "http://127.0.0.1:8765/?admin=true"

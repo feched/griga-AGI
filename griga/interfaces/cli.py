@@ -58,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="не открывать браузер автоматически",
     )
     parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="открыть визуализатор с админ-панелью (?admin=true)",
+    )
+    parser.add_argument(
         "--node",
         default=None,
         help="узел для стартовой активации в визуализаторе",
@@ -288,7 +293,9 @@ def _run_visualize(cfg, args) -> int:
             if server.activate(args.node) is None:
                 print(f"Узел {args.node!r} не найден в графе.")
                 return 1
-        server.serve_forever(open_browser=not args.no_browser)
+        server.serve_forever(
+            open_browser=not args.no_browser, admin=args.admin
+        )
 
     return 0
 

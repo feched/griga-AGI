@@ -3,6 +3,18 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии — [SemVer](https://semver.org/lang/ru/).
 
+## [Unreleased]
+
+### Добавлено
+
+- **Админ-панель из CLI:** `python -m griga visualize --admin` открывает
+  визуализатор сразу с `?admin=true` — список пользователей и
+  переключение миров (`VisualizerServer.admin_url()`).
+- **Ярлыки на рабочем столе:** `interfaces/create-shortcuts.ps1` создаёт
+  «Griga Chat (LLM)» (оболочка с `--llm-stylist=on` по умолчанию) и
+  «Griga Graph (admin)» (визуализатор с админ-панелью) вместо старых
+  «Griga CLI» и «Griga Graph».
+
 ## [0.4.0] — 2026-12-08
 
 ### Добавлено

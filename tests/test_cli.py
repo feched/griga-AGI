@@ -43,6 +43,14 @@ def test_visualize_command_options_are_available():
     assert args.node == "трава"
 
 
+def test_visualize_admin_option_opens_admin_panel():
+    args = build_parser().parse_args(["visualize", "--admin"])
+    assert args.admin is True
+
+    default = build_parser().parse_args(["visualize"])
+    assert default.admin is False
+
+
 def test_user_option_is_available_for_chat_and_visualize():
     chat = build_parser().parse_args(["chat", "--user", "Алиса"])
     assert chat.user == "Алиса"
