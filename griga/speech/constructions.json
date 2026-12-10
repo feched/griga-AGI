@@ -70,6 +70,17 @@
       "weight": 1.0
     },
     {
+      "id": "tell_story_is_a",
+      "intent": "tell_story",
+      "template": "Вот что я знаю: {X} — это {Y}.",
+      "graph_pattern": {"relation": "is_a", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.05
+    },
+    {
       "id": "answer_is_a_alt",
       "intent": "ответить_прямо",
       "template": "{X} относится к категории «{Y}».",

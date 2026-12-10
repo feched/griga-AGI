@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from griga.config import Config, load_config
 from griga.graph.graph import KnowledgeGraph
@@ -79,6 +79,31 @@ _USER_PRONOUNS = {
     "instrumental": "тобой",
     "prepositional": "тебе",
 }
+
+# M39: глаголы, которые требуют творительного падежа («кем/чем»).
+# Без этого шаблон answer_verb_noprep давал «питается рыбу».
+_INSTRUMENTAL_VERBS = frozenset(
+    {
+        "питаться",
+        "интересоваться",
+        "заниматься",
+        "гордиться",
+        "пользоваться",
+        "управлять",
+        "руководить",
+        "обладать",
+        "владеть",
+        "являться",
+        "называться",
+        "казаться",
+        "оказаться",
+        "стать",
+        "становиться",
+        "быть",
+        "работать",
+        "служить",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -344,6 +369,23 @@ class Generator:
 
         if decision.reason == "belief question":
             return self._simple_candidates(Intent.ANSWER_DIRECTLY)
+
+        if decision.intent is Intent.TELL_STORY:
+            candidates = self._question_candidates(
+                result, decision, memory, owner_id
+            )
+            # Ответ собираем обычными шаблонами, но намерение оставляем
+            # tell_story: так его видит LLM-подсказка и лог (M39).
+            return [
+                replace(
+                    candidate,
+                    construction=replace(
+                        candidate.construction,
+                        intent=Intent.TELL_STORY,
+                    ),
+                )
+                for candidate in candidates
+            ]
 
         if decision.intent in {
             Intent.ANSWER_DIRECTLY,
@@ -1170,6 +1212,8 @@ class Generator:
         intents = [decision.intent]
         if decision.intent is Intent.ANSWER_DIRECTLY:
             intents.append(Intent.ANSWER_WITH_HEDGE)
+        if decision.intent is Intent.TELL_STORY:
+            intents.append(Intent.ANSWER_DIRECTLY)
 
         asked = question_statements(result)
         if asked:
@@ -1814,6 +1858,13 @@ class Generator:
         return None, None
 
     @staticmethod
+    def _verb_requires_instrumental(verb: str | None) -> bool:
+        """«питаться», «являться», «работать» → творительный падеж (M39)."""
+        if not verb:
+            return False
+        return normalize_word(verb) in _INSTRUMENTAL_VERBS
+
+    @staticmethod
     def _vocabulary_matches(
         construction: Construction,
         verb: str | None,
@@ -1844,7 +1895,8 @@ class Generator:
                 continue
             spec: SlotSpec = construction.slots[name]
             text = text.replace(
-                placeholder, self._render_slot(value, spec, candidate)
+                placeholder,
+                self._render_slot(value, spec, candidate, name),
             )
 
         if "{VERB_PRES}" in text:
@@ -1882,10 +1934,19 @@ class Generator:
         value: SlotValue,
         spec: SlotSpec,
         candidate: _Candidate,
+        slot_name: str,
     ) -> str:
         case = spec.case
         if case == "auto":
             case = case_for_preposition(candidate.preposition)
+        # M39: «Пингвин питается …» требует творительного падежа, хотя
+        # шаблон answer_verb_noprep объявляет объект винительным.
+        if (
+            slot_name == "Y"
+            and candidate.construction.id.endswith("_verb_noprep")
+            and self._verb_requires_instrumental(candidate.verb_lemma)
+        ):
+            case = "instrumental"
 
         if value.text is not None:
             return value.text

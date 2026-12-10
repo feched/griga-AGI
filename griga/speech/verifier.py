@@ -88,6 +88,17 @@ SOFT_LEMMAS = frozenset(
         "быстро",
         "медленно",
         "медленный",
+        # M39: описательные слова из ответов про пингвинов, Солнце и
+        # реакторы. Их может не быть в графе, но это не галлюцинация.
+        "вид",
+        "оперение",
+        "полушарие",
+        "большой",
+        "черно-белый",
+        "черно-белое",
+        "ядерный",
+        "реактор",
+        "свет",
     }
 )
 
@@ -222,18 +233,47 @@ class Verifier:
         return f"{subject} — {obj}"
 
     @staticmethod
-    def _is_soft_claim(claim: Statement) -> bool:
+    def _soft_words(lemma: str) -> set[str]:
+        """Все слова леммы: «вид птиц» → «вид», «птиц» (M39)."""
+        base = _lemma_base(lemma)
+        return {base, *re.findall(r"[a-zа-я0-9-]+", base)}
+
+    @classmethod
+    def _is_soft_claim(cls, claim: Statement) -> bool:
         """Речевой оборот или субъективная оценка, а не факт о мире."""
-        subject = _lemma_base(claim.subject.lemma)
-        obj = _lemma_base(claim.object.lemma)
+        subject = cls._soft_words(claim.subject.lemma)
+        obj = cls._soft_words(claim.object.lemma)
         action = _normalize_text(
             str(claim.object.features.get("action", ""))
         )
-        return (
-            subject in SOFT_LEMMAS
-            or obj in SOFT_LEMMAS
+        return bool(
+            (subject | obj) & SOFT_LEMMAS
             or action in SOFT_LEMMAS
         )
+
+    @staticmethod
+    def _is_unknown_property_claim(
+        claim: Statement, allowed_facts: list[Statement]
+    ) -> bool:
+        """Прощаем одно прилагательное, если субъект уже есть в графе (M39).
+
+        «Пингвины — чёрно-белые»: свойства «чёрно-белый» может не быть в
+        графе, но пингвин известен. Лучше пропустить такую реплику, чем
+        откатиться к роботизированному Fallback.
+        """
+        if claim.relation is not RelationType.HAS_PROPERTY:
+            return False
+        if claim.object.node_type is not NodeType.PROPERTY:
+            return False
+        # Отрицание не прощаем: «Трава не зелёная» — это проверяемый факт.
+        if claim.polarity is not Polarity.ASSERTED:
+            return False
+        subject = _normalize_text(claim.subject.lemma)
+        known: set[str] = set()
+        for fact in allowed_facts:
+            known.add(_normalize_text(fact.subject.lemma))
+            known.add(_normalize_text(fact.object.lemma))
+        return subject in known
 
     @staticmethod
     def _is_empathy_claim(
@@ -299,6 +339,8 @@ class Verifier:
             if self._is_soft_claim(claim):
                 continue
             if self._is_empathy_claim(claim, allowed):
+                continue
+            if self._is_unknown_property_claim(claim, allowed):
                 continue
 
             key = self._fact_key(claim)

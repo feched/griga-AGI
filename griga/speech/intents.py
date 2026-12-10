@@ -29,6 +29,7 @@ from griga.perception.models import (
     SELF_LEMMA,
     USER_LEMMA,
     Markers,
+    Mention,
     ParseResult,
     Polarity,
     SpeechAct,
@@ -75,6 +76,16 @@ _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+")
 _SELF_DISCLOSURE_RE = re.compile(
     r"\bрасскажи(?:те)?\s+(?:мне\s+)?(?:о|про)\s+себ[ея]\b"
 )
+# M39: «Расскажи про Солнце», «Объясни, почему небо голубое» — просьба
+# рассказать/объяснить, а не команда выполнить действие.
+_COGNITIVE_REQUEST_RE = re.compile(
+    r"\b(?:расскажи(?:те)?|объясни(?:те)?|покажи(?:те)?|найди(?:те)?)\b"
+    r".*\b(?:о|об|обо|про|почему|зачем|как|что|где|когда)\b",
+    re.IGNORECASE,
+)
+_COGNITIVE_ACTION_LEMMAS = frozenset(
+    {"рассказать", "объяснить", "показать", "найти", "рассказ"}
+)
 # «Кто я такой?», «Кем я работаю?» — вопросы о личности пользователя (M25).
 _IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
 _IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
@@ -111,6 +122,8 @@ class Intent(str, Enum):
     ANSWER_IDENTITY = "answer_identity"
     TELL_ABOUT_SELF = "tell_about_self"
     CLARIFY_EVENT = "clarify_event"
+    # M39: «Расскажи про Солнце» — не отказ, а просьба о рассказе.
+    TELL_STORY = "tell_story"
 
 
 @dataclass(frozen=True)
@@ -429,6 +442,31 @@ def is_meta_question(result: ParseResult) -> bool:
 def is_tell_about_self(result: ParseResult) -> bool:
     """«Расскажи о себе» — самопрезентация, а не команда (M25)."""
     return bool(_SELF_DISCLOSURE_RE.search(normalize_word(result.text)))
+
+
+def is_cognitive_request(result: ParseResult) -> bool:
+    """«Расскажи про X», «Объясни, почему…» — рассказ, а не приказ (M39)."""
+    if result.markers.speech_act is not SpeechAct.COMMAND:
+        return False
+    if not _COGNITIVE_REQUEST_RE.search(result.text):
+        return False
+    return story_subject_mention(result) is not None or any(
+        mention.node_type is NodeType.CONCEPT
+        for mention in result.nodes
+    )
+
+
+def story_subject_mention(result: ParseResult) -> Mention | None:
+    """О чём просят рассказать: «про Солнце» → узел «солнце» (M39)."""
+    for mention in reversed(result.nodes):
+        if mention.node_type is not NodeType.CONCEPT:
+            continue
+        if mention.lemma in {USER_LEMMA, SELF_LEMMA}:
+            continue
+        if normalize_word(mention.lemma) in _COGNITIVE_ACTION_LEMMAS:
+            continue
+        return mention
+    return None
 
 
 def is_definition_question(result: ParseResult) -> bool:
@@ -837,6 +875,19 @@ def choose_intent(
     if is_tell_about_self(result):
         return IntentDecision(
             Intent.TELL_ABOUT_SELF, reason="self disclosure request"
+        )
+
+    # «Расскажи про Солнце», «Объясни, почему небо голубое» — когнитивная
+    # просьба. Раньше императив сразу давал отказ «я не выполняю действия»
+    # (M39).
+    if is_cognitive_request(result):
+        subject = story_subject_mention(result)
+        return IntentDecision(
+            Intent.TELL_STORY,
+            topic=topic,
+            reason=f"cognitive request about {subject.lemma}"
+            if subject is not None
+            else "cognitive request",
         )
 
     if markers.speech_act is SpeechAct.COMMAND:
