@@ -120,8 +120,9 @@ def test_stylist_prompt_demands_russian_and_stops_chinese(
 
     system = captured["payload"]["messages"][0]["content"]
     assert system.startswith("ВНИМАНИЕ:")
+    # M41: «иероглифы запрещены» больше нет — язык сессии по умолчанию ru.
     assert "ТОЛЬКО на русском языке" in system
-    assert "иероглифы запрещены" in system
+    assert "Не смешивай языки" in system
     assert captured["payload"]["options"]["stop"] == ["用户", "助手"]
 
 

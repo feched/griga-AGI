@@ -14,6 +14,8 @@ from collections.abc import Iterable
 
 import requests
 
+from griga.speech.language import DEFAULT_LANGUAGE, language_name
+
 
 DEFAULT_MODEL = "qwen2.5:7b"
 DEFAULT_URL = "http://localhost:11434"
@@ -53,6 +55,9 @@ class LLMStylist:
         facts: list[str],
         unknown_words: list[str],
         intent_hint: str,
+        *,
+        language: str = DEFAULT_LANGUAGE,
+        retry_note: str | None = None,
     ) -> str:
         """Собирает полный контекст: ситуация, факты, пробелы, задача.
 
@@ -60,6 +65,9 @@ class LLMStylist:
         известно» и «чего я не знаю», а также напоминает про эмоции и
         приветствие. Базовая интенция — только подсказка, не жёсткий
         переключатель стиля.
+
+        M41: язык ответа — параметр сессии. Промпт требует именно его,
+        а не «русский» иероглифическим запретом.
         """
         facts_text = (
             "\n".join(f"- {fact}" for fact in facts)
@@ -71,10 +79,12 @@ class LLMStylist:
             if unknown_words
             else "Все слова знакомы."
         )
+        lang = language_name(language)
+        retry_text = f"\n{retry_note.strip()}\n" if retry_note else ""
 
         return (
-            "ВНИМАНИЕ: Ты общаешься ТОЛЬКО на русском языке. Любые "
-            "иероглифы запрещены. Если не знаешь русского слова, "
+            f"ВНИМАНИЕ: Отвечай ТОЛЬКО на {lang} языке. "
+            f"Не смешивай языки. Если не знаешь слова на {lang} языке, "
             "используй слова из фактов.\n"
             "Ты — Гриша, дружелюбный ИИ-собеседник.\n"
             "СИТУАЦИЯ:\n"
@@ -97,11 +107,12 @@ class LLMStylist:
             "значат.\n"
             "6. Не придумывай истории, анекдоты и новые факты. Если просят "
             "рассказ, честно скажи, что у тебя нет истории в памяти.\n"
-            "7. Отвечай только по-русски, без переводов и пояснений на "
-            "других языках.\n"
-            "8. Имена и названия из фактов пиши кириллицей и без "
-            "изменений — не смешивай алфавиты.\n"
+            f"7. Отвечай только на {lang} языке, без переводов и пояснений "
+            "на других языках.\n"
+            "8. Имена и названия из фактов пиши без изменений — не "
+            "смешивай алфавиты.\n"
             "9. Ответ должен быть коротким (1-3 предложения)."
+            f"{retry_text}"
         )
 
     def build_messages(
@@ -110,6 +121,9 @@ class LLMStylist:
         facts: Iterable[str],
         intent: str,
         unknown_words: Iterable[str] | None = None,
+        *,
+        language: str = DEFAULT_LANGUAGE,
+        retry_note: str | None = None,
     ) -> list[dict[str, str]]:
         """Собирает messages для Ollama — их же можно записать в лог."""
         system_prompt = self.build_rich_prompt(
@@ -117,6 +131,8 @@ class LLMStylist:
             facts=[str(fact) for fact in facts],
             unknown_words=[str(word) for word in (unknown_words or ())],
             intent_hint=intent,
+            language=language,
+            retry_note=retry_note,
         )
 
         return [
@@ -130,6 +146,9 @@ class LLMStylist:
         facts: Iterable[str],
         intent: str,
         unknown_words: Iterable[str] | None = None,
+        *,
+        language: str = DEFAULT_LANGUAGE,
+        retry_note: str | None = None,
     ) -> str | None:
         """Возвращает текст ответа или ``None``, если Ollama недоступна."""
         payload = {
@@ -139,6 +158,8 @@ class LLMStylist:
                 facts=facts,
                 intent=intent,
                 unknown_words=unknown_words,
+                language=language,
+                retry_note=retry_note,
             ),
             "stream": False,
             "options": {

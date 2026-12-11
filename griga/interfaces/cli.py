@@ -157,6 +157,7 @@ def _run_chat(
             owner_id=user.id,
             use_llm_stylist=use_llm_stylist,
             trace=True,
+            language=user.language,
         )
         if dialogue.logger is not None:
             print(

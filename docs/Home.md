@@ -13,6 +13,7 @@
 - [[GLOSSARY]] — термины.
 - [[USAGE]] — подробное руководство по запуску и демо.
 - [[DEBT]] — все нерешённые архитектурные вопросы и инженерные долги.
+- [[ROADMAP]] — план релизов и место мультиязычности (v0.7).
 - [[adr/README|Индекс ADR]] — журнал решений.
 
 ## Карта решений
@@ -30,6 +31,7 @@
 | [[adr/0010-safety-shell\|ADR-010 Safety shell]] | accepted |
 | [[adr/0014-memory-privacy\|ADR-014 Приватность]] | accepted |
 | [[adr/0015-scope-v0.1\|ADR-015 Scope v0.1]] | accepted |
+| [[adr/0041-language-as-parameter\|ADR-041 Язык сессии]] | accepted |
 | ADR-011 Лицензия | TBD → [[DEBT#A. Архитектурные решения (ADR)\|DEBT-001]] |
 | ADR-012 Один агент с ролями | TBD → DEBT-002 |
 | ADR-013 Причинность | TBD → DEBT-003 |

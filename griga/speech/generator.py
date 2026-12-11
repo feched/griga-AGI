@@ -310,7 +310,9 @@ class Generator:
             Intent.ANSWER_COUNT,
             Intent.ANSWER_CONSEQUENCE,
         }:
-            return self._quote_candidates(decision)
+            if decision.intent is Intent.ANSWER_CONSEQUENCE:
+                return self._quote_candidates(decision)
+            return self._count_candidates(decision)
 
         if decision.intent is Intent.ANSWER_WHY:
             return self._why_candidates(decision)
@@ -371,7 +373,7 @@ class Generator:
             return candidates
 
         if decision.intent is Intent.ADMIT_IGNORANCE:
-            return self._ignorance_candidates(result, decision)
+            return self._ignorance_candidates(result, decision, owner_id)
 
         if decision.reason == "belief question":
             return self._simple_candidates(Intent.ANSWER_DIRECTLY)
@@ -572,6 +574,65 @@ class Generator:
             or node.name.split("_", 1)[0]
         )
 
+    def _count_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Сколько X у Y?»: цитата, точное число или честное «не знаю» (M41)."""
+        # Цитата уместна только вместе с числом; иначе она не отвечает
+        # на вопрос «сколько» (M41).
+        if decision.quote and decision.count_value:
+            return self._quote_candidates(decision)
+
+        item = decision.count_item
+        owner = decision.count_owner
+        if item is None or owner is None:
+            return []
+
+        values: dict[str, SlotValue] = {
+            "X": self._counted_item_slot(item, decision.count_value),
+            "Y": self._slot_from_node(owner),
+        }
+        if decision.count_value:
+            values["COUNT"] = SlotValue(
+                lemma=decision.count_value,
+                pos="NUM",
+                text=decision.count_value,
+            )
+            construction_id = "answer_count_known"
+        else:
+            construction_id = "answer_count_unknown"
+
+        return [
+            candidate
+            for candidate in self._simple_candidates(
+                Intent.ANSWER_COUNT, values=values
+            )
+            if candidate.construction.id == construction_id
+        ]
+
+    def _counted_item_slot(
+        self, item: Node, count: str | None
+    ) -> SlotValue:
+        """Согласует «3 кратера» / «5 кратеров», если число известно."""
+        slot = self._slot_from_node(item)
+        if not count or not count.isdigit():
+            return slot
+        value = int(count)
+        tail = value % 100
+        if 11 <= tail <= 14:
+            case, number = "genitive", "plural"
+        elif value % 10 == 1:
+            case, number = "nominative", "singular"
+        elif value % 10 in {2, 3, 4}:
+            case, number = "genitive", "singular"
+        else:
+            case, number = "genitive", "plural"
+        return replace(
+            slot,
+            text=self.morph.inflect_noun(item.name, case, number),
+        )
+
     def _quote_candidates(
         self,
         decision: IntentDecision,
@@ -630,7 +691,7 @@ class Generator:
         if decision.cause is None:
             return self._simple_candidates(Intent.ANSWER_WHY)
 
-        phrase = self._event_phrase(decision.cause)
+        phrase = decision.cause_quote or self._event_phrase(decision.cause)
         values = {
             "X": SlotValue(
                 lemma=phrase,
@@ -1056,45 +1117,81 @@ class Generator:
         self,
         result: ParseResult,
         decision: IntentDecision,
+        owner_id: uuid.UUID | None = None,
     ) -> list[_Candidate]:
+        """Честный Fallback по узлам текущей реплики (M41).
+
+        Нельзя брать случайный активный узел из памяти: на вопрос «то есть
+        без LLM?» ответ про колледж звучит как потеря контекста. Смотрим
+        только на то, что реально прозвучало сейчас.
+        """
+        current_known = None
+        for word in result.unknown_words:
+            node = self.graph.find_visible_node(word, None, owner_id)
+            if node is not None:
+                current_known = node
+                break
+
+        # «Что такое вредная?» — это вопрос о слове, а не о свойстве
+        # «вредный»: сохраняем форму из реплики (M14/M27).
+        definition_term: Mention | None = next(
+            (
+                mention
+                for mention in result.nodes
+                if mention.features.get("definition_term") == "true"
+            ),
+            None,
+        )
+
+        known = decision.topic
+        if definition_term is not None:
+            # Слово-определение важнее случайного узла из той же реплики.
+            known = None
+        if known is None and definition_term is None:
+            for mention in result.nodes:
+                node = self.graph.find_visible_node(
+                    mention.lemma, mention.node_type, owner_id
+                )
+                if node is not None and node.node_type is not NodeType.SELF:
+                    known = node
+                    break
+        if known is None and definition_term is None:
+            known = current_known
+
         values: dict[str, SlotValue] = {}
-        if decision.topic is not None:
-            values["X"] = self._slot_from_node(decision.topic)
+        if known is not None:
+            values["X"] = self._slot_from_node(known)
+        elif definition_term is not None:
+            values["X"] = SlotValue(
+                lemma=definition_term.lemma,
+                node_type=definition_term.node_type,
+                pos=definition_term.pos,
+                text=definition_term.form,
+            )
         else:
-            # «Что такое снова?» — темы нет в графе, но слово из вопроса
-            # известно: незнание должно называть именно его (M14).
-            term = next(
+            # «Квазар синий?» — узла нет в графе, но слово из вопроса
+            # есть; честно называем его (M40).
+            concept_term = next(
                 (
                     mention
                     for mention in result.nodes
-                    if mention.features.get("definition_term") == "true"
+                    if mention.node_type is NodeType.CONCEPT
                 ),
                 None,
             )
-            if term is None:
-                # «Квазар синий?» — узел не найден, но слово из вопроса
-                # есть; честно называем его в ответе (M40).
-                term = next(
-                    (
-                        mention
-                        for mention in result.nodes
-                        if mention.node_type is NodeType.CONCEPT
-                    ),
-                    None,
-                )
-            if term is not None:
+            if concept_term is not None:
                 values["X"] = SlotValue(
-                    lemma=term.lemma,
-                    node_type=term.node_type,
-                    pos=term.pos,
-                    text=term.form,
+                    lemma=concept_term.lemma,
+                    node_type=concept_term.node_type,
+                    pos=concept_term.pos,
+                    text=concept_term.form,
                 )
 
         candidates = self._simple_candidates(
             Intent.ADMIT_IGNORANCE, values=values
         )
 
-        if "X" in values and decision.topic is not None:
+        if known is not None:
             # Узел известен, а связи нет: не врём «не знаю, что такое X».
             order = [
                 "unknown_yesno",
@@ -1105,6 +1202,8 @@ class Generator:
         elif "X" in values:
             order = ["unknown_topic", "unknown_generic", "unknown_empty"]
         else:
+            # В реплике нет ни одного известного узла — не подтягиваем
+            # тему из памяти.
             order = ["unknown_generic", "unknown_empty", "unknown_yesno"]
 
         priority = {name: index for index, name in enumerate(order)}

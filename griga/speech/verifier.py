@@ -3,7 +3,7 @@
 Модуль проверяет три слоя:
 
 - **Safety:** в тексте нет запрещённых тем из ``data/safety_rules.json``;
-- **язык:** ответ написан по-русски, без иероглифов;
+- **язык:** язык ответа совпадает с языком сессии (``Verifier.language``);
 - **факты:** каждая тройка (субъект, отношение, объект) из ответа LLM
   есть в графе. Подмена числа или субъекта — галлюцинация.
 
@@ -27,6 +27,7 @@ from griga.graph.relations import RelationType
 from griga.perception.models import Polarity, Statement
 from griga.perception.morphology import normalize_word
 from griga.perception.parser import PerceptionParser
+from griga.speech.language import DEFAULT_LANGUAGE, detect_language
 from griga.speech.preprocessor import strip_fillers
 
 
@@ -37,21 +38,14 @@ DEFAULT_SAFETY_RULES_PATH = PROJECT_ROOT / "data" / "safety_rules.json"
 REASON_SAFETY = "safety"
 REASON_HALLUCINATION = "hallucination"
 REASON_NEGATION = "negation"
-# M30.3: модель ушла в другой язык/иероглифы — это не ответ Гриши.
+# M30.3/M41: модель ушла в другой язык — это не ответ Гриши. Язык
+# ожидания — параметр сессии, а не «русский по умолчанию» в коде.
 REASON_LANGUAGE = "language"
 
 # Насколько подробно описывать нарушение в сообщении.
 _MAX_VIOLATIONS_IN_MESSAGE = 3
 
 _EVENT_DATE_SUFFIX = re.compile(r"_\d{4}-\d{2}-\d{2}$")
-
-# Иероглифы и другие письменности, которых в ответе Гриши быть не должно.
-_FOREIGN_SCRIPT_RE = re.compile(
-    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]"
-)
-_CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
-# Если кириллицы меньше половины букв — модель явно ушла в другой язык.
-_MIN_CYRILLIC_SHARE = 0.5
 
 # Числительные словами → каноническая цифра. Это не «мягкий список»,
 # а нормализация числа, чтобы «сердце — три» и «сердце — 3» совпали (M40).
@@ -158,9 +152,12 @@ class Verifier:
         *,
         rules_path: str | Path | None = None,
         graph=None,
+        language: str = DEFAULT_LANGUAGE,
     ) -> None:
         self.parser = parser or PerceptionParser()
         self.graph = graph
+        # M41: ожидаемый язык ответа. У каждого пользователя свой.
+        self.language = language or DEFAULT_LANGUAGE
         self.rules_path = Path(rules_path or DEFAULT_SAFETY_RULES_PATH)
         self.safety_patterns = self._load_safety_rules(self.rules_path)
 
@@ -415,6 +412,12 @@ class Verifier:
                 claim, allowed_by_key, synonyms
             )
             if not matches:
+                # M41: отрицание того, чего в графе нет, — не выдумка.
+                # «Вулкан — не животное» не требует связи вулкан→животное.
+                # Если же связь есть и она утвердительная, ниже сработает
+                # проверка polarity и ответ будет заблокирован.
+                if claim.polarity is Polarity.NEGATED:
+                    continue
                 key = self._fact_key(claim)
                 violations.append(f"{REASON_HALLUCINATION}:{' '.join(key)}")
                 messages.append(
@@ -469,37 +472,31 @@ class Verifier:
     # --- общий вход -----------------------------------------------------
 
     def _language_result(self, llm_text: str) -> VerificationResult | None:
-        """Ловит ответы не на русском: иероглифы, переводы, чужой язык.
+        """Сверяет язык ответа с языком текущей сессии (M41).
 
-        Модель иногда «съезжает» и дописывает перевод или анекдот на
-        китайском. Такой текст нельзя показывать пользователю, даже если
-        фактов в нём нет.
+        Раньше здесь был хардкод «иероглифы запрещены». Теперь русский —
+        лишь значение по умолчанию: если пользователь говорит на ``zh``,
+        ответ на китайском разрешён.
         """
         text = llm_text.strip()
         if not text:
             return None
 
-        foreign = _FOREIGN_SCRIPT_RE.search(text)
-        if foreign is not None:
-            return VerificationResult(
-                allowed=False,
-                reason=REASON_LANGUAGE,
-                message="Ответ LLM содержит иероглифы вместо русского текста.",
-                violations=(f"{REASON_LANGUAGE}:{foreign.group(0)}",),
-            )
-
-        letters = [char for char in text if char.isalpha()]
-        if not letters:
+        detected = detect_language(text)
+        if detected == "unknown" or detected == self.language:
             return None
-        cyrillic = sum(1 for char in letters if _CYRILLIC_RE.match(char))
-        if cyrillic / len(letters) < _MIN_CYRILLIC_SHARE:
-            return VerificationResult(
-                allowed=False,
-                reason=REASON_LANGUAGE,
-                message="Ответ LLM не на русском языке.",
-                violations=(f"{REASON_LANGUAGE}:share={cyrillic / len(letters):.2f}",),
-            )
-        return None
+
+        return VerificationResult(
+            allowed=False,
+            reason=REASON_LANGUAGE,
+            message=(
+                f"Ответ LLM на другом языке ({detected}), "
+                f"ожидался {self.language}."
+            ),
+            violations=(
+                f"{REASON_LANGUAGE}:{detected}->{self.language}",
+            ),
+        )
 
     def verify(
         self, llm_text: str, allowed_facts: Iterable[Statement] | None = None

@@ -31,6 +31,32 @@ _CLAUSE_MARKERS = (
     r"мне\s+жаль|жаль"
 )
 
+# M41: просьбы уточнить — служебный оборот, а не факт о мире.
+_CLARIFY_MARKERS = (
+    r"объясни(?:те)?(?:\s+мне)?\s+подробнее|"
+    r"расскажи(?:те)?\s+поподробнее|"
+    r"пожалуйста,?\s+объясни(?:те)?(?:\s+подробнее)?|"
+    r"уточни(?:те)?(?:\s+пожалуйста)?|"
+    r"что\s+ты\s+имеешь\s+в\s+виду|"
+    r"что\s+вы\s+имеете\s+в\s+виду"
+)
+
+# «Извини, не понял…» — извинение относится к непониманию, а не ко всей
+# реплике: сохраняем «не понял, что такое X», чтобы не терять вопрос.
+_SOFT_APOLOGY_RE = re.compile(
+    r"^\s*извини(?:те)?\s*,\s*"
+    r"(?=(?:я\s+)?не\s+(?:понял|понимаю|разобрал|расслышал))",
+    re.IGNORECASE,
+)
+_CLARIFY_LEAD_RE = re.compile(
+    rf"^\s*(?:{_CLARIFY_MARKERS})\s*[,!.?…]*\s*",
+    re.IGNORECASE,
+)
+_CLARIFY_TRAIL_RE = re.compile(
+    rf",?\s*(?:{_CLARIFY_MARKERS})\s*[.!?…]*\s*$",
+    re.IGNORECASE,
+)
+
 _DISCOURSE_RE = re.compile(
     rf"^\s*(?:{_DISCOURSE_MARKERS})\b[^.!?…]*?,\s*",
     re.IGNORECASE,
@@ -56,6 +82,11 @@ def _strip_sentence(sentence: str) -> str:
     if not text:
         return ""
 
+    # «Извини, не понял…» — снимаем только извинение, вопрос сохраняем.
+    text = _SOFT_APOLOGY_RE.sub("", text, count=1).strip()
+    if not text:
+        return ""
+
     # Целый вводный оборот («Понимаю, что тебе тяжело»).
     clause = _CLAUSE_RE.match(text)
     if clause is not None:
@@ -71,7 +102,10 @@ def _strip_sentence(sentence: str) -> str:
         previous = text
         text = _DISCOURSE_RE.sub("", text, count=1).strip()
 
+    # Просьбы уточнить в начале и конце предложения (M41).
+    text = _CLARIFY_LEAD_RE.sub("", text, count=1).strip()
     text = _TRAILING_RE.sub("", text).strip()
+    text = _CLARIFY_TRAIL_RE.sub("", text).strip()
     return text
 
 

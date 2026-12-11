@@ -105,7 +105,8 @@ def test_rich_prompt_contains_all_sections():
     assert "пиздец" in prompt
     assert "НЕ ДОБАВЛЯЙ" in prompt
     assert "эмоцию" in prompt
-    assert "только по-русски" in prompt
+    # M41: язык — параметр сессии, по умолчанию русский.
+    assert "ТОЛЬКО на русском языке" in prompt
 
 
 def test_rich_prompt_handles_empty_context():

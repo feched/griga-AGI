@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import uuid
@@ -51,13 +52,50 @@ from griga.speech.generator import (
     TurnContext,
 )
 from griga.speech.intents import Intent, describe_markers
+from griga.speech.language import (
+    DEFAULT_LANGUAGE,
+    language_name,
+)
 from griga.speech.preprocessor import strip_fillers
 from griga.speech.stylist import LLMStylist
-from griga.speech.verifier import VerificationResult, Verifier
+from griga.speech.verifier import (
+    REASON_LANGUAGE,
+    VerificationResult,
+    Verifier,
+)
 from griga.thinking.spreader import Spreader, WorkingMemory
 
 
 logger = logging.getLogger(__name__)
+
+# M41: просьба — это всегда чат, даже если текст длинный. Раньше
+# «Я устал, расскажи про вулканы» уходил в ingest как материал для графа.
+_REQUEST_MARKERS_RE = re.compile(
+    r"\b(?:расскажи(?:те)?|объясни(?:те)?|помоги(?:те)?|подскажи(?:те)?|"
+    r"покажи(?:те)?|найди(?:те)?|давай(?:те)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _call_optional(func, **kwargs):
+    """Вызывает функцию с теми kwargs, которые она реально принимает.
+
+    Старые тестовые стилисты и сторонние реализации не обязаны знать про
+    ``language``/``retry_note``. Контракт M41 расширяется мягко: реальный
+    ``LLMStylist`` получает язык, а совместимые заглушки продолжают
+    работать без TypeError.
+    """
+    signature = inspect.signature(func)
+    parameters = signature.parameters
+    if any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    ):
+        return func(**kwargs)
+    supported = {
+        name: value for name, value in kwargs.items() if name in parameters
+    }
+    return func(**supported)
 
 
 @dataclass(frozen=True)
@@ -102,10 +140,14 @@ class Dialogue:
         trace: bool = False,
         trace_logger: TraceLogger | None = None,
         deep_parser: DeepParser | None = None,
+        language: str = DEFAULT_LANGUAGE,
     ) -> None:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
+        # M41: язык сессии. Пользователь может говорить на другом языке;
+        # Верификатор и промпт стилиста читают именно это значение.
+        self.language = language or DEFAULT_LANGUAGE
         self._ensure_self_node()
         self.parser = parser or PerceptionParser(self.config)
         # M32: DeepParser создаётся лениво и переиспользует модель UDPipe
@@ -132,11 +174,17 @@ class Dialogue:
                 )
             if self.verifier is None:
                 self.verifier = Verifier(
-                    parser=self.parser, graph=self.graph
+                    parser=self.parser,
+                    graph=self.graph,
+                    language=self.language,
                 )
-            elif getattr(self.verifier, "graph", None) is None:
-                # M40: синонимы живут в графе, а не в коде Верификатора.
-                self.verifier.graph = self.graph
+            else:
+                if getattr(self.verifier, "graph", None) is None:
+                    # M40: синонимы живут в графе, а не в коде Верификатора.
+                    self.verifier.graph = self.graph
+                # M41: даже переданный извне Верификатор сверяет язык
+                # текущей сессии, а не язык по умолчанию.
+                self.verifier.language = self.language
         # Диагностика последнего хода: что сказала LLM и как её проверили.
         self.last_llm_text: str | None = None
         self.last_llm_verification: VerificationResult | None = None
@@ -502,6 +550,10 @@ class Dialogue:
         stripped = text.strip()
         if not stripped or stripped.endswith("?"):
             return False
+        # M41: просьба важнее длины. «Я устал, расскажи про вулканы» —
+        # это диалог и эмпатия, а не статья для графа.
+        if _REQUEST_MARKERS_RE.search(stripped):
+            return False
         sentences = [
             part
             for part in re.split(r"(?<=[.!?…])\s+|\n+", stripped)
@@ -753,14 +805,20 @@ class Dialogue:
         allowed, facts = self._llm_context(parse, memory)
         unknown_words = self._unknown_words_for_prompt(parse)
         intent_hint = self._intent_hint(generated.intent.value, parse)
+        retry_note = (
+            f"Твой предыдущий ответ был на другом языке. "
+            f"Ответь строго на {language_name(self.language)} языке."
+        )
 
         build_messages = getattr(self.stylist, "build_messages", None)
         messages = (
-            build_messages(
+            _call_optional(
+                build_messages,
                 user_text=text,
                 facts=facts,
                 intent=intent_hint,
                 unknown_words=unknown_words,
+                language=self.language,
             )
             if callable(build_messages)
             else None
@@ -773,15 +831,22 @@ class Dialogue:
                 "facts": facts,
                 "unknown_words": unknown_words,
                 "intent_hint": intent_hint,
+                "language": self.language,
             },
         )
 
-        llm_text = self.stylist.generate(
-            user_text=text,
-            facts=facts,
-            intent=intent_hint,
-            unknown_words=unknown_words,
-        )
+        def ask(note: str | None = None) -> str | None:
+            return _call_optional(
+                self.stylist.generate,
+                user_text=text,
+                facts=facts,
+                intent=intent_hint,
+                unknown_words=unknown_words,
+                language=self.language,
+                retry_note=note,
+            )
+
+        llm_text = ask()
         self._trace("LLM_RAW_OUTPUT", llm_text)
         if not llm_text:
             return generated
@@ -799,6 +864,37 @@ class Dialogue:
                 "violations": list(verification.violations),
             },
         )
+
+        # M41: языковой провал — не повод сразу откатываться в Fallback.
+        # Даём модели один шанс исправиться с явной подсказкой.
+        if not verification.allowed and verification.reason == REASON_LANGUAGE:
+            self._trace(
+                "LLM_RETRY",
+                {
+                    "reason": verification.reason,
+                    "language": self.language,
+                    "message": verification.message,
+                },
+            )
+            retry_text = ask(retry_note)
+            self._trace("LLM_RETRY_OUTPUT", retry_text)
+            if retry_text:
+                llm_text = retry_text
+                verification = self.verifier.verify(
+                    llm_text, allowed_facts=allowed
+                )
+                self.last_llm_verification = verification
+                self._trace(
+                    "VERIFIER_RESULT",
+                    {
+                        "allowed": verification.allowed,
+                        "reason": verification.reason,
+                        "message": verification.message,
+                        "violations": list(verification.violations),
+                        "attempt": 2,
+                    },
+                )
+
         if not verification.allowed:
             self._trace(
                 "LLM_REJECTED",

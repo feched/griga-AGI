@@ -284,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
             learning=not args.no_learning,
             use_llm_stylist=use_llm,
             trace=True,
+            language=user.language,
         )
 
         verbose = True
@@ -365,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
                     learning=not args.no_learning,
                     use_llm_stylist=use_llm,
                     trace=True,
+                    language=user.language,
                 )
                 conflicts = 0
                 anomalies = 0

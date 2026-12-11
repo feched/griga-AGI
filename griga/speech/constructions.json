@@ -510,7 +510,7 @@
     {
       "id": "unknown_generic",
       "intent": "признать_незнание",
-      "template": "Пока не могу ответить на это. Расскажи подробнее?",
+      "template": "Я пока не понял, о чём ты. Расскажешь подробнее?",
       "graph_pattern": {},
       "slots": {},
       "weight": 0.9
@@ -1232,6 +1232,29 @@
         "X": {"pos": "noun", "case": "nominative"}
       },
       "weight": 1.5
+    },
+    {
+      "id": "answer_count_known",
+      "intent": "answer_count",
+      "template": "У {Y} {COUNT} {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "Y": {"pos": "noun", "case": "genitive"},
+        "COUNT": {"pos": "noun", "case": "nominative"},
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
+      "id": "answer_count_unknown",
+      "intent": "answer_count",
+      "template": "Я знаю, что у {Y} есть {X}, но не знаю сколько.",
+      "graph_pattern": {},
+      "slots": {
+        "Y": {"pos": "noun", "case": "genitive"},
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
     },
     {
       "id": "answer_consequence_quote",

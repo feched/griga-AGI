@@ -110,6 +110,11 @@ _PREPOSITIONAL_LABELS = frozenset(
 )
 # M36: «поэтому» связывает две части сложного предложения как CAUSES.
 _EFFECT_MARKERS = frozenset({"поэтому"})
+# Служебные глаголы следствия: «происходит извержение» — следствие
+# «извержение», а не событие «происходить» (M41).
+_LIGHT_EFFECT_VERBS = frozenset(
+    {"происходить", "произойти", "случаться", "случиться", "быть", "стать"}
+)
 # M40: числительные словами для количества в фактах владения.
 _NUMBER_WORDS = {
     "ноль": 0,
@@ -958,6 +963,33 @@ class DeepParser(PerceptionParser):
         if cause_mention.lemma.casefold() == effect_mention.lemma.casefold():
             return
 
+        # «…, поэтому происходит извержение»: следствие — «извержение»,
+        # а не служебное «происходит» (M41).
+        if self._is_verb(effect):
+            effect_lemma = self._verb_lemma(effect)
+            if effect_lemma in _LIGHT_EFFECT_VERBS:
+                subject_token = tree.subject_of(effect)
+                if subject_token is not None:
+                    subject_mention = self._nominal_mention(subject_token)
+                    if subject_mention is not None:
+                        effect_mention = subject_mention
+
+        metadata = {"rule": "advcl:cause"}
+        # Для «поэтому» сохраняем исходную причинную часть: «Потому что
+        # магма поднимается из глубины Земли» звучит естественнее, чем
+        # «Потому что магма» (M41).
+        if "поэтому" in sentence.casefold():
+            parts = re.split(
+                r",?\s*поэтому\b",
+                sentence,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )
+            if len(parts) == 2:
+                cause_phrase = parts[0].strip(" \t,.;:—-")
+                if cause_phrase:
+                    metadata["cause_phrase"] = cause_phrase
+
         statement = self._statement(
             cause_mention,
             RelationType.CAUSES,
@@ -966,7 +998,7 @@ class DeepParser(PerceptionParser):
             polarity=Polarity.ASSERTED,
             is_question=False,
             sentence=sentence,
-            metadata={"rule": "advcl:cause"},
+            metadata=metadata,
         )
         mentions.extend((cause_mention, effect_mention))
         statements.append(statement)

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
+from griga.speech.language import DEFAULT_LANGUAGE
 from griga.storage.postgres import PostgresStorage
 
 
@@ -24,6 +25,8 @@ class User:
     id: uuid.UUID
     name: str
     metadata: dict
+    # M41: язык — параметр пользователя/сессии, а не свойство системы.
+    language: str = DEFAULT_LANGUAGE
 
     @property
     def node_name(self) -> str:
@@ -34,10 +37,12 @@ class User:
 
 
 def _as_user(row: dict) -> User:
+    metadata = dict(row.get("metadata") or {})
     return User(
         id=row["id"],
         name=row["name"],
-        metadata=dict(row.get("metadata") or {}),
+        metadata=metadata,
+        language=str(metadata.get("language") or DEFAULT_LANGUAGE),
     )
 
 
@@ -84,7 +89,7 @@ class UserDirectory:
         user = User(
             id=uuid.uuid4(),
             name=clean,
-            metadata={"role": "owner"},
+            metadata={"role": "owner", "language": DEFAULT_LANGUAGE},
         )
         self.storage.save_user(user.id, user.name, user.metadata)
         self._ensure_user_node(user)

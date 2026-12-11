@@ -17,6 +17,7 @@
 | ADR-013 | Причинность и заземление                        | TBD                | —                                                        |
 | ADR-014 | Память и приватность (мультипользовательскость) | accepted           | [`0014-memory-privacy.md`](0014-memory-privacy.md)       |
 | ADR-015 | Scope v0.1                                      | accepted           | [`0015-scope-v0.1.md`](0015-scope-v0.1.md)               |
+| ADR-041 | Язык — параметр сессии                          | accepted           | [`0041-language-as-parameter.md`](0041-language-as-parameter.md) |
 
 ## Ближайшие недостающие решения для v0.1
 

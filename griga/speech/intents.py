@@ -146,6 +146,8 @@ class IntentDecision:
     why_kind: str | None = None
     # Цепочка причин от первопричины к событию (M21).
     cause_chain: tuple[Node, ...] = ()
+    # Метаданные «Почему?»: готовая фраза причины из исходного текста (M41).
+    cause_quote: str | None = None
     # ``can`` / ``cannot`` / ``about`` — вопрос о возможностях (M21).
     ability_kind: str | None = None
     # ``work`` / ``who`` — вопрос о личности пользователя (M25).
@@ -154,6 +156,10 @@ class IntentDecision:
     identity_target: Node | None = None
     # Готовая фраза-цитата из графа: известное число или следствие (M40).
     quote: str | None = None
+    # M41: составляющие ответа «Сколько X у Y?» без готовой цитаты.
+    count_item: Node | None = None
+    count_owner: Node | None = None
+    count_value: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -169,6 +175,24 @@ def topical_concepts(result: ParseResult):
         for mention in result.concepts()
         if mention.lemma != USER_LEMMA
     )
+
+
+def known_unknown_node(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> Node | None:
+    """Слово, которое парсер не разобрал, но граф уже знает (M41).
+
+    Аббревиатуры вроде «LLM»/«ЛЛМ» не всегда попадают в упоминания, но
+    могут быть узлом графа. Fallback должен узнать их в текущей реплике,
+    а не отвечать про случайный активный концепт из памяти.
+    """
+    for word in result.unknown_words:
+        node = graph.find_visible_node(word, None, owner_id)
+        if node is not None:
+            return node
+    return None
 
 
 def answer_topic(topic: Node | None, subject: Node | None) -> Node | None:
@@ -451,9 +475,11 @@ def is_tell_about_self(result: ParseResult) -> bool:
 
 
 def is_cognitive_request(result: ParseResult) -> bool:
-    """«Расскажи про X», «Объясни, почему…» — рассказ, а не приказ (M39)."""
-    if result.markers.speech_act is not SpeechAct.COMMAND:
-        return False
+    """«Расскажи про X», «Объясни, почему…» — рассказ, а не приказ (M39).
+
+    M41: просьба важнее маркера эмоции. «Я устал, расскажи про вулканы»
+    — это и эмпатия, и запрос рассказа; LLM получает оба сигнала.
+    """
     if not _COGNITIVE_REQUEST_RE.search(result.text):
         return False
     return story_subject_mention(result) is not None or any(
@@ -669,8 +695,13 @@ def why_target(
     graph: KnowledgeGraph,
     markers: Markers,
     owner_id: uuid.UUID | None = None,
-) -> tuple[Node | None, Node | None]:
-    """Событие из вопроса «Почему?» и его причина (M20)."""
+) -> tuple[Node | None, Node | None, str | None]:
+    """Событие из вопроса «Почему?» и его причина (M20/M41).
+
+    Возвращает ``(цель, причина, готовая_фраза_причины)``. Для «поэтому»
+    в ребре сохранена исходная причинная часть, поэтому ответ звучит как
+    «Потому что магма поднимается», а не «Потому что магма».
+    """
     user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
     target_object: str | None = None
     for statement in question_statements(result):
@@ -714,23 +745,50 @@ def why_target(
                 continue
             candidates.append((0, node))
 
-    if not candidates:
-        return None, None
+    if candidates:
+        candidates.sort(key=lambda item: item[0])
+        event = candidates[-1][1]
+        for edge in reversed(graph.get_in_edges(event.id)):
+            cause, quote = _cause_from_edge(graph, edge, owner_id)
+            if cause is not None:
+                return event, cause, quote
+        return event, None, None
 
-    candidates.sort(key=lambda item: item[0])
-    event = candidates[-1][1]
-    causes: list[Node] = []
-    for edge in graph.get_in_edges(event.id):
+    # M41: цель причины может быть концептом («извержение»), а не
+    # событием-глаголом. Тогда ищем CAUSES по упоминанию из вопроса.
+    mentioned = {
+        normalize_word(mention.lemma) for mention in result.nodes
+    }
+    for edge in graph.edges.values():
         if edge.relation_type is not RelationType.CAUSES:
             continue
-        if edge.is_negated:
+        target = graph.nodes.get(edge.target_id)
+        if target is None or normalize_word(target.name) not in mentioned:
             continue
-        if owner_id is not None and edge.owner_id not in (None, owner_id):
-            continue
-        cause = graph.nodes.get(edge.source_id)
+        cause, quote = _cause_from_edge(graph, edge, owner_id)
         if cause is not None:
-            causes.append(cause)
-    return event, (causes[-1] if causes else None)
+            return target, cause, quote
+
+    return None, None, None
+
+
+def _cause_from_edge(
+    graph: KnowledgeGraph,
+    edge,
+    owner_id: uuid.UUID | None,
+) -> tuple[Node | None, str | None]:
+    """Причина из ребра CAUSES и сохранённая фраза причины (M41)."""
+    if edge.relation_type is not RelationType.CAUSES or edge.is_negated:
+        return None, None
+    if owner_id is not None and edge.owner_id not in (None, owner_id):
+        return None, None
+    cause = graph.nodes.get(edge.source_id)
+    if cause is None:
+        return None, None
+    quote = edge.metadata.get("cause_phrase")
+    if not isinstance(quote, str) or not quote.strip():
+        quote = None
+    return cause, quote
 
 
 # M40: «Что будет, если …?» — вопрос о следствии, а не о факте.
@@ -744,17 +802,27 @@ def count_target(
     result: ParseResult,
     graph: KnowledgeGraph,
     owner_id: uuid.UUID | None = None,
-) -> tuple[Node | None, str | None]:
-    """Факт с числом для вопроса «Сколько X у Y?» (M40).
+) -> tuple[Node | None, Node | None, str | None, str | None]:
+    """Факт владения для вопроса «Сколько X у Y?» (M40/M41).
 
-    Возвращает узел-деталь и исходную фразу из ребра: «У осьминога три
-    сердца.» Цитирование сохраняет падежи и число без хардкода шаблонов.
+    Возвращает ``(деталь, владелец, число, цитата)``. Ребро владения
+    хранит деталь в источнике, а владельца — в цели, поэтому «у осьминога
+    три сердца» даёт ``(сердце, осьминог, "3", "У осьминога три сердца.")``.
+
+    Если числа в графе нет, но связь есть, вернётся ``None`` вместо
+    ``count``: Fallback честно скажет «не знаю сколько», а не «кратер
+    ест у вулкана».
     """
     mentions = {normalize_word(item.lemma) for item in result.nodes}
+    best: tuple[
+        int, int, float, Node, Node, str | None, str | None
+    ] | None = None
+
     for edge in graph.edges.values():
-        if edge.relation_type is not RelationType.RELATED_TO:
-            continue
-        if edge.metadata.get("count") is None:
+        if edge.relation_type not in {
+            RelationType.RELATED_TO,
+            RelationType.PART_OF,
+        }:
             continue
         source = graph.nodes.get(edge.source_id)
         target = graph.nodes.get(edge.target_id)
@@ -762,14 +830,40 @@ def count_target(
             continue
         source_name = normalize_word(source.name)
         target_name = normalize_word(target.name)
-        if source_name not in mentions and target_name not in mentions:
+
+        # Владение пишется как деталь → владелец. Если упомянут владелец,
+        # это самый сильный сигнал; упоминание детали — слабее.
+        if target_name in mentions:
+            score, item, owner = 2, source, target
+        elif source_name in mentions:
+            score, item, owner = 1, target, source
+        else:
             continue
-        item = source if source_name in mentions else target
-        quote = edge.metadata.get("source")
+
+        raw_count = edge.metadata.get("count")
+        count = str(raw_count) if raw_count is not None else None
+        # M41: цитата «У вулкана есть кратер» не отвечает на «сколько».
+        # Цитируем исходную фразу только когда число действительно известно.
+        quote = edge.metadata.get("source") if count is not None else None
         if not isinstance(quote, str) or not quote.strip():
             quote = None
-        return item, quote
-    return None, None
+        has_count = 1 if count is not None else 0
+        candidate = (
+            has_count,
+            score,
+            float(edge.weight),
+            item,
+            owner,
+            count,
+            quote,
+        )
+        if best is None or candidate[:3] > best[:3]:
+            best = candidate
+
+    if best is None:
+        return None, None, None, None
+    _, _, _, item, owner, count, quote = best
+    return item, owner, count, quote
 
 
 def causal_effect_target(
@@ -977,9 +1071,14 @@ def choose_intent(
     # (M39).
     if is_cognitive_request(result):
         subject = story_subject_mention(result)
+        story_topic = topic
+        if subject is not None:
+            story_topic = graph.find_visible_node(
+                subject.lemma, subject.node_type, owner_id
+            ) or topic
         return IntentDecision(
             Intent.TELL_STORY,
-            topic=topic,
+            topic=story_topic,
             reason=f"cognitive request about {subject.lemma}"
             if subject is not None
             else "cognitive request",
@@ -1108,16 +1207,26 @@ def choose_intent(
             )
 
         # «Сколько сердец у осьминога?» — цитируем известный факт с числом
-        # из метаданных ребра (M40).
+        # из метаданных ребра (M40). Если числа нет, но связь есть, честно
+        # отвечаем «не знаю сколько» (M41).
         if markers.is_question and markers.question_word == "сколько":
-            item, quote = count_target(result, graph, owner_id)
+            item, owner, count, quote = count_target(
+                result, graph, owner_id
+            )
             if quote is not None or item is not None:
                 return IntentDecision(
                     Intent.ANSWER_COUNT,
-                    confidence=0.9 if quote else 0.0,
+                    confidence=0.9 if count or quote else 0.4,
                     topic=item or topic,
                     quote=quote,
-                    reason="count found" if quote else "count not found",
+                    count_item=item,
+                    count_owner=owner,
+                    count_value=count,
+                    reason=(
+                        "count found"
+                        if count or quote
+                        else "count not found"
+                    ),
                 )
 
         # «Что будет, если …?» — следствие из связи CAUSES (M40).
@@ -1158,7 +1267,9 @@ def choose_intent(
                         else "purpose not found"
                     ),
                 )
-            event, cause = why_target(result, graph, markers, owner_id)
+            event, cause, cause_quote = why_target(
+                result, graph, markers, owner_id
+            )
             chain = (
                 causal_chain(graph, event, owner_id)
                 if event is not None
@@ -1171,6 +1282,7 @@ def choose_intent(
                 confidence=0.8 if cause is not None else 0.0,
                 topic=event,
                 cause=cause,
+                cause_quote=cause_quote,
                 cause_chain=chain,
                 why_kind=markers.why_kind,
                 reason=(
@@ -1187,6 +1299,18 @@ def choose_intent(
                 Intent.ANSWER_DIRECTLY,
                 confidence=0.8,
                 reason="belief question",
+            )
+
+        # M41: «то есть без LLM?» — слово из текущей реплики уже есть в
+        # графе, но связи для ответа нет. Это честное незнание, а не
+        # вопрос о личности Гриши и не повод доставать тему из памяти.
+        current_known = known_unknown_node(result, graph, owner_id)
+        if current_known is not None and not topical_concepts(result):
+            return IntentDecision(
+                Intent.ADMIT_IGNORANCE,
+                confidence=0.0,
+                topic=current_known,
+                reason="current reply node without answer",
             )
 
         # «Что тебе рассказать?», «что ты хочешь, чтобы я рассказал?» —
