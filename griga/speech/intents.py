@@ -124,6 +124,10 @@ class Intent(str, Enum):
     CLARIFY_EVENT = "clarify_event"
     # M39: «Расскажи про Солнце» — не отказ, а просьба о рассказе.
     TELL_STORY = "tell_story"
+    # M40: «Сколько сердец у осьминога?» и «Что будет, если …?» —
+    # ответ цитатой известного факта из графа.
+    ANSWER_COUNT = "answer_count"
+    ANSWER_CONSEQUENCE = "answer_consequence"
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,8 @@ class IntentDecision:
     identity_kind: str | None = None
     # Найденная профессия или категория пользователя (M25).
     identity_target: Node | None = None
+    # Готовая фраза-цитата из графа: известное число или следствие (M40).
+    quote: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -727,6 +733,95 @@ def why_target(
     return event, (causes[-1] if causes else None)
 
 
+# M40: «Что будет, если …?» — вопрос о следствии, а не о факте.
+_CONSEQUENCE_RE = re.compile(
+    r"\bчто\s+(?:будет|произойдёт|произойдет|случится|станет)\b",
+    re.IGNORECASE,
+)
+
+
+def count_target(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, str | None]:
+    """Факт с числом для вопроса «Сколько X у Y?» (M40).
+
+    Возвращает узел-деталь и исходную фразу из ребра: «У осьминога три
+    сердца.» Цитирование сохраняет падежи и число без хардкода шаблонов.
+    """
+    mentions = {normalize_word(item.lemma) for item in result.nodes}
+    for edge in graph.edges.values():
+        if edge.relation_type is not RelationType.RELATED_TO:
+            continue
+        if edge.metadata.get("count") is None:
+            continue
+        source = graph.nodes.get(edge.source_id)
+        target = graph.nodes.get(edge.target_id)
+        if source is None or target is None:
+            continue
+        source_name = normalize_word(source.name)
+        target_name = normalize_word(target.name)
+        if source_name not in mentions and target_name not in mentions:
+            continue
+        item = source if source_name in mentions else target
+        quote = edge.metadata.get("source")
+        if not isinstance(quote, str) or not quote.strip():
+            quote = None
+        return item, quote
+    return None, None
+
+
+def causal_effect_target(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None, str | None]:
+    """Следствие связи CAUSES по упомянутому объекту (M40).
+
+    «Что будет, если потеряет щупальце?» → ребро
+    ``терять_щупальце --CAUSES--> отрастать``. События-глаголы не попали
+    в упоминания, поэтому ребро ищется по существительному в имени
+    события («щупальце»).
+    """
+    mentions = [
+        normalize_word(item.lemma)
+        for item in result.nodes
+        if len(normalize_word(item.lemma)) >= 3
+    ]
+    scored: list[tuple[int, Node, Node, object]] = []
+    for edge in graph.edges.values():
+        if edge.relation_type is not RelationType.CAUSES:
+            continue
+        source = graph.nodes.get(edge.source_id)
+        target = graph.nodes.get(edge.target_id)
+        if source is None or target is None:
+            continue
+        name = normalize_word(source.name)
+        overlap = sum(1 for mention in mentions if mention in name)
+        if overlap:
+            scored.append((overlap, source, target, edge))
+
+    if not scored:
+        return None, None, None
+    scored.sort(key=lambda item: item[0])
+    _, source, target, edge = scored[-1]
+
+    topic: Node | None = None
+    for mention in result.nodes:
+        if normalize_word(mention.lemma) in normalize_word(source.name):
+            candidate = graph.find_visible_node(
+                mention.lemma, mention.node_type, owner_id
+            )
+            if candidate is not None:
+                topic = candidate
+                break
+    quote = edge.metadata.get("source")
+    if not isinstance(quote, str) or not quote.strip():
+        quote = None
+    return topic or source, target, quote
+
+
 def _event_signature(
     graph: KnowledgeGraph, event: Node
 ) -> tuple[str, str | None, frozenset[str]] | None:
@@ -1012,9 +1107,57 @@ def choose_intent(
                 reason="dialogue reflection",
             )
 
+        # «Сколько сердец у осьминога?» — цитируем известный факт с числом
+        # из метаданных ребра (M40).
+        if markers.is_question and markers.question_word == "сколько":
+            item, quote = count_target(result, graph, owner_id)
+            if quote is not None or item is not None:
+                return IntentDecision(
+                    Intent.ANSWER_COUNT,
+                    confidence=0.9 if quote else 0.0,
+                    topic=item or topic,
+                    quote=quote,
+                    reason="count found" if quote else "count not found",
+                )
+
+        # «Что будет, если …?» — следствие из связи CAUSES (M40).
+        if (
+            markers.is_question
+            and "если" in result.text.casefold()
+            and _CONSEQUENCE_RE.search(result.text)
+        ):
+            event, effect, quote = causal_effect_target(
+                result, graph, owner_id
+            )
+            if effect is not None and quote is not None:
+                return IntentDecision(
+                    Intent.ANSWER_CONSEQUENCE,
+                    confidence=0.8,
+                    topic=event or topic,
+                    quote=quote,
+                    reason="consequence found",
+                )
+
         # «Почему …?», «Из-за чего …?» — ищем входящую причину (M20),
         # а затем цепочку причин до трёх шагов (M21).
         if markers.why_question:
+            if markers.why_kind == "purpose":
+                # «Зачем меняют цвет?» — цель лежит в исходящей CAUSES.
+                event, effect, _ = causal_effect_target(
+                    result, graph, owner_id
+                )
+                return IntentDecision(
+                    Intent.ANSWER_WHY,
+                    confidence=0.8 if effect is not None else 0.0,
+                    topic=event,
+                    cause=effect,
+                    why_kind="purpose",
+                    reason=(
+                        "purpose found"
+                        if effect is not None
+                        else "purpose not found"
+                    ),
+                )
             event, cause = why_target(result, graph, markers, owner_id)
             chain = (
                 causal_chain(graph, event, owner_id)

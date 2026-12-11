@@ -51,6 +51,7 @@ from griga.speech.generator import (
     TurnContext,
 )
 from griga.speech.intents import Intent, describe_markers
+from griga.speech.preprocessor import strip_fillers
 from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import VerificationResult, Verifier
 from griga.thinking.spreader import Spreader, WorkingMemory
@@ -130,7 +131,12 @@ class Dialogue:
                     timeout=self.config.llm.timeout,
                 )
             if self.verifier is None:
-                self.verifier = Verifier(parser=self.parser)
+                self.verifier = Verifier(
+                    parser=self.parser, graph=self.graph
+                )
+            elif getattr(self.verifier, "graph", None) is None:
+                # M40: синонимы живут в графе, а не в коде Верификатора.
+                self.verifier.graph = self.graph
         # Диагностика последнего хода: что сказала LLM и как её проверили.
         self.last_llm_text: str | None = None
         self.last_llm_verification: VerificationResult | None = None
@@ -808,8 +814,13 @@ class Dialogue:
             )
             return generated
 
-        self.last_llm_text = llm_text
-        return replace(generated, text=llm_text)
+        clean = strip_fillers(llm_text)
+        if not clean.strip():
+            # После вырезания вежливости не осталось утверждения —
+            # показывать пустую строку нельзя, отвечаем шаблоном.
+            return generated
+        self.last_llm_text = clean
+        return replace(generated, text=clean)
 
     def _llm_context(
         self, parse: ParseResult, memory: WorkingMemory
@@ -829,6 +840,7 @@ class Dialogue:
                 normalize_word(statement.subject.lemma),
                 statement.relation.value,
                 normalize_word(statement.object.lemma),
+                str(statement.metadata.get("count") or ""),
             )
             if key in seen:
                 return
@@ -872,6 +884,7 @@ class Dialogue:
                         or edge.relation_type.label_ru
                     ),
                     confidence=edge.weight,
+                    metadata=dict(edge.metadata),
                 )
             )
 

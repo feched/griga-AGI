@@ -129,13 +129,18 @@ def test_participle_typo_is_not_an_event():
     assert "мелено" in result.unknown_words
 
 
-def test_soft_words_do_not_look_like_hallucinations():
+def test_service_phrases_are_stripped_not_forgiven():
+    """M40: вежливость вырезается, но факты проверяются строго."""
     verifier = Verifier()
 
-    assert verifier.verify_facts("Ответ дружелюбный.", []).allowed is True
+    # Понимаю/Извини — служебные обороты, после очистки фактов нет.
+    assert verifier.verify_facts("Понимаю, что тебе тяжело.", []).allowed is True
     assert (
-        verifier.verify_facts(
-            "Возможный добрый ответ — это шутка.", []
-        ).allowed
+        verifier.verify_facts("Извини, я не хотел тебя обидеть.", []).allowed
         is True
+    )
+    # А вот утверждение о мире остаётся и требует факта в графе.
+    assert (
+        verifier.verify_facts("Слушай, трава — это растение.", []).allowed
+        is False
     )

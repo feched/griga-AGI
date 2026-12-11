@@ -500,9 +500,11 @@
     {
       "id": "unknown_yesno",
       "intent": "признать_незнание",
-      "template": "У меня нет такой связи в графе. Могу ошибаться.",
+      "template": "У меня нет ответа на этот вопрос, но я знаю, что такое {X}. Могу ошибаться.",
       "graph_pattern": {},
-      "slots": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
       "weight": 1.2
     },
     {
@@ -1169,6 +1171,16 @@
       "weight": 1.7
     },
     {
+      "id": "answer_why_purpose",
+      "intent": "answer_why",
+      "template": "Чтобы {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.8
+    },
+    {
       "id": "answer_why_reason",
       "intent": "answer_why",
       "template": "Из-за того, что {X}.",
@@ -1210,6 +1222,26 @@
         "W": {"pos": "noun", "case": "nominative"}
       },
       "weight": 2.1
+    },
+    {
+      "id": "answer_count_quote",
+      "intent": "answer_count",
+      "template": "{X}",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "answer_consequence_quote",
+      "intent": "answer_consequence",
+      "template": "{X}",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.5
     },
     {
       "id": "answer_abilities",

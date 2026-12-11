@@ -110,6 +110,53 @@ _PREPOSITIONAL_LABELS = frozenset(
 )
 # M36: «поэтому» связывает две части сложного предложения как CAUSES.
 _EFFECT_MARKERS = frozenset({"поэтому"})
+# M40: числительные словами для количества в фактах владения.
+_NUMBER_WORDS = {
+    "ноль": 0,
+    "один": 1,
+    "одна": 1,
+    "одно": 1,
+    "два": 2,
+    "две": 2,
+    "три": 3,
+    "четыре": 4,
+    "пять": 5,
+    "шесть": 6,
+    "семь": 7,
+    "восемь": 8,
+    "девять": 9,
+    "десять": 10,
+    "одиннадцать": 11,
+    "двенадцать": 12,
+    "тринадцать": 13,
+    "четырнадцать": 14,
+    "пятнадцать": 15,
+    "шестнадцать": 16,
+    "семнадцать": 17,
+    "восемнадцать": 18,
+    "девятнадцать": 19,
+    "двадцать": 20,
+    "тридцать": 30,
+    "сорок": 40,
+    "пятьдесят": 50,
+    "шестьдесят": 60,
+    "семьдесят": 70,
+    "восемьдесят": 80,
+    "девяносто": 90,
+    "сто": 100,
+    "тысяча": 1000,
+}
+
+
+def _number_value(raw: str) -> str | None:
+    """«3» / «три» → ``"3"``; нечисловое слово → ``None``."""
+    word = normalize_word(raw)
+    if not word:
+        return None
+    if word.isdigit():
+        return str(int(word))
+    value = _NUMBER_WORDS.get(word)
+    return None if value is None else str(value)
 
 
 class _CachingSyntax:
@@ -196,7 +243,7 @@ class DeepParser(PerceptionParser):
             if tree is not None:
                 extra_mentions, extra_statements, components = (
                     self._extract_complex_relations(
-                        tree, resolved, base_statements
+                        tree, resolved, base_statements, previous_tree
                     )
                 )
                 mentions.extend(extra_mentions)
@@ -425,6 +472,7 @@ class DeepParser(PerceptionParser):
         tree: SyntaxTree,
         sentence: str,
         base_statements: list[Statement],
+        previous_tree: SyntaxTree | None = None,
     ) -> tuple[list[Mention], list[Statement], set[str]]:
         mentions: list[Mention] = []
         statements: list[Statement] = []
@@ -446,7 +494,12 @@ class DeepParser(PerceptionParser):
         self._relative_clause_relations(
             tree, sentence, mentions, statements
         )
+        self._quantity_relations(tree, sentence, mentions, statements)
         self._causal_relations(tree, sentence, mentions, statements)
+        self._conditional_relations(tree, sentence, mentions, statements)
+        self._help_relations(
+            tree, sentence, previous_tree, mentions, statements
+        )
         self._possession_relations(tree, sentence, mentions, statements)
         self._prepositional_relations(
             tree, sentence, compounds, mentions, statements
@@ -918,6 +971,209 @@ class DeepParser(PerceptionParser):
         mentions.extend((cause_mention, effect_mention))
         statements.append(statement)
 
+    # --- M40: количество, условие, «помогает» ---------------------------
+
+    def _count_for(self, token: SyntaxToken) -> str | None:
+        """Числительное при существительном: «три сердца» → ``"3"``."""
+        for child in token.children:
+            if child.upos != "NUM" and not normalize_word(child.form).isdigit():
+                continue
+            if child.deprel not in {"nummod", "nummod:gov"}:
+                continue
+            value = _number_value(child.form)
+            if value is not None:
+                return value
+        return None
+
+    def _quantity_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«У осьминога три сердца» → сердце --related_to--> осьминог (M40).
+
+        У такой фразы нет глагола владения: корень — «осьминог», а
+        «сердца» — подлежащее при нём. Число хранится в метаданных ребра,
+        поэтому Верификатор может сравнить «три» и «четыре».
+        """
+        root = tree.root
+        if root is None or not root.is_noun:
+            return
+        has_u = any(
+            child.deprel == "case"
+            and normalize_word(child.form) == "у"
+            for child in root.children
+        )
+        if not has_u:
+            return
+        owner = self._nominal_mention(root)
+        if owner is None:
+            return
+        for child in root.children:
+            if child.deprel not in {"nsubj", "nsubj:pass"}:
+                continue
+            if not child.is_noun:
+                continue
+            count = self._count_for(child)
+            item = self._nominal_mention(child)
+            if count is None or item is None:
+                continue
+            if normalize_word(item.lemma) == normalize_word(owner.lemma):
+                continue
+            statement = self._statement(
+                item,
+                RelationType.RELATED_TO,
+                owner,
+                "есть_у",
+                polarity=Polarity.ASSERTED,
+                is_question=False,
+                sentence=sentence,
+                metadata={"rule": "quantity", "count": count},
+            )
+            mentions.extend((item, owner))
+            statements.append(statement)
+
+    def _conditional_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«Если осьминог теряет щупальце, оно отрастает» → CAUSES (M40)."""
+        for token in tree.tokens:
+            if token.deprel != "mark":
+                continue
+            if normalize_word(token.form) != "если":
+                continue
+            condition = tree.token(token.head)
+            result = (
+                tree.token(condition.head) if condition is not None else None
+            )
+            if (
+                condition is None
+                or result is None
+                or not self._is_verb(condition)
+                or not self._is_verb(result)
+            ):
+                continue
+            cause = self._action_event_mention(condition, tree)
+            effect = self._action_event_mention(result, tree)
+            if cause is None or effect is None:
+                continue
+            if cause.lemma.casefold() == effect.lemma.casefold():
+                continue
+            statements.append(
+                self._statement(
+                    cause,
+                    RelationType.CAUSES,
+                    effect,
+                    RelationType.CAUSES.label_ru,
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "conditional"},
+                )
+            )
+            mentions.extend((cause, effect))
+
+    def _help_relations(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        previous_tree: SyntaxTree | None,
+        mentions: list[Mention],
+        statements: list[Statement],
+    ) -> None:
+        """«Это помогает прятаться» → [менять_цвет] --CAUSES--> [прятаться].
+
+        «Это» отсылает к действию предыдущего предложения. Если контекста
+        нет, причиной становится подлежащее-действие при «помогает».
+        """
+        for verb in tree.verbs:
+            if self._verb_lemma(verb) not in {"помогать", "помочь"}:
+                continue
+            effect_token = next(
+                (
+                    child
+                    for child in verb.children
+                    if child.deprel == "xcomp" and self._is_verb(child)
+                ),
+                None,
+            )
+            if effect_token is None:
+                continue
+            effect = self._action_event_mention(effect_token, tree)
+            cause = self._previous_action_mention(previous_tree)
+            if cause is None:
+                subject = tree.subject_of(verb)
+                if subject is not None and self._is_verb(subject):
+                    cause = self._action_event_mention(subject, tree)
+            if cause is None or effect is None:
+                continue
+            if cause.lemma.casefold() == effect.lemma.casefold():
+                continue
+            statements.append(
+                self._statement(
+                    cause,
+                    RelationType.CAUSES,
+                    effect,
+                    RelationType.CAUSES.label_ru,
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "help"},
+                )
+            )
+            mentions.extend((cause, effect))
+
+    def _action_event_mention(
+        self,
+        verb: SyntaxToken,
+        tree: SyntaxTree,
+    ) -> Mention | None:
+        """Узел действия с объектом: «менять цвет» → ``менять_цвет``."""
+        if not self._is_verb(verb):
+            return None
+        action = self._verb_lemma(verb)
+        if not self._is_node_word(action):
+            return None
+        object_token = tree.object_of(verb)
+        object_lemma: str | None = None
+        if object_token is not None and self._is_real_noun(object_token):
+            object_lemma = normalize_word(
+                self.morph.normal_form(object_token.form)
+                or object_token.lemma
+                or object_token.form
+            )
+        if not object_lemma:
+            return self._token_event_mention(verb)
+        lemma = f"{action}_{object_lemma}"
+        phrase = f"{action} {object_lemma}"
+        return Mention(
+            lemma=lemma,
+            form=verb.form,
+            pos="VERB",
+            node_type=NodeType.EVENT,
+            features={
+                "action": action,
+                "action_form": normalize_word(verb.form),
+                "phrase": phrase,
+            },
+        )
+
+    def _previous_action_mention(
+        self, previous_tree: SyntaxTree | None
+    ) -> Mention | None:
+        if previous_tree is None:
+            return None
+        root = previous_tree.root
+        if root is None or not self._is_verb(root):
+            return None
+        return self._action_event_mention(root, previous_tree)
+
     # --- владение (M33) -------------------------------------------------
 
     def _possession_relations(
@@ -962,7 +1218,14 @@ class DeepParser(PerceptionParser):
                     polarity=Polarity.ASSERTED,
                     is_question=False,
                     sentence=sentence,
-                    metadata={"rule": "possession"},
+                    metadata={
+                        "rule": "possession",
+                        **(
+                            {"count": count}
+                            if (count := self._count_for(item))
+                            else {}
+                        ),
+                    },
                 )
                 mentions.extend((item_mention, owner_mention))
                 statements.append(statement)

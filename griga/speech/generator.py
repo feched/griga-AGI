@@ -306,6 +306,12 @@ class Generator:
                 greeting=result.markers.is_greeting,
             )
 
+        if decision.intent in {
+            Intent.ANSWER_COUNT,
+            Intent.ANSWER_CONSEQUENCE,
+        }:
+            return self._quote_candidates(decision)
+
         if decision.intent is Intent.ANSWER_WHY:
             return self._why_candidates(decision)
 
@@ -566,6 +572,28 @@ class Generator:
             or node.name.split("_", 1)[0]
         )
 
+    def _quote_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """Ответ цитатой известного факта из графа (M40).
+
+        Число и условное следствие хранят исходную фразу в метаданных
+        ребра, поэтому ответ звучит по-русски без склонения шаблона.
+        """
+        quote = decision.quote
+        if not quote:
+            return []
+        values = {
+            "X": SlotValue(
+                lemma=quote,
+                pos="NOUN",
+                text=quote,
+                node_id=decision.topic.id if decision.topic else None,
+            )
+        }
+        return self._simple_candidates(decision.intent, values=values)
+
     def _why_candidates(
         self,
         decision: IntentDecision,
@@ -620,7 +648,9 @@ class Generator:
             if candidate.construction.slot_names
         ]
         preferred_id = (
-            "answer_why_reason"
+            "answer_why_purpose"
+            if decision.why_kind == "purpose"
+            else "answer_why_reason"
             if decision.why_kind == "iz_za"
             else "answer_why_cause"
         )
@@ -1041,6 +1071,17 @@ class Generator:
                 ),
                 None,
             )
+            if term is None:
+                # «Квазар синий?» — узел не найден, но слово из вопроса
+                # есть; честно называем его в ответе (M40).
+                term = next(
+                    (
+                        mention
+                        for mention in result.nodes
+                        if mention.node_type is NodeType.CONCEPT
+                    ),
+                    None,
+                )
             if term is not None:
                 values["X"] = SlotValue(
                     lemma=term.lemma,
@@ -1053,8 +1094,14 @@ class Generator:
             Intent.ADMIT_IGNORANCE, values=values
         )
 
-        if decision.reason == "yes/no fact not found":
-            order = ["unknown_yesno", "unknown_generic", "unknown_empty"]
+        if "X" in values and decision.topic is not None:
+            # Узел известен, а связи нет: не врём «не знаю, что такое X».
+            order = [
+                "unknown_yesno",
+                "unknown_topic",
+                "unknown_generic",
+                "unknown_empty",
+            ]
         elif "X" in values:
             order = ["unknown_topic", "unknown_generic", "unknown_empty"]
         else:
@@ -1789,7 +1836,12 @@ class Generator:
         text = None
         if node.node_type is NodeType.PROPERTY:
             form = node.metadata.get("form")
-            if form:
+            pos = str(node.metadata.get("pos") or "")
+            # M40: прилагательное должно согласоваться с подлежащим
+            # («осьминог — умный»), сохранённая форма может быть во
+            # множественном числе («умные»). Причастия и глаголы
+            # по-прежнему берут готовую форму (M24).
+            if form and not pos.startswith("ADJ"):
                 text = str(form)
         return SlotValue(
             lemma=node.name,

@@ -32,6 +32,7 @@ coverage.xml
 # Local data; правила безопасности — часть кода (M29)
 data/*
 !data/safety_rules.json
+!data/synonyms.json
 reports/
 *.log
 *.jsonl

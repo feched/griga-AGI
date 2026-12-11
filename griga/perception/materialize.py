@@ -223,6 +223,31 @@ def _apply_statement(
 
     existing = graph.find_edge(subject.id, obj.id, statement.relation)
     if existing is not None:
+        # M40: повторный ingest уточняет существующее ребро числом
+        # («сердце — три») и свежей формулировкой, без дубликата.
+        count = statement.metadata.get("count")
+        changed = False
+        if count is not None:
+            if existing.metadata.get("count") is None:
+                existing.metadata["count"] = count
+                changed = True
+            if (
+                existing.metadata.get("count") == count
+                and statement.source_text
+                and existing.metadata.get("source") != statement.source_text
+            ):
+                existing.metadata["source"] = statement.source_text
+                changed = True
+            if changed and statement.metadata.get("rule"):
+                existing.metadata.setdefault(
+                    "rule", statement.metadata["rule"]
+                )
+        if changed:
+            save_edge = getattr(
+                getattr(graph, "storage", None), "save_edge", None
+            )
+            if save_edge is not None:
+                save_edge(existing)
         return subject, obj, None, False
 
     metadata = {

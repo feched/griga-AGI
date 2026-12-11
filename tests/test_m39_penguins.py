@@ -201,10 +201,16 @@ def penguin_facts():
         "Пингвин — чёрно-белый.",
     ],
 )
-def test_soft_description_is_not_hallucination(penguin_facts, text):
+def test_unsupported_description_is_hallucination(penguin_facts, text):
+    """M40: описательные факты, которых нет в графе, не прощаются.
+
+    Раньше Верификатор пропускал прилагательные «как мягкие». Теперь
+    любая тройка, которой нет среди разрешённых фактов, — галлюцинация.
+    """
     result = Verifier().verify_facts(text, penguin_facts)
 
-    assert result.allowed is True, result.message
+    assert result.allowed is False
+    assert result.reason == "hallucination"
 
 
 def test_real_substitution_is_still_blocked(penguin_facts):

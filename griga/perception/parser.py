@@ -1111,17 +1111,19 @@ class PerceptionParser:
             text, self.clock()
         )
         why_question = is_question and (
-            any(word in {"почему", "отчего"} for word in words)
+            any(word in {"почему", "отчего", "зачем"} for word in words)
             or "из-за чего" in lowered
             or "из за чего" in lowered
         )
         why_kind = None
         if why_question:
-            why_kind = (
-                "iz_za"
-                if "из-за чего" in lowered or "из за чего" in lowered
-                else "why"
-            )
+            if any(word == "зачем" for word in words):
+                # «Зачем?» — вопрос о цели, а не о прошлой причине (M40).
+                why_kind = "purpose"
+            elif "из-за чего" in lowered or "из за чего" in lowered:
+                why_kind = "iz_za"
+            else:
+                why_kind = "why"
         question_action = None
         if is_question:
             question_action = next(
