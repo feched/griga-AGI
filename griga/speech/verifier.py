@@ -19,16 +19,21 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
-from griga.perception.models import Polarity, Statement
+from griga.perception.models import Mention, Polarity, Statement
 from griga.perception.morphology import normalize_word
 from griga.perception.parser import PerceptionParser
 from griga.speech.language import DEFAULT_LANGUAGE, detect_language
-from griga.speech.preprocessor import strip_fillers
+from griga.speech.preprocessor import (
+    rewrite_self_pronouns,
+    strip_conj_flip,
+    strip_fillers,
+    strip_repeats,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +46,34 @@ REASON_NEGATION = "negation"
 # M30.3/M41: модель ушла в другой язык — это не ответ Гриши. Язык
 # ожидания — параметр сессии, а не «русский по умолчанию» в коде.
 REASON_LANGUAGE = "language"
+
+# M43: интенты, в которых LLM рассказывает о себе. В них свойства и
+# умения — самоописание, а не факт о мире, поэтому проверяются мягко.
+SELF_INTENTS = frozenset(
+    {
+        "answer_self",
+        "ответить_о_себе",
+        "tell_about_self",
+        "answer_abilities",
+    }
+)
+_SELF_LEMMA = "гриша"
+# Классы, которыми Гриша вправе себя называть. Список — не словарь
+# мира, а страховка для графа без self-узла: подмена на «человека»
+# должна блокироваться и без сида.
+_DEFAULT_SELF_CLASSES = frozenset(
+    {
+        "сущность",
+        "ии",
+        "ии-собеседник",
+        "искусственный интеллект",
+        "ассистент",
+        "бот",
+        "программа",
+        "собеседник",
+        "помощник",
+    }
+)
 
 # Насколько подробно описывать нарушение в сообщении.
 _MAX_VIOLATIONS_IN_MESSAGE = 3
@@ -98,6 +131,57 @@ _QUANTITY_PATTERNS = (
         re.IGNORECASE,
     ),
 )
+
+
+# M43: гипотетический ответ («если бы…», «могло бы…») не утверждает
+# факт о мире — его описательные обороты не сверяем с графом.
+_HYPOTHETICAL_RE = re.compile(
+    r"\bесли\s+бы\b|\b(?:мог|могла|могло|могли)\s+бы\b",
+    re.IGNORECASE,
+)
+
+# «Да, это динозавр!» — ответ местоимением на вопрос о теме. Парсер не
+# создаёт факта, поэтому Верификатор привязывает «это» к теме вопроса.
+_DEMONSTRATIVE_RE = re.compile(
+    r"(?:^|[.!?]\s*)(?:да\s*,?\s*)?это\s+([А-Яа-яЁё-]+)",
+    re.IGNORECASE,
+)
+
+# «Миллион» и «миллион лет» — одна и та же длительность в ответе LLM:
+# граф хранит фразу целиком, а парсер ответа оставляет число (M43).
+_TIME_UNIT_WORDS = frozenset(
+    {
+        "год",
+        "года",
+        "году",
+        "лет",
+        "век",
+        "века",
+        "веков",
+        "тысяча",
+        "тысячи",
+        "тысяч",
+        "миллион",
+        "миллиона",
+        "миллиард",
+        "миллиарда",
+    }
+)
+
+
+def _objects_compatible(left: str, right: str) -> bool:
+    """Совместимы ли объекты: точное совпадение или число + единица.
+
+    «миллион» и «миллион лет» — один факт; «кофе» и «кофе с молоком» —
+    разные, поэтому расширяем только единицами времени.
+    """
+    if left == right:
+        return True
+    short, long = sorted((left.split(), right.split()), key=len)
+    if not short or long[: len(short)] != short:
+        return False
+    extra = long[len(short) :]
+    return bool(extra) and all(token in _TIME_UNIT_WORDS for token in extra)
 
 
 def _lemma_base(lemma: str) -> str:
@@ -268,18 +352,168 @@ class Verifier:
             closed[start] = seen
         return closed
 
+    @staticmethod
+    def _is_self_intent(intent: str | None) -> bool:
+        return bool(intent) and intent.casefold() in SELF_INTENTS
+
+    @staticmethod
+    def _ancestors(
+        lemma: str, parents: dict[str, set[str]]
+    ) -> set[str]:
+        """Все надклассы леммы по ``is_a`` (транзитивно)."""
+        seen: set[str] = set()
+        stack = list(parents.get(lemma, ()))
+        while stack:
+            item = stack.pop()
+            if item in seen:
+                continue
+            seen.add(item)
+            stack.extend(parents.get(item, ()))
+        return seen
+
+    def _parent_index(
+        self, allowed: list[Statement]
+    ) -> dict[str, set[str]]:
+        """Карта ``is_a``: ребёнок → родители (граф + белый список)."""
+        parents: dict[str, set[str]] = defaultdict(set)
+        if self.graph is not None:
+            for edge in self.graph.edges.values():
+                if edge.relation_type is not RelationType.IS_A:
+                    continue
+                source = self.graph.nodes.get(edge.source_id)
+                target = self.graph.nodes.get(edge.target_id)
+                if source is None or target is None:
+                    continue
+                parents[_normalize_text(source.name)].add(
+                    _normalize_text(target.name)
+                )
+        for fact in allowed:
+            if (
+                fact.relation is not RelationType.IS_A
+                or fact.polarity is not Polarity.ASSERTED
+            ):
+                continue
+            parents[_normalize_text(fact.subject.lemma)].add(
+                _normalize_text(fact.object.lemma)
+            )
+        return parents
+
+    def _retarget_relative_clauses(
+        self,
+        claims: list[Statement],
+        allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]],
+    ) -> list[Statement]:
+        """«A — это B, который …»: факты о B относим к A (M43).
+
+        Парсер путает антецедент: «динозавры — рептилии, которые жили
+        миллионы лет» превращается в «рептилия жила миллион». Если сам
+        факт не подтверждён, а тот же факт о субъекте ``is_a`` — да,
+        перепривязываем субъект к антецеденту.
+        """
+        is_a: dict[str, str] = {}
+        for claim in claims:
+            if (
+                claim.relation is RelationType.IS_A
+                and claim.polarity is Polarity.ASSERTED
+            ):
+                # «A — это B»: последующие факты о B относим к A.
+                is_a.setdefault(
+                    _normalize_text(claim.object.lemma),
+                    _normalize_text(claim.subject.lemma),
+                )
+        if not is_a:
+            return claims
+
+        result: list[Statement] = []
+        for claim in claims:
+            subject = _normalize_text(claim.subject.lemma)
+            parent = is_a.get(subject)
+            if (
+                claim.relation is not RelationType.IS_A
+                and parent is not None
+                and not self._matching_allowed(
+                    claim, allowed_by_key, synonyms, parents
+                )
+            ):
+                candidate = replace(
+                    claim,
+                    subject=replace(
+                        claim.subject, lemma=parent, form=parent
+                    ),
+                )
+                if self._matching_allowed(
+                    candidate, allowed_by_key, synonyms, parents
+                ):
+                    result.append(candidate)
+                    continue
+            result.append(claim)
+        return result
+
+    def _self_classes(self) -> set[str]:
+        """Классы, которыми Гриша может себя называть (M43)."""
+        classes = set(_DEFAULT_SELF_CLASSES)
+        if self.graph is None:
+            return classes
+        for edge in self.graph.edges.values():
+            if edge.relation_type is not RelationType.IS_A:
+                continue
+            source = self.graph.nodes.get(edge.source_id)
+            target = self.graph.nodes.get(edge.target_id)
+            if source is None or target is None:
+                continue
+            if _normalize_text(source.name) == _SELF_LEMMA:
+                classes.add(_normalize_text(target.name))
+        return classes
+
+    def _self_is_a_allowed(
+        self,
+        claim: Statement,
+        allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        classes: set[str],
+    ) -> bool:
+        """Подмена ``is_a`` у себя запрещена: «я — человек» (M43)."""
+        if self._matching_allowed(claim, allowed_by_key, synonyms):
+            return True
+        variants = {_normalize_text(claim.object.lemma)}
+        variants |= synonyms.get(
+            _normalize_text(claim.object.lemma), set()
+        )
+        return bool(variants & classes)
+
     def _matching_allowed(
         self,
         claim: Statement,
         allowed_by_key: dict[tuple[str, str, str], list[Statement]],
         synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]] | None = None,
     ) -> list[Statement]:
-        """Все разрешённые факты той же тройки, с учётом синонимов."""
+        """Все разрешённые факты той же тройки, с учётом синонимов.
+
+        M43: с ``parents`` факт о надклассе подтверждает факт о ребёнке
+        (наследование гиперонима): «динозавр древний» при известном
+        «рептилия древняя» и ``динозавр is_a рептилия``.
+        """
         subjects = {_normalize_text(claim.subject.lemma)}
         objects = {_normalize_text(claim.object.lemma)}
         subjects |= synonyms.get(_normalize_text(claim.subject.lemma), set())
         objects |= synonyms.get(_normalize_text(claim.object.lemma), set())
+        if parents:
+            for subject in list(subjects):
+                subjects |= self._ancestors(subject, parents)
         relation = claim.relation.value
+        for subject in tuple(subjects):
+            for obj in tuple(objects):
+                for key in allowed_by_key:
+                    candidate_subject, candidate_relation, candidate_obj = key
+                    if (
+                        candidate_relation == relation
+                        and candidate_subject == subject
+                        and _objects_compatible(obj, candidate_obj)
+                    ):
+                        objects.add(candidate_obj)
         matches: list[Statement] = []
         for subject in subjects:
             for obj in objects:
@@ -287,24 +521,6 @@ class Verifier:
                     allowed_by_key.get((subject, relation, obj), [])
                 )
         return matches
-
-    def _matches_allowed(
-        self,
-        claim: Statement,
-        allowed_keys: set[tuple[str, str, str]],
-        synonyms: dict[str, set[str]],
-    ) -> bool:
-        """Тройка совпала напрямую или после замены на синоним из графа."""
-        subjects = {_normalize_text(claim.subject.lemma)}
-        objects = {_normalize_text(claim.object.lemma)}
-        subjects |= synonyms.get(_normalize_text(claim.subject.lemma), set())
-        objects |= synonyms.get(_normalize_text(claim.object.lemma), set())
-        relation = claim.relation.value
-        return any(
-            (subject, relation, obj) in allowed_keys
-            for subject in subjects
-            for obj in objects
-        )
 
     def _numeric_claims(self, text: str) -> list[tuple[str, str]]:
         """Пары «деталь — количество» из фраз вроде «у осьминога 4 сердца»."""
@@ -374,23 +590,84 @@ class Verifier:
                 return True
         return False
 
+    def _demonstrative_claims(
+        self, text: str, focus: str
+    ) -> list[Statement]:
+        """«Да, это X!» → ``[тема] is_a [X]`` (M43)."""
+        focus_lemma = _normalize_text(focus)
+        if not focus_lemma:
+            return []
+        morph = getattr(self.parser, "morph", None)
+        claims: list[Statement] = []
+        for match in _DEMONSTRATIVE_RE.finditer(text):
+            word = match.group(1)
+            if morph is not None and not morph.is_noun(word):
+                continue
+            lemma = normalize_word(word)
+            if morph is not None:
+                normalized = morph.normal_form(word)
+                if normalized:
+                    lemma = normalize_word(normalized)
+            if not lemma or lemma == focus_lemma:
+                continue
+            claims.append(
+                Statement(
+                    subject=Mention(
+                        lemma=focus_lemma,
+                        form=focus,
+                        pos="NOUN",
+                        node_type=NodeType.CONCEPT,
+                    ),
+                    relation=RelationType.IS_A,
+                    object=Mention(
+                        lemma=lemma,
+                        form=word,
+                        pos="NOUN",
+                        node_type=NodeType.CONCEPT,
+                    ),
+                    label=RelationType.IS_A.label_ru,
+                )
+            )
+        return claims
+
     def verify_facts(
-        self, llm_text: str, allowed_facts: Iterable[Statement]
+        self,
+        llm_text: str,
+        allowed_facts: Iterable[Statement],
+        *,
+        intent: str | None = None,
+        focus: str | None = None,
     ) -> VerificationResult:
         """Сверяет тройки из ответа LLM с разрешёнными фактами графа.
 
-        Служебные обороты сначала вырезаются. Затем каждая тройка
-        (субъект, отношение, объект) ищется в разрешённых фактах — либо
-        напрямую, либо через синонимы из графа. Числа сверяются как часть
-        факта: «сердце — три» не равно «сердце — четыре».
+        Служебные обороты и перечисления «как X, так и Y» вырезаются до
+        разбора. В self-интентах свойства и умения Гриши — самоописание,
+        а не факт о мире: проверяется только подмена ``is_a`` (M43).
+        Числа сверяются как часть факта: «сердце — три» не равно
+        «сердце — четыре».
         """
         text = strip_fillers(llm_text)
+        text = strip_conj_flip(text)
+        self_intent = self._is_self_intent(intent)
+        if self_intent:
+            text = rewrite_self_pronouns(text)
+        text = strip_repeats(text)
+        if _HYPOTHETICAL_RE.search(text):
+            # Гипотетический ответ не утверждает факт о мире (M43).
+            return VerificationResult(allowed=True)
         parsed = self.parser.parse(text)
         claims = [
             statement
             for statement in parsed.statements
             if not statement.is_question
         ]
+        if focus and not self_intent:
+            focus_lemma = _normalize_text(focus)
+            if not any(
+                _normalize_text(claim.subject.lemma) == focus_lemma
+                for claim in claims
+            ):
+                claims.extend(self._demonstrative_claims(text, focus))
 
         allowed = list(allowed_facts)
         allowed_by_key: dict[
@@ -399,17 +676,51 @@ class Verifier:
         for fact in allowed:
             allowed_by_key[self._fact_key(fact)].append(fact)
         synonyms = self._synonym_index()
+        parents = self._parent_index(allowed)
         allowed_counts = self._allowed_counts(allowed)
+        self_classes = self._self_classes() if self_intent else set()
+
+        if not self_intent:
+            claims = self._retarget_relative_clauses(
+                claims, allowed_by_key, synonyms, parents
+            )
 
         violations: list[str] = []
         messages: list[str] = []
         negation_found = False
 
         for claim in claims:
+            subject = _normalize_text(claim.subject.lemma)
+            if self_intent:
+                # В рассказе о себе проверяем только подмену своей
+                # сущности. Свойства, умения и биография — самоописание,
+                # а не факт о мире (M43).
+                if (
+                    claim.relation is not RelationType.IS_A
+                    or subject != _SELF_LEMMA
+                ):
+                    continue
+                if self._self_is_a_allowed(
+                    claim,
+                    allowed_by_key,
+                    synonyms,
+                    self_classes,
+                ):
+                    continue
+                key = self._fact_key(claim)
+                violations.append(
+                    f"{REASON_HALLUCINATION}:{' '.join(key)}"
+                )
+                messages.append(
+                    "Подмена себя: «"
+                    f"{self._describe(claim)}"
+                    "» не соответствует графу."
+                )
+                continue
             if self._is_empathy_claim(claim, allowed):
                 continue
             matches = self._matching_allowed(
-                claim, allowed_by_key, synonyms
+                claim, allowed_by_key, synonyms, parents
             )
             if not matches:
                 # M41: отрицание того, чего в графе нет, — не выдумка.
@@ -499,7 +810,12 @@ class Verifier:
         )
 
     def verify(
-        self, llm_text: str, allowed_facts: Iterable[Statement] | None = None
+        self,
+        llm_text: str,
+        allowed_facts: Iterable[Statement] | None = None,
+        *,
+        intent: str | None = None,
+        focus: str | None = None,
     ) -> VerificationResult:
         """Полная проверка: Safety → язык → факты."""
         safety = self._safety_result(llm_text)
@@ -508,10 +824,25 @@ class Verifier:
         language = self._language_result(llm_text)
         if language is not None:
             return language
-        return self.verify_facts(llm_text, allowed_facts or ())
+        return self.verify_facts(
+            llm_text,
+            allowed_facts or (),
+            intent=intent,
+            focus=focus,
+        )
 
     def generate_and_verify(
-        self, llm_text: str, allowed_facts: Iterable[Statement] | None = None
+        self,
+        llm_text: str,
+        allowed_facts: Iterable[Statement] | None = None,
+        *,
+        intent: str | None = None,
+        focus: str | None = None,
     ) -> VerificationResult:
         """Проверяет «ответ LLM» по тому же контракту."""
-        return self.verify(llm_text, allowed_facts)
+        return self.verify(
+            llm_text,
+            allowed_facts,
+            intent=intent,
+            focus=focus,
+        )

@@ -288,6 +288,50 @@ _DEFINITION_CONTINUATION_RE = re.compile(
     re.IGNORECASE,
 )
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
+# M43: слова-заполнители не несут факта. Раньше «прям» попадало в
+# unknown_words, и Гриша отвечал «не знаю, что такое прям».
+_FILLER_WORDS = frozenset(
+    {
+        "прям",
+        "просто",
+        "реально",
+        "вообще",
+        "типа",
+        "вот",
+        "ну",
+        "вощем",
+        "воощем",
+        "чё",
+        "че",
+    }
+)
+# M43: повтор подряд («о себе о себе») — оговорка, а не два факта.
+_REPEAT_RE = re.compile(
+    r"(?i)\b([А-Яа-яЁёA-Za-z]+(?:\s+[А-Яа-яЁёA-Za-z]+)?)(?:\s+\1\b)+"
+)
+# M43: «Прям о себе рассказать?» — вводный заполнитель в начале, не тема.
+_LEADING_FILLER_RE = re.compile(
+    r"(?i)^\s*(?:(?:а|ну|вот|прям|просто|реально|вообще|типа|вощем|"
+    r"воощем|чё|че)\b[\s,]*)+"
+)
+# M43: «как X, так и Y» — перечисление, а не свойство X у Y.
+_CONJ_FLIP_RE = re.compile(
+    r"\bкак\s+[^,;.!?…]+,\s*так\s+и\s+[^,;.!?…]+",
+    re.IGNORECASE,
+)
+
+
+def _strip_repeated_phrases(text: str) -> str:
+    previous = None
+    while previous != text:
+        previous = text
+        text = _REPEAT_RE.sub(r"\1", text)
+    return text
+
+
+def _strip_leading_fillers(text: str) -> str:
+    cleaned = _LEADING_FILLER_RE.sub("", text, count=1).strip()
+    return cleaned or text
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 # «…, который передаёт знания» — придаточное определительное (M24).
 # Разбираем его как отдельное предложение, подставив антецедент.
@@ -797,6 +841,9 @@ class PerceptionParser:
         raw = " ".join(text.replace("\u00a0", " ").split())
         if not raw:
             return ParseResult(text=text, markers=Markers(speech_act=SpeechAct.UNKNOWN))
+        raw = _strip_repeated_phrases(raw)
+        raw = _strip_leading_fillers(raw)
+        raw = _CONJ_FLIP_RE.sub(" ", raw)
 
         unknown_words = self._collect_unknown_words(raw)
 
@@ -1324,6 +1371,8 @@ class PerceptionParser:
         seen: set[str] = set()
         for word in _WORD_RE.findall(text):
             if len(word) < 2:
+                continue
+            if word.casefold() in _FILLER_WORDS:
                 continue
             if self.morph.word_is_known(word):
                 continue

@@ -235,7 +235,7 @@ class Dialogue:
         return node
 
     def _seed_self_model(self, self_node: Node) -> None:
-        """Базовые факты о себе: кто я и что умею (M21).
+        """Базовые факты о себе: кто я и что умею (M21/M43).
 
         Сид идемпотентен: повторный ``Dialogue`` на том же графе не
         создаёт дублей. Целевые узлы — глобальные, без владельца.
@@ -243,13 +243,43 @@ class Dialogue:
         seed = (
             ("сущность", NodeType.CONCEPT, RelationType.IS_A, "NOUN"),
             (
+                "ии-собеседник",
+                NodeType.CONCEPT,
+                RelationType.IS_A,
+                "NOUN",
+            ),
+            (
                 "разговорчивый",
                 NodeType.PROPERTY,
                 RelationType.HAS_PROPERTY,
                 "ADJ",
             ),
             (
+                "дружелюбный",
+                NodeType.PROPERTY,
+                RelationType.HAS_PROPERTY,
+                "ADJ",
+            ),
+            (
+                "русскоязычный",
+                NodeType.PROPERTY,
+                RelationType.HAS_PROPERTY,
+                "ADJ",
+            ),
+            (
                 "запоминать факты",
+                NodeType.CONCEPT,
+                RelationType.CAN,
+                "INFN",
+            ),
+            (
+                "отвечать по графу",
+                NodeType.CONCEPT,
+                RelationType.CAN,
+                "INFN",
+            ),
+            (
+                "искать причины",
                 NodeType.CONCEPT,
                 RelationType.CAN,
                 "INFN",
@@ -863,8 +893,20 @@ class Dialogue:
         if not llm_text:
             return generated
 
+        focus = next(
+            (
+                mention.lemma
+                for mention in parse.nodes
+                if mention.node_type is NodeType.CONCEPT
+                and mention.lemma not in {SELF_LEMMA, USER_LEMMA}
+            ),
+            None,
+        )
         verification = self.verifier.verify(
-            llm_text, allowed_facts=allowed
+            llm_text,
+            allowed_facts=allowed,
+            intent=generated.intent.value,
+            focus=focus,
         )
         self.last_llm_verification = verification
         self._trace(
@@ -893,7 +935,10 @@ class Dialogue:
             if retry_text:
                 llm_text = retry_text
                 verification = self.verifier.verify(
-                    llm_text, allowed_facts=allowed
+                    llm_text,
+                    allowed_facts=allowed,
+                    intent=generated.intent.value,
+                    focus=focus,
                 )
                 self.last_llm_verification = verification
                 self._trace(

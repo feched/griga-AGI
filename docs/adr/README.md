@@ -19,6 +19,7 @@
 | ADR-015 | Scope v0.1                                      | accepted           | [`0015-scope-v0.1.md`](0015-scope-v0.1.md)               |
 | ADR-041 | Язык — параметр сессии                          | accepted           | [`0041-language-as-parameter.md`](0041-language-as-parameter.md) |
 | ADR-042 | Две локальные модели: Saiga + Qwen              | accepted           | [`0042-model-router.md`](0042-model-router.md)           |
+| ADR-043 | Умный Верификатор: self-модель и кореференция   | accepted           | [`0043-smart-verifier.md`](0043-smart-verifier.md)       |
 
 ## Ближайшие недостающие решения для v0.1
 

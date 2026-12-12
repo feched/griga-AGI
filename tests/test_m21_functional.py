@@ -102,12 +102,17 @@ def test_dialogue_seeds_self_model(graph, parser):
     assert self_node.name == "Гриша"
     assert out_relations(graph, self_node) == {
         (RelationType.IS_A, "сущность"),
+        (RelationType.IS_A, "ии-собеседник"),
         (RelationType.HAS_PROPERTY, "разговорчивый"),
+        (RelationType.HAS_PROPERTY, "дружелюбный"),
+        (RelationType.HAS_PROPERTY, "русскоязычный"),
         (RelationType.CAN, "запоминать факты"),
+        (RelationType.CAN, "отвечать по графу"),
+        (RelationType.CAN, "искать причины"),
         (RelationType.CANNOT, "писать код"),
         (RelationType.CANNOT, "ходить"),
     }
-    assert len(seed_edges(graph)) == 5
+    assert len(seed_edges(graph)) == 10
 
 
 def test_self_model_seed_is_idempotent(graph, parser):
@@ -120,7 +125,7 @@ def test_self_model_seed_is_idempotent(graph, parser):
         if node.node_type is NodeType.SELF
     ]
     assert len(self_nodes) == 1
-    assert len(seed_edges(graph)) == 5
+    assert len(seed_edges(graph)) == 10
 
 
 # --- 2. вопросы о возможностях ----------------------------------------
