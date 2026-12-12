@@ -222,5 +222,8 @@ def test_config_has_llm_section():
     cfg = load_config()
 
     assert cfg.llm.use_llm_stylist is False
-    assert cfg.llm.model == "qwen2.5:7b"
+    # M42: по умолчанию роутер поднимает Saiga + Qwen (ADR-042).
+    assert cfg.llm.model == "ilyagusev/saiga_llama3:latest"
+    assert cfg.llm.reasoning_model == "qwen2.5:7b"
+    assert cfg.llm.router is True
     assert cfg.llm.timeout > 0

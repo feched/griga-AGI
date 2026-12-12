@@ -171,6 +171,8 @@ class Dialogue:
                     model_name=self.config.llm.model,
                     url=self.config.llm.url,
                     timeout=self.config.llm.timeout,
+                    reasoning_model=self.config.llm.reasoning_model,
+                    router=self.config.llm.router,
                 )
             if self.verifier is None:
                 self.verifier = Verifier(
@@ -844,9 +846,19 @@ class Dialogue:
                 unknown_words=unknown_words,
                 language=self.language,
                 retry_note=note,
+                intent_name=generated.intent.value,
             )
 
         llm_text = ask()
+        self._trace(
+            "LLM_MODEL",
+            {
+                "model": getattr(
+                    self.stylist, "last_model_name", self.config.llm.model
+                ),
+                "intent": generated.intent.value,
+            },
+        )
         self._trace("LLM_RAW_OUTPUT", llm_text)
         if not llm_text:
             return generated

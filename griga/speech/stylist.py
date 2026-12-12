@@ -17,15 +17,42 @@ import requests
 from griga.speech.language import DEFAULT_LANGUAGE, language_name
 
 
-DEFAULT_MODEL = "qwen2.5:7b"
+DEFAULT_MODEL = "ilyagusev/saiga_llama3:latest"
+DEFAULT_REASONING_MODEL = "qwen2.5:7b"
 DEFAULT_URL = "http://localhost:11434"
-DEFAULT_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 60.0
+
+# M42: интенты, где важнее скорость рассуждения, чем живой стиль.
+# «Почему происходит извержение?» Qwen 2.5 отвечает за ~0.8 s и не хуже
+# Saiga по фактам; остальные реплики выигрывает Saiga (эмпатия, факты).
+REASONING_INTENTS = frozenset({"answer_why"})
 
 logger = logging.getLogger(__name__)
 
 
+def normalize_intent(intent: str | None) -> str:
+    """Чистое имя интента без подсказок-маркеров из промпта.
+
+    ``Dialogue`` передаёт стилисту строку вида ``"answer_why (вопрос)"``;
+    роутеру нужна только первая часть.
+    """
+    if not intent:
+        return ""
+    text = str(intent).strip()
+    for separator in (" (", "(", " —", ","):
+        index = text.find(separator)
+        if index > 0:
+            text = text[:index]
+    return text.strip()
+
+
 class LLMStylist:
-    """Клиент Ollama, который превращает факты в живой ответ."""
+    """Клиент Ollama, который превращает факты в живой ответ.
+
+    M42: стилист умеет держать две модели и выбирать одну по интенту.
+    Роутер включается аргументом ``router`` и не ломает старый контракт:
+    без ``reasoning_model`` модель всегда одна.
+    """
 
     def __init__(
         self,
@@ -33,17 +60,35 @@ class LLMStylist:
         url: str | None = None,
         *,
         timeout: float = DEFAULT_TIMEOUT,
+        reasoning_model: str | None = None,
+        router: bool = True,
     ) -> None:
         self.model_name = (
             model_name
             or os.environ.get("GRIGA_OLLAMA_MODEL")
             or DEFAULT_MODEL
         )
+        self.reasoning_model_name = (
+            reasoning_model
+            or os.environ.get("GRIGA_OLLAMA_REASONING_MODEL")
+            or DEFAULT_REASONING_MODEL
+        )
+        self.router = router
         base_url = (
             url or os.environ.get("GRIGA_OLLAMA_URL") or DEFAULT_URL
         )
         self.url = base_url.rstrip("/")
         self.timeout = timeout
+        # Диагностика: какая модель реально ответила в последний раз.
+        self.last_model_name = self.model_name
+
+    def choose_model(self, intent: str | None = None) -> str:
+        """Возвращает модель под тип реплики (M42)."""
+        if not self.router:
+            return self.model_name
+        if normalize_intent(intent) in REASONING_INTENTS:
+            return self.reasoning_model_name
+        return self.model_name
 
     @property
     def endpoint(self) -> str:
@@ -149,18 +194,43 @@ class LLMStylist:
         *,
         language: str = DEFAULT_LANGUAGE,
         retry_note: str | None = None,
+        intent_name: str | None = None,
     ) -> str | None:
-        """Возвращает текст ответа или ``None``, если Ollama недоступна."""
+        """Возвращает текст ответа или ``None``, если Ollama недоступна.
+
+        M42: модель выбирается по чистому имени интента (``intent_name``),
+        а не по строке подсказки с маркерами. Если выбранная
+        reasoning-модель недоступна, стилист мягко откатывается на
+        основную — диалог не должен падать из-за отсутствия одной модели.
+        """
+        messages = self.build_messages(
+            user_text=user_text,
+            facts=facts,
+            intent=intent,
+            unknown_words=unknown_words,
+            language=language,
+            retry_note=retry_note,
+        )
+        model = self.choose_model(intent_name or intent)
+        text = self._request(model, messages)
+        if text is None and model != self.model_name:
+            logger.warning(
+                "Модель %s недоступна, откатываюсь на %s",
+                model,
+                self.model_name,
+            )
+            model = self.model_name
+            text = self._request(model, messages)
+        self.last_model_name = model
+        return text
+
+    def _request(
+        self, model: str, messages: list[dict[str, str]]
+    ) -> str | None:
+        """Один HTTP-вызов Ollama с выбранной моделью."""
         payload = {
-            "model": self.model_name,
-            "messages": self.build_messages(
-                user_text=user_text,
-                facts=facts,
-                intent=intent,
-                unknown_words=unknown_words,
-                language=language,
-                retry_note=retry_note,
-            ),
+            "model": model,
+            "messages": messages,
             "stream": False,
             "options": {
                 # Ниже температура — меньше фантазий.
@@ -185,7 +255,7 @@ class LLMStylist:
             TypeError,
             ValueError,
         ) as exc:
-            logger.warning("LLM-стилист недоступен: %s", exc)
+            logger.warning("LLM-стилист недоступен (%s): %s", model, exc)
             return None
 
         if not isinstance(content, str):

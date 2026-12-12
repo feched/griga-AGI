@@ -48,9 +48,16 @@ udpipe_model = "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
 # M30: оформление ответа локальной моделью через Ollama.
 # Выключено по умолчанию; включается флагом `--llm-stylist` или здесь.
 use_llm_stylist = false
-model = "qwen2.5:7b"
+# M42 (ADR-042): живой собеседник. Saiga точнее держит факты и эмпатию.
+model = "ilyagusev/saiga_llama3:latest"
+# M42: быстрый ответ на «почему». Qwen 2.5 в ~10 раз быстрее при том же
+# качестве причинного объяснения.
+reasoning_model = "qwen2.5:7b"
+# Выключить, чтобы всегда отвечала только model.
+router = true
 url = "http://localhost:11434"
-timeout = 30.0
+# Saiga — 8B на CPU: «расскажи историю» может занять до ~20 s.
+timeout = 60.0
 
 [safety]
 # ADR-010: пороги аномалий одного хода. Превышение пишется в audit-log.

@@ -64,12 +64,19 @@ class PerceptionConfig:
 
 @dataclass(frozen=True)
 class LLMConfig:
-    """M30: локальный LLM-стилист через Ollama."""
+    """M30: локальный LLM-стилист через Ollama.
+
+    M42: две модели. ``model`` — живой собеседник (Saiga): лучше держит
+    факты и эмпатию. ``reasoning_model`` — быстрый ответ на «почему»
+    (Qwen). ``router`` выключает разделение и оставляет одну модель.
+    """
 
     use_llm_stylist: bool = False
-    model: str = "qwen2.5:7b"
+    model: str = "ilyagusev/saiga_llama3:latest"
+    reasoning_model: str = "qwen2.5:7b"
+    router: bool = True
     url: str = "http://localhost:11434"
-    timeout: float = 30.0
+    timeout: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -182,9 +189,13 @@ def load_config(path: str | Path | None = None) -> Config:
         ),
         llm=LLMConfig(
             use_llm_stylist=bool(llm.get("use_llm_stylist", False)),
-            model=str(llm.get("model", "qwen2.5:7b")),
+            model=str(
+                llm.get("model", "ilyagusev/saiga_llama3:latest")
+            ),
+            reasoning_model=str(llm.get("reasoning_model", "qwen2.5:7b")),
+            router=bool(llm.get("router", True)),
             url=str(llm.get("url", "http://localhost:11434")),
-            timeout=_number(llm, "timeout", 30.0),
+            timeout=_number(llm, "timeout", 60.0),
         ),
     )
     _validate(cfg)
@@ -220,5 +231,9 @@ def _validate(cfg: Config) -> None:
         raise ValueError("llm.timeout must be > 0")
     if not cfg.llm.model.strip():
         raise ValueError("llm.model must be non-empty")
+    if cfg.llm.router and not cfg.llm.reasoning_model.strip():
+        raise ValueError(
+            "llm.reasoning_model must be non-empty when llm.router is on"
+        )
     if not cfg.llm.url.strip():
         raise ValueError("llm.url must be non-empty")
