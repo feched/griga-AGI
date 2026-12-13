@@ -266,6 +266,19 @@ class Generator:
         if decision.intent is Intent.TELL_ABOUT_SELF:
             return self._simple_candidates(Intent.TELL_ABOUT_SELF)
 
+        if decision.intent is Intent.SMALL_TALK:
+            candidates = self._simple_candidates(Intent.SMALL_TALK)
+            if decision.reason in {"short small talk", "knowledge denial"}:
+                # Короткое «понял, спасибо» уместнее приглашения к беседе.
+                ack = [
+                    candidate
+                    for candidate in candidates
+                    if candidate.construction.id == "small_talk_ack"
+                ]
+                if ack:
+                    return ack
+            return candidates
+
         if decision.intent is Intent.ANSWER_IDENTITY:
             return self._identity_candidates(decision)
 

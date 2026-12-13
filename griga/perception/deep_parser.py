@@ -256,6 +256,11 @@ class DeepParser(PerceptionParser):
                 base_statements = self._refine_base_statements(
                     base_statements, extra_statements, tree, components
                 )
+                # M44: «сплю около восьми часов» — число при
+                # существительном теряется в базовом разборе, хотя
+                # Верификатору и ответу «сколько» оно нужно.
+                self._attach_counts(extra_statements, tree)
+                self._attach_counts(base_statements, tree)
 
             # Правила Deep Parser идут первыми: при дедупликации у факта
             # остаётся полное исходное предложение, а не обрывок, который
@@ -1013,9 +1018,45 @@ class DeepParser(PerceptionParser):
             if child.deprel not in {"nummod", "nummod:gov"}:
                 continue
             value = _number_value(child.form)
+            if value is None:
+                # «восьми часов»: pymorphy2 приводит падежную форму к
+                # «восемь», а словарь чисел хранит именительный (M44).
+                value = _number_value(self.morph.normal_form(child.form))
             if value is not None:
                 return value
         return None
+
+    def _attach_counts(
+        self,
+        statements: list[Statement],
+        tree: SyntaxTree | None,
+    ) -> None:
+        """Дописывает ``count`` в факты вида «восемь часов» (M44).
+
+        Базовый разбор сводит «сплю около восьми часов» к ребру
+        ``пользователь --related_to--> час`` без числа. Числительное
+        остаётся дочерним ``nummod`` существительного, поэтому число
+        можно восстановить по дереву, не меняя правило разбора.
+        """
+        if tree is None:
+            return
+        tokens_by_lemma: dict[str, list[SyntaxToken]] = {}
+        for token in tree.tokens:
+            if not token.is_noun:
+                continue
+            lemma = normalize_word(token.lemma or token.form)
+            if lemma:
+                tokens_by_lemma.setdefault(lemma, []).append(token)
+
+        for statement in statements:
+            if statement.metadata.get("count") is not None:
+                continue
+            lemma = normalize_word(statement.object.lemma)
+            for token in tokens_by_lemma.get(lemma, ()):
+                count = self._count_for(token)
+                if count is not None:
+                    statement.metadata["count"] = count
+                    break
 
     def _quantity_relations(
         self,

@@ -1306,6 +1306,38 @@
       "weight": 1.0
     },
     {
+      "id": "small_talk_invite",
+      "intent": "small_talk",
+      "template": "Давай поговорим. О чём хочешь поболтать?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.3
+    },
+    {
+      "id": "small_talk_short",
+      "intent": "small_talk",
+      "template": "Хорошо. Расскажи, как у тебя дела?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "small_talk_open",
+      "intent": "small_talk",
+      "template": "Я слушаю. Что тебе интересно обсудить?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "small_talk_ack",
+      "intent": "small_talk",
+      "template": "Понял, спасибо.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
       "id": "reflect_topic",
       "intent": "reflect_on_dialogue",
       "template": "Мне кажется, мы много говорили про {TOPIC}. Это была интересная беседа.",

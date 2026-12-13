@@ -20,6 +20,7 @@
 | ADR-041 | Язык — параметр сессии                          | accepted           | [`0041-language-as-parameter.md`](0041-language-as-parameter.md) |
 | ADR-042 | Две локальные модели: Saiga + Qwen              | accepted           | [`0042-model-router.md`](0042-model-router.md)           |
 | ADR-043 | Умный Верификатор: self-модель и кореференция   | accepted           | [`0043-smart-verifier.md`](0043-smart-verifier.md)       |
+| ADR-044 | Верификатор, который понимает язык              | accepted           | [`0044-language-aware-verifier.md`](0044-language-aware-verifier.md) |
 
 ## Ближайшие недостающие решения для v0.1
 

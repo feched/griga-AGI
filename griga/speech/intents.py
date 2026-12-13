@@ -87,6 +87,26 @@ _COGNITIVE_REQUEST_RE = re.compile(
 _COGNITIVE_ACTION_LEMMAS = frozenset(
     {"рассказать", "объяснить", "показать", "найти", "рассказ"}
 )
+# M44: «давай поговорим», «давай поболтаем» — приглашение к беседе, а не
+# команда. Раньше императив «давай» уводил такую реплику в отказ.
+_SMALL_TALK_RE = re.compile(
+    r"\bдавай(?:те)?\b[^.!?…]{0,25}?"
+    r"\b(?:поговор\w*|поболта\w*|пообща\w*|побеседу\w*|потрещ\w*)\b",
+    re.IGNORECASE,
+)
+# M44: «Расскажи всё», «Расскажи, что знаешь» — тоже самопрезентация,
+# а не просьба о рассказе про конкретный предмет.
+_SELF_KNOWLEDGE_RE = re.compile(
+    r"\bрасскажи(?:те)?[,\s]+(?:мне\s+)?"
+    r"(?:вс[её](?:[,\s]+что\s+(?:ты\s+)?знаешь)?"
+    r"|что\s+(?:ты\s+)?знаешь|о\s+чем\s+знаешь)"
+    r"(?:\s+(?:о|про)\s+себ[ея])?[.!?…]*$"
+)
+# M44: «Ты пока не знаешь выходной» — не претензия к графу, а болтовня.
+# Не путаем с вопросом «Ты не знаешь, что такое X?»: он остаётся вопросом.
+_KNOWLEDGE_DENIAL_RE = re.compile(
+    r"\bты\s+(?:пока\s+)?не\s+знаешь\b", re.IGNORECASE
+)
 # «Кто я такой?», «Кем я работаю?» — вопросы о личности пользователя (M25).
 _IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
 _IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
@@ -129,6 +149,9 @@ class Intent(str, Enum):
     # ответ цитатой известного факта из графа.
     ANSWER_COUNT = "answer_count"
     ANSWER_CONSEQUENCE = "answer_consequence"
+    # M44: короткая реплика без факта и вопроса, «давай поговорим».
+    # Верификатор в этом режиме проверяет только Safety и язык.
+    SMALL_TALK = "small_talk"
 
 
 @dataclass(frozen=True)
@@ -471,8 +494,23 @@ def is_meta_question(result: ParseResult) -> bool:
 
 
 def is_tell_about_self(result: ParseResult) -> bool:
-    """«Расскажи о себе» — самопрезентация, а не команда (M25)."""
-    return bool(_SELF_DISCLOSURE_RE.search(normalize_word(result.text)))
+    """«Расскажи о себе» / «Расскажи, что знаешь» — самопрезентация (M25/M44)."""
+    text = normalize_word(result.text)
+    return bool(
+        _SELF_DISCLOSURE_RE.search(text)
+        or _SELF_KNOWLEDGE_RE.search(text)
+    )
+
+
+def is_small_talk(result: ParseResult) -> bool:
+    """«Давай поговорим» / «ты не знаешь X» — болтовня, а не команда (M44)."""
+    text = normalize_word(result.text)
+    if _SMALL_TALK_RE.search(text):
+        return True
+    return (
+        not result.markers.is_question
+        and bool(_KNOWLEDGE_DENIAL_RE.search(text))
+    )
 
 
 def is_cognitive_request(result: ParseResult) -> bool:
@@ -814,7 +852,17 @@ def count_target(
     ``count``: Fallback честно скажет «не знаю сколько», а не «кратер
     ест у вулкана».
     """
-    mentions = {normalize_word(item.lemma) for item in result.nodes}
+    concepts = [
+        normalize_word(item.lemma)
+        for item in result.nodes
+        if item.node_type is NodeType.CONCEPT
+        and normalize_word(item.lemma) not in {USER_LEMMA, SELF_LEMMA}
+    ]
+    mentions = set(concepts)
+    # «Сколько X у Y?»: второй концепт — владелец. Если владелец назван,
+    # старое ребро о другом владельце («у вулкана есть кратер») не ответ.
+    owner_candidates = set(concepts[1:])
+
     best: tuple[
         int, int, float, Node, Node, str | None, str | None
     ] | None = None
@@ -832,34 +880,40 @@ def count_target(
         source_name = normalize_word(source.name)
         target_name = normalize_word(target.name)
 
-        # Владение пишется как деталь → владелец. Если упомянут владелец,
-        # это самый сильный сигнал; упоминание детали — слабее.
-        if target_name in mentions:
-            score, item, owner = 2, source, target
-        elif source_name in mentions:
-            score, item, owner = 1, target, source
-        else:
-            continue
-
-        raw_count = edge.metadata.get("count")
-        count = str(raw_count) if raw_count is not None else None
-        # M41: цитата «У вулкана есть кратер» не отвечает на «сколько».
-        # Цитируем исходную фразу только когда число действительно известно.
-        quote = edge.metadata.get("source") if count is not None else None
-        if not isinstance(quote, str) or not quote.strip():
-            quote = None
-        has_count = 1 if count is not None else 0
-        candidate = (
-            has_count,
-            score,
-            float(edge.weight),
-            item,
-            owner,
-            count,
-            quote,
+        # Ребро владения встречается в двух порядках:
+        # «сердце → осьминог» (деталь → владелец) и
+        # «сон → час» (владелец/процесс → деталь). Пробуем обе стороны.
+        orientations = (
+            (source, source_name, target, target_name),
+            (target, target_name, source, source_name),
         )
-        if best is None or candidate[:3] > best[:3]:
-            best = candidate
+        for item, item_name, owner, owner_name in orientations:
+            if item_name not in mentions:
+                continue
+            # M44: если в вопросе назван владелец («у Луны»), ребро о
+            # другом владельце не подходит, даже если деталь совпала.
+            if owner_candidates and owner_name not in owner_candidates:
+                continue
+            score = 2 if owner_name in mentions else 1
+            raw_count = edge.metadata.get("count")
+            count = str(raw_count) if raw_count is not None else None
+            # M41: цитата «У вулкана есть кратер» не отвечает на «сколько».
+            # Цитируем исходную фразу только когда число известно.
+            quote = edge.metadata.get("source") if count is not None else None
+            if not isinstance(quote, str) or not quote.strip():
+                quote = None
+            has_count = 1 if count is not None else 0
+            candidate = (
+                has_count,
+                score,
+                float(edge.weight),
+                item,
+                owner,
+                count,
+                quote,
+            )
+            if best is None or candidate[:3] > best[:3]:
+                best = candidate
 
     if best is None:
         return None, None, None, None
@@ -1067,6 +1121,17 @@ def choose_intent(
             Intent.TELL_ABOUT_SELF, reason="self disclosure request"
         )
 
+    # M44: «давай поговорим» — приглашение к беседе. Проверяем до
+    # COMMAND: императив «давай» раньше давал отказ «я не выполняю
+    # действия», хотя пользователь просто хочет поговорить.
+    if is_small_talk(result):
+        reason = (
+            "invitation to chat"
+            if _SMALL_TALK_RE.search(normalize_word(result.text))
+            else "knowledge denial"
+        )
+        return IntentDecision(Intent.SMALL_TALK, reason=reason)
+
     # «Расскажи про Солнце», «Объясни, почему небо голубое» — когнитивная
     # просьба. Раньше императив сразу давал отказ «я не выполняю действия»
     # (M39).
@@ -1229,6 +1294,30 @@ def choose_intent(
                         else "count not found"
                     ),
                 )
+            # M44: связи для «сколько» нет. Честный Fallback должен
+            # назвать узел из текущей реплики, а не тему из старой памяти.
+            current = next(
+                (
+                    mention
+                    for mention in result.nodes
+                    if mention.node_type is NodeType.CONCEPT
+                    and mention.lemma not in {USER_LEMMA, SELF_LEMMA}
+                ),
+                None,
+            )
+            current_node = (
+                graph.find_visible_node(
+                    current.lemma, current.node_type, owner_id
+                )
+                if current is not None
+                else None
+            )
+            return IntentDecision(
+                Intent.ADMIT_IGNORANCE,
+                confidence=0.0,
+                topic=current_node,
+                reason="count target not found",
+            )
 
         # «Что будет, если …?» — следствие из связи CAUSES (M40).
         if (
@@ -1535,5 +1624,18 @@ def choose_intent(
             topic=topic,
             reason="non-asserted statement",
         )
+
+    # M44: короткая реплика без факта и вопроса — это болтовня, а не
+    # повод переспрашивать «что ты имеешь в виду?». Неизвестное слово —
+    # не болтовня: его нужно уточнить (M12).
+    if (
+        not markers.is_question
+        and len(result.text.split()) < 5
+        and not any(
+            mention.node_type is NodeType.CONCEPT
+            for mention in result.nodes
+        )
+    ):
+        return IntentDecision(Intent.SMALL_TALK, reason="short small talk")
 
     return IntentDecision(Intent.CLARIFY, topic=topic, reason="no facts")

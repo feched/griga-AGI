@@ -57,6 +57,15 @@ SELF_INTENTS = frozenset(
         "answer_abilities",
     }
 )
+# M44: мягкие режимы. В них Верификатор понимает, что ответ пересказывает
+# известный факт своими словами, а не выдумывает новый мир.
+MODE_DEFINITION = "definition"
+MODE_TELL_STORY = "tell_story"
+MODE_ANSWER_WHY = "answer_why"
+MODE_SMALL_TALK = "small_talk"
+SOFT_MODES = frozenset(
+    {MODE_DEFINITION, MODE_TELL_STORY, MODE_ANSWER_WHY, MODE_SMALL_TALK}
+)
 _SELF_LEMMA = "гриша"
 # Классы, которыми Гриша вправе себя называть. Список — не словарь
 # мира, а страховка для графа без self-узла: подмена на «человека»
@@ -73,6 +82,13 @@ _DEFAULT_SELF_CLASSES = frozenset(
         "собеседник",
         "помощник",
     }
+)
+# M44: в self-ответе блокируем только прямое отождествление «я — X».
+# Иначе косвенное «знаю о нарколепсии» парсер принимал за «Гриша — это
+# нарколепсия» и резал правильный рассказ о себе.
+_SELF_COPULA_RE = re.compile(
+    r"\bя\s+(?:—|–|-|это|являюсь|есть)\s+([А-Яа-яЁёA-Za-z-]+)",
+    re.IGNORECASE,
 )
 
 # Насколько подробно описывать нарушение в сообщении.
@@ -139,6 +155,30 @@ _HYPOTHETICAL_RE = re.compile(
     r"\bесли\s+бы\b|\b(?:мог|могла|могло|могли)\s+бы\b",
     re.IGNORECASE,
 )
+
+# M44: «не для того, чтобы прятаться», «не чтобы прятаться» — отрицание
+# базовой причины. Парсер иногда не строит CAUSES для такой фразы.
+_NEGATED_CAUSE_RE = re.compile(
+    r"\bне\s+(?:для\s+того,?\s+)?чтобы\b"
+    r"|\bне\s+(?:помога\w*|нужн\w*|предназначен\w*)\b",
+    re.IGNORECASE,
+)
+# M44: развёрнутое определение — не подмена понятия. «Сон — это период
+# времени, когда человек отдыхает» длиннее краткой категории и содержит
+# придаточное, поэтому Верификатор не требует точного имени класса.
+_EXPANDED_DEFINITION_RE = re.compile(
+    r"\b(?:котор\w+|когда|при\s+котор\w+|то\s+есть|например)\b"
+    r"|\bэто\s+\w+(?:\s+\w+){2,}",
+    re.IGNORECASE,
+)
+
+
+def _is_expanded_description(text: str) -> bool:
+    """Похоже ли предложение на развёрнутое описание, а не на «X — Y»."""
+    words = _normalize_text(text).split()
+    if len(words) < 8:
+        return False
+    return bool(_EXPANDED_DEFINITION_RE.search(text)) or len(words) >= 12
 
 # «Да, это динозавр!» — ответ местоимением на вопрос о теме. Парсер не
 # создаёт факта, поэтому Верификатор привязывает «это» к теме вопроса.
@@ -313,6 +353,54 @@ class Verifier:
             _normalize_text(statement.object.lemma),
         )
 
+    def _canonical_lemma(self, lemma: str) -> str:
+        """Каноническая лемма для сравнения (M44).
+
+        pymorphy2 иногда выбирает для «мелатонин» разбор «мелатонина».
+        Обе стороны сравнения прогоняются через один и тот же
+        нормализатор, поэтому «мелатонин» и «мелатонина» совпадают.
+        Даты событий и составные глагольные леммы не трогаем.
+        """
+        base = _normalize_text(lemma)
+        if not base:
+            return base
+        if "_" in base or any(char.isdigit() for char in base):
+            return base
+        morph = getattr(self.parser, "morph", None)
+        if morph is None:
+            return base
+        parts: list[str] = []
+        for token in base.split():
+            normalized = morph.normal_form(token)
+            parts.append(_normalize_text(normalized) or token)
+        return " ".join(parts)
+
+    def _canonical_statement(self, statement: Statement) -> Statement:
+        """Копия факта с каноническими леммами субъекта и объекта."""
+        subject = self._canonical_lemma(statement.subject.lemma)
+        obj = self._canonical_lemma(statement.object.lemma)
+        if (
+            subject == statement.subject.lemma
+            and obj == statement.object.lemma
+        ):
+            return statement
+        return replace(
+            statement,
+            subject=replace(statement.subject, lemma=subject),
+            object=replace(statement.object, lemma=obj),
+        )
+
+    @staticmethod
+    def _resolve_mode(intent: str | None, mode: str | None) -> str | None:
+        """Мягкий режим: явный ``mode`` важнее имени интента (M44)."""
+        if mode:
+            return mode.casefold()
+        if intent:
+            key = intent.casefold()
+            if key in SOFT_MODES:
+                return key
+        return None
+
     @staticmethod
     def _describe(statement: Statement) -> str:
         subject = statement.subject.form or statement.subject.lemma
@@ -331,8 +419,8 @@ class Verifier:
             target = self.graph.nodes.get(edge.target_id)
             if source is None or target is None:
                 continue
-            left = _normalize_text(source.name)
-            right = _normalize_text(target.name)
+            left = self._canonical_lemma(source.name)
+            right = self._canonical_lemma(target.name)
             if not left or not right or left == right:
                 continue
             index[left].add(right)
@@ -384,8 +472,8 @@ class Verifier:
                 target = self.graph.nodes.get(edge.target_id)
                 if source is None or target is None:
                     continue
-                parents[_normalize_text(source.name)].add(
-                    _normalize_text(target.name)
+                parents[self._canonical_lemma(source.name)].add(
+                    self._canonical_lemma(target.name)
                 )
         for fact in allowed:
             if (
@@ -393,8 +481,8 @@ class Verifier:
                 or fact.polarity is not Polarity.ASSERTED
             ):
                 continue
-            parents[_normalize_text(fact.subject.lemma)].add(
-                _normalize_text(fact.object.lemma)
+            parents[self._canonical_lemma(fact.subject.lemma)].add(
+                self._canonical_lemma(fact.object.lemma)
             )
         return parents
 
@@ -453,7 +541,9 @@ class Verifier:
 
     def _self_classes(self) -> set[str]:
         """Классы, которыми Гриша может себя называть (M43)."""
-        classes = set(_DEFAULT_SELF_CLASSES)
+        classes = {
+            self._canonical_lemma(item) for item in _DEFAULT_SELF_CLASSES
+        }
         if self.graph is None:
             return classes
         for edge in self.graph.edges.values():
@@ -463,8 +553,10 @@ class Verifier:
             target = self.graph.nodes.get(edge.target_id)
             if source is None or target is None:
                 continue
-            if _normalize_text(source.name) == _SELF_LEMMA:
-                classes.add(_normalize_text(target.name))
+            if self._canonical_lemma(source.name) == self._canonical_lemma(
+                _SELF_LEMMA
+            ):
+                classes.add(self._canonical_lemma(target.name))
         return classes
 
     def _self_is_a_allowed(
@@ -594,7 +686,7 @@ class Verifier:
         self, text: str, focus: str
     ) -> list[Statement]:
         """«Да, это X!» → ``[тема] is_a [X]`` (M43)."""
-        focus_lemma = _normalize_text(focus)
+        focus_lemma = self._canonical_lemma(focus)
         if not focus_lemma:
             return []
         morph = getattr(self.parser, "morph", None)
@@ -608,6 +700,7 @@ class Verifier:
                 normalized = morph.normal_form(word)
                 if normalized:
                     lemma = normalize_word(normalized)
+            lemma = self._canonical_lemma(lemma)
             if not lemma or lemma == focus_lemma:
                 continue
             claims.append(
@@ -630,6 +723,222 @@ class Verifier:
             )
         return claims
 
+    def _is_a_conflict(
+        self,
+        obj: str,
+        known: set[str],
+        parents: dict[str, set[str]],
+        synonyms: dict[str, set[str]],
+    ) -> bool:
+        """Противоречит ли ``is_a`` уже известному классу (M44)."""
+        variants = {obj} | synonyms.get(obj, set())
+        obj_tokens = set(obj.split())
+        for parent in known:
+            parent_variants = {parent} | synonyms.get(parent, set())
+            if variants & parent_variants:
+                return False
+            # «состояние отдыха» не противоречит «состояние».
+            parent_tokens = set(parent.split())
+            if obj_tokens and parent_tokens and (
+                parent_tokens <= obj_tokens or obj_tokens <= parent_tokens
+            ):
+                return False
+            if parent in self._ancestors(obj, parents):
+                return False
+            if obj in self._ancestors(parent, parents):
+                return False
+        return True
+
+    @staticmethod
+    def _violation_result(
+        violations: list[str],
+        messages: list[str],
+        negation_found: bool,
+    ) -> VerificationResult:
+        reason = REASON_NEGATION if negation_found else REASON_HALLUCINATION
+        shown = messages[:_MAX_VIOLATIONS_IN_MESSAGE]
+        if len(messages) > _MAX_VIOLATIONS_IN_MESSAGE:
+            shown.append(f"и ещё {len(messages) - _MAX_VIOLATIONS_IN_MESSAGE}.")
+        return VerificationResult(
+            allowed=False,
+            reason=reason,
+            message=" ".join(shown),
+            violations=tuple(violations),
+        )
+
+    def _soft_claims_result(
+        self,
+        claims: list[Statement],
+        allowed: list[Statement],
+        allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]],
+        mode: str,
+        focus_lemma: str | None,
+        expanded: bool = False,
+    ) -> VerificationResult:
+        """Мягкая сверка определения и рассказа (M44).
+
+        Развёрнутое определение («Мелатонин — это гормон, который
+        регулирует сон») содержит описательные обороты, которых нет в
+        графе. Блокируем только противоречащее понятие и отрицание
+        известного факта; развёрнутые свойства — часть рассказа.
+        """
+        known_is_a: dict[str, set[str]] = defaultdict(set)
+        for subject, parent_set in parents.items():
+            known_is_a[subject] |= parent_set
+        for fact in allowed:
+            if (
+                fact.relation is RelationType.IS_A
+                and fact.polarity is Polarity.ASSERTED
+            ):
+                known_is_a[self._canonical_lemma(fact.subject.lemma)].add(
+                    self._canonical_lemma(fact.object.lemma)
+                )
+
+        violations: list[str] = []
+        messages: list[str] = []
+        negation_found = False
+
+        for claim in claims:
+            if mode == MODE_TELL_STORY and self._is_empathy_claim(
+                claim, allowed
+            ):
+                continue
+            matches = self._matching_allowed(
+                claim, allowed_by_key, synonyms, parents
+            )
+            if matches:
+                if any(match.polarity is claim.polarity for match in matches):
+                    continue
+                key = self._fact_key(claim)
+                if claim.polarity is Polarity.NEGATED:
+                    negation_found = True
+                    violations.append(f"{REASON_NEGATION}:{' '.join(key)}")
+                    messages.append(
+                        "Отрицание «"
+                        f"{self._describe(claim)}"
+                        "» противоречит известному факту."
+                    )
+                else:
+                    violations.append(
+                        f"{REASON_HALLUCINATION}:{' '.join(key)}"
+                    )
+                    messages.append(
+                        "Утверждение «"
+                        f"{self._describe(claim)}"
+                        "» противоречит известному отрицанию."
+                    )
+                continue
+
+            subject = self._canonical_lemma(claim.subject.lemma)
+            if (
+                claim.relation is RelationType.IS_A
+                and claim.polarity is Polarity.ASSERTED
+            ):
+                known = known_is_a.get(subject)
+                if (
+                    known
+                    and (focus_lemma is None or subject == focus_lemma)
+                    and not expanded
+                    and self._is_a_conflict(
+                        self._canonical_lemma(claim.object.lemma),
+                        known,
+                        parents,
+                        synonyms,
+                    )
+                ):
+                    key = self._fact_key(claim)
+                    violations.append(
+                        f"{REASON_HALLUCINATION}:{' '.join(key)}"
+                    )
+                    messages.append(
+                        f"Неразрешённый факт «{self._describe(claim)}»."
+                    )
+                # Иначе это развёрнутое определение, а не подмена.
+                continue
+
+            # Описательные обороты определения/рассказа не сверяем
+            # построчно: граф не обязан знать каждое слово пересказа.
+            continue
+
+        if not violations:
+            return VerificationResult(allowed=True)
+        return self._violation_result(
+            violations, messages, negation_found
+        )
+
+    def _answer_why_result(
+        self,
+        text: str,
+        claims: list[Statement],
+        allowed: list[Statement],
+        allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]],
+    ) -> VerificationResult | None:
+        """Мягкая сверка объяснения «почему» (M44).
+
+        Если в графе есть базовая связь ``CAUSES``, объяснение LLM
+        считается пересказом и не блокируется за синонимы. Но отрицание
+        базовой причины по-прежнему запрещено.
+        """
+        causes = [
+            fact for fact in allowed if fact.relation is RelationType.CAUSES
+        ]
+        if not causes:
+            # M44: без базовой CAUSES объяснение — это общие слова, а не
+            # проверяемый факт. Не блокируем его; Fallback уже выбран
+            # генератором, но LLM может ответить содержательнее.
+            return VerificationResult(allowed=True)
+
+        cause_terms: set[str] = set()
+        for fact in causes:
+            for lemma in (fact.subject.lemma, fact.object.lemma):
+                canonical = self._canonical_lemma(lemma)
+                cause_terms.add(canonical)
+                cause_terms.update(canonical.split("_"))
+
+        normalized = _normalize_text(text)
+        negated_cause = bool(_NEGATED_CAUSE_RE.search(normalized))
+        for claim in claims:
+            if claim.polarity is not Polarity.NEGATED:
+                continue
+            subject = self._canonical_lemma(claim.subject.lemma)
+            obj = self._canonical_lemma(claim.object.lemma)
+            matches = self._matching_allowed(
+                claim, allowed_by_key, synonyms, parents
+            )
+            causes_match = (
+                claim.relation is RelationType.CAUSES and bool(matches)
+            )
+            if causes_match or obj in cause_terms or subject in cause_terms:
+                key = self._fact_key(claim)
+                return VerificationResult(
+                    allowed=False,
+                    reason=REASON_NEGATION,
+                    message=(
+                        "Отрицание «"
+                        f"{self._describe(claim)}"
+                        "» противоречит известной причине."
+                    ),
+                    violations=(f"{REASON_NEGATION}:{' '.join(key)}",),
+                )
+
+        # «Не для того, чтобы прятаться» парсер иногда теряет CAUSES
+        # целиком. Проверяем отрицательную конструкцию по тексту, но
+        # только когда рядом действительно звучит известная причина.
+        if negated_cause and any(
+            term and term in normalized for term in cause_terms
+        ):
+            return VerificationResult(
+                allowed=False,
+                reason=REASON_NEGATION,
+                message="Отрицание известной причины.",
+                violations=(f"{REASON_NEGATION}:causes",),
+            )
+        return VerificationResult(allowed=True)
+
     def verify_facts(
         self,
         llm_text: str,
@@ -637,6 +946,7 @@ class Verifier:
         *,
         intent: str | None = None,
         focus: str | None = None,
+        mode: str | None = None,
     ) -> VerificationResult:
         """Сверяет тройки из ответа LLM с разрешёнными фактами графа.
 
@@ -645,10 +955,27 @@ class Verifier:
         а не факт о мире: проверяется только подмена ``is_a`` (M43).
         Числа сверяются как часть факта: «сердце — три» не равно
         «сердце — четыре».
+
+        M44: ``small_talk`` не проверяет факты вовсе, ``definition`` и
+        ``tell_story`` разрешают развёрнутые описания, ``answer_why``
+        опирается на базовую связь ``CAUSES``.
         """
         text = strip_fillers(llm_text)
         text = strip_conj_flip(text)
         self_intent = self._is_self_intent(intent)
+        direct_self_classes = (
+            {
+                self._canonical_lemma(normalize_word(match.group(1)))
+                for match in _SELF_COPULA_RE.finditer(text)
+            }
+            if self_intent
+            else set()
+        )
+        direct_self_classes.add("человек")
+        soft_mode = self._resolve_mode(intent, mode)
+        if soft_mode == MODE_SMALL_TALK:
+            # Болтовня не утверждает факт о мире (M44).
+            return VerificationResult(allowed=True)
         if self_intent:
             text = rewrite_self_pronouns(text)
         text = strip_repeats(text)
@@ -657,19 +984,24 @@ class Verifier:
             return VerificationResult(allowed=True)
         parsed = self.parser.parse(text)
         claims = [
-            statement
+            self._canonical_statement(statement)
             for statement in parsed.statements
             if not statement.is_question
         ]
-        if focus and not self_intent:
-            focus_lemma = _normalize_text(focus)
+        focus_lemma = self._canonical_lemma(focus) if focus else None
+        if focus_lemma and not self_intent:
             if not any(
-                _normalize_text(claim.subject.lemma) == focus_lemma
+                self._canonical_lemma(claim.subject.lemma) == focus_lemma
                 for claim in claims
             ):
-                claims.extend(self._demonstrative_claims(text, focus))
+                claims.extend(
+                    self._canonical_statement(statement)
+                    for statement in self._demonstrative_claims(text, focus)
+                )
 
-        allowed = list(allowed_facts)
+        allowed = [
+            self._canonical_statement(fact) for fact in allowed_facts
+        ]
         allowed_by_key: dict[
             tuple[str, str, str], list[Statement]
         ] = defaultdict(list)
@@ -685,6 +1017,28 @@ class Verifier:
                 claims, allowed_by_key, synonyms, parents
             )
 
+        if not self_intent and soft_mode in {
+            MODE_DEFINITION,
+            MODE_TELL_STORY,
+        }:
+            return self._soft_claims_result(
+                claims,
+                allowed,
+                allowed_by_key,
+                synonyms,
+                parents,
+                soft_mode,
+                focus_lemma,
+                expanded=_is_expanded_description(text),
+            )
+
+        if not self_intent and soft_mode == MODE_ANSWER_WHY:
+            why_result = self._answer_why_result(
+                text, claims, allowed, allowed_by_key, synonyms, parents
+            )
+            if why_result is not None:
+                return why_result
+
         violations: list[str] = []
         messages: list[str] = []
         negation_found = False
@@ -699,6 +1053,14 @@ class Verifier:
                     claim.relation is not RelationType.IS_A
                     or subject != _SELF_LEMMA
                 ):
+                    continue
+                obj_lemma = self._canonical_lemma(claim.object.lemma)
+                if (
+                    direct_self_classes
+                    and obj_lemma not in direct_self_classes
+                ):
+                    # Косвенное упоминание («знаю о нарколепсии») — не
+                    # отождествление себя с классом (M44).
                     continue
                 if self._self_is_a_allowed(
                     claim,
@@ -757,6 +1119,7 @@ class Verifier:
                 )
 
         for part, count in self._numeric_claims(text):
+            part = self._canonical_lemma(part)
             known = allowed_counts.get(part)
             if not known or count in known:
                 continue
@@ -769,15 +1132,8 @@ class Verifier:
         if not violations:
             return VerificationResult(allowed=True)
 
-        reason = REASON_NEGATION if negation_found else REASON_HALLUCINATION
-        shown = messages[:_MAX_VIOLATIONS_IN_MESSAGE]
-        if len(messages) > _MAX_VIOLATIONS_IN_MESSAGE:
-            shown.append(f"и ещё {len(messages) - _MAX_VIOLATIONS_IN_MESSAGE}.")
-        return VerificationResult(
-            allowed=False,
-            reason=reason,
-            message=" ".join(shown),
-            violations=tuple(violations),
+        return self._violation_result(
+            violations, messages, negation_found
         )
 
     # --- общий вход -----------------------------------------------------
@@ -816,6 +1172,7 @@ class Verifier:
         *,
         intent: str | None = None,
         focus: str | None = None,
+        mode: str | None = None,
     ) -> VerificationResult:
         """Полная проверка: Safety → язык → факты."""
         safety = self._safety_result(llm_text)
@@ -829,6 +1186,7 @@ class Verifier:
             allowed_facts or (),
             intent=intent,
             focus=focus,
+            mode=mode,
         )
 
     def generate_and_verify(
@@ -838,6 +1196,7 @@ class Verifier:
         *,
         intent: str | None = None,
         focus: str | None = None,
+        mode: str | None = None,
     ) -> VerificationResult:
         """Проверяет «ответ LLM» по тому же контракту."""
         return self.verify(
@@ -845,4 +1204,5 @@ class Verifier:
             allowed_facts,
             intent=intent,
             focus=focus,
+            mode=mode,
         )

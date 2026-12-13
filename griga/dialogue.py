@@ -51,7 +51,11 @@ from griga.speech.generator import (
     Generator,
     TurnContext,
 )
-from griga.speech.intents import Intent, describe_markers
+from griga.speech.intents import (
+    Intent,
+    describe_markers,
+    is_definition_question,
+)
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
     language_name,
@@ -769,6 +773,57 @@ class Dialogue:
         note = describe_markers(parse.markers)
         return f"{intent} ({note})" if note else intent
 
+    def _soft_mode(
+        self, generated: GeneratedResponse, parse: ParseResult
+    ) -> str | None:
+        """Мягкий режим Верификатора для текущего ответа (M44).
+
+        Определение не имеет отдельного интента (ответ идёт как
+        «ответить_прямо»), поэтому режим определяется по вопросу.
+        """
+        definition_like = parse.markers.definition or is_definition_question(
+            parse
+        )
+        # «Сон — болезнь?» — категориальный вопрос. Ответ «сон — это
+        # состояние, а не болезнь» содержит развёрнутое описание, поэтому
+        # проверяем его мягко, как определение (M44).
+        if not definition_like and any(
+            statement.is_question
+            and statement.relation is RelationType.IS_A
+            for statement in parse.statements
+        ):
+            definition_like = True
+        if definition_like:
+            return "definition"
+        if generated.intent is Intent.TELL_STORY:
+            return "tell_story"
+        if generated.intent is Intent.ANSWER_WHY:
+            return "answer_why"
+        if generated.intent is Intent.SMALL_TALK:
+            return "small_talk"
+        # «Нарколепсия?» — короткий вопрос об известном узле. Символьный
+        # ответ уже точен, а LLM лишь разворачивает его, поэтому мягкая
+        # проверка не даёт описанию превратиться в ложный блок (M44).
+        if (
+            generated.intent is Intent.ANSWER_DIRECTLY
+            and parse.markers.is_question
+            and len(parse.concepts()) <= 1
+        ):
+            return "definition"
+        # «Что делает кофеин?», «Что будет, если не спит?» — открытый
+        # вопрос о знакомом узле. Ответ описывает связи, а не пересказывает
+        # одну тройку, поэтому проверяем его мягко, как рассказ (M44).
+        if (
+            parse.markers.is_question
+            and parse.markers.question_word == "что"
+            and any(
+                mention.node_type is NodeType.CONCEPT
+                for mention in parse.nodes
+            )
+        ):
+            return "tell_story"
+        return None
+
     def _unknown_words_for_prompt(self, parse: ParseResult) -> list[str]:
         """Слова, которых нет ни в словаре, ни в графе.
 
@@ -907,6 +962,7 @@ class Dialogue:
             allowed_facts=allowed,
             intent=generated.intent.value,
             focus=focus,
+            mode=self._soft_mode(generated, parse),
         )
         self.last_llm_verification = verification
         self._trace(
@@ -939,6 +995,7 @@ class Dialogue:
                     allowed_facts=allowed,
                     intent=generated.intent.value,
                     focus=focus,
+                    mode=self._soft_mode(generated, parse),
                 )
                 self.last_llm_verification = verification
                 self._trace(
