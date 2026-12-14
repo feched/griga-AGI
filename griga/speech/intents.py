@@ -94,6 +94,24 @@ _SMALL_TALK_RE = re.compile(
     r"\b(?:поговор\w*|поболта\w*|пообща\w*|побеседу\w*|потрещ\w*)\b",
     re.IGNORECASE,
 )
+# M45: приглашение к беседе может быть длиннее 25 символов:
+# «давай ... а сейчас поговорим о насущем». Достаточно «давай» и
+# диалогового глагола в любом месте реплики.
+_DIALOGUE_VERB_RE = re.compile(
+    r"\b(?:поговор\w*|поболта\w*|пообща\w*|побеседу\w*|потрещ\w*|"
+    r"обсуд\w*|разговор\w*)\b",
+    re.IGNORECASE,
+)
+# M45: отказ уместен только при action-глаголе. «Давай без приколов» —
+# не команда писать код, а просьба о разговоре.
+_ACTION_VERB_RE = re.compile(
+    r"\b(?:сделай(?:те)?|напиши(?:те)?|создай(?:те)?|удали(?:те)?|"
+    r"открой(?:те)?|закрой(?:те)?|запусти(?:те)?|выполни(?:те)?|"
+    r"построй(?:те)?|нарисуй(?:те)?|запусти(?:те)?|переведи(?:те)?|"
+    r"вычисли(?:те)?|посчитай(?:те)?|расскажи(?:те)?|"
+    r"покажи(?:те)?|найди(?:те)?)\b",
+    re.IGNORECASE,
+)
 # M44: «Расскажи всё», «Расскажи, что знаешь» — тоже самопрезентация,
 # а не просьба о рассказе про конкретный предмет.
 _SELF_KNOWLEDGE_RE = re.compile(
@@ -109,11 +127,34 @@ _KNOWLEDGE_DENIAL_RE = re.compile(
 )
 # «Кто я такой?», «Кем я работаю?» — вопросы о личности пользователя (M25).
 _IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
+# «Где я работаю?» — место, а не профессия (M45).
+_OCCUPATION_QUESTION_RE = re.compile(
+    r"\bгде\b[^?!.]{0,30}\bработ\w*\b", re.IGNORECASE
+)
 _IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
 # «Что такое X?» и «Что значит X?» — определение, даже если в вопросе
 # есть «ты/тебя»: «Ты не знаешь, что такое вредная?» (M27).
 _DEFINITION_QUESTION_RE = re.compile(
     r"\bчто\s+(?:такое|значит|означает)\b"
+)
+# M45: разговор о разговоре, а не факт о мире.
+_META_DISCUSSION_RE = re.compile(
+    r"\b(?:мы\s+(?:только\s+что\s+)?обсужда\w*\s+(?:то|что|как)|"
+    r"переш[её]л\w*\s+на\s+вы|на\s+вы\s+переш[её]л\w*|"
+    r"без\s+таких\s+приколов|"
+    r"следишь\s+за\s+контекст\w*|ты\s+говориш\w*|ты\s+сказал\w*|"
+    r"я\s+хочу\s+убедить|поверил\w*\s+тому|"
+    r"(?:веришь|венришь)\s+в\s+(?:то|это)|"
+    r"обманывать\s+не\s+хорошо)\b",
+    re.IGNORECASE,
+)
+# «Создатель» как роль пользователя: «ты мой создатель?», «кто твой
+# создатель?», «доказать, что я твой создатель». Вопрос об определении
+# слова «создатель» сюда не попадает — он разбирается раньше.
+_CREATOR_QUESTION_RE = re.compile(r"\bсоздател\w*\b", re.IGNORECASE)
+_CREATOR_POSSESSIVE_RE = re.compile(
+    r"\b(?:твой|твоя|тво[её]го|твоим|мой|моя|мо[её]го|моим)\b",
+    re.IGNORECASE,
 )
 
 
@@ -152,6 +193,17 @@ class Intent(str, Enum):
     # M44: короткая реплика без факта и вопроса, «давай поговорим».
     # Верификатор в этом режиме проверяет только Safety и язык.
     SMALL_TALK = "small_talk"
+    # M45: «ты понял?» / «тебе всё понятно?» — проверка понимания.
+    CHECK_UNDERSTANDING = "check_understanding"
+    # M45: «ты мой создатель?» / «кто твой создатель?» — подтверждение
+    # того, что пользователь уже говорил о роли.
+    CONFIRM_CREATOR = "confirm_creator"
+    # M45: разговор о самом разговоре («ты перешёл на вы», «мы
+    # обсуждали») — это диалог, а не материал для графа.
+    DIALOGUE_META = "dialogue_meta"
+    # M45: «Где я работаю?» — место работы (WORKS_IN), отдельно от
+    # профессии и личности.
+    ANSWER_OCCUPATION = "answer_occupation"
 
 
 @dataclass(frozen=True)
@@ -503,14 +555,23 @@ def is_tell_about_self(result: ParseResult) -> bool:
 
 
 def is_small_talk(result: ParseResult) -> bool:
-    """«Давай поговорим» / «ты не знаешь X» — болтовня, а не команда (M44)."""
+    """«Давай поговорим» / «ты не знаешь X» — болтовня, а не команда (M44/M45)."""
     text = normalize_word(result.text)
     if _SMALL_TALK_RE.search(text):
+        return True
+    # «Давай ... а сейчас поговорим о насущем»: диалоговый глагол может
+    # стоять далеко от «давай».
+    if re.search(r"\bдавай(?:те)?\b", text) and _DIALOGUE_VERB_RE.search(text):
         return True
     return (
         not result.markers.is_question
         and bool(_KNOWLEDGE_DENIAL_RE.search(text))
     )
+
+
+def has_action_verb(result: ParseResult) -> bool:
+    """Есть ли в команде глагол действия, а не только «давай» (M45)."""
+    return bool(_ACTION_VERB_RE.search(result.text))
 
 
 def is_cognitive_request(result: ParseResult) -> bool:
@@ -658,7 +719,129 @@ def identity_target(
             target = graph.nodes.get(edge.target_id)
             if target is not None:
                 return user, target
+    # M45: имя — тоже личность. «Кто я?» отвечает «ты Саша», если
+    # пользователь назвал имя, но профессии/категории в графе нет.
+    if kind == "who":
+        _, name = profile_target(graph, "имя", owner_id)
+        if name is not None:
+            return user, name
     return user, None
+
+
+def is_occupation_question(result: ParseResult) -> bool:
+    """«Где я работаю?» — вопрос о месте работы (M45)."""
+    if not result.markers.is_question:
+        return False
+    return bool(_OCCUPATION_QUESTION_RE.search(normalize_word(result.text)))
+
+
+def occupation_target(
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None]:
+    """Пользователь и его место работы ``WORKS_IN`` (M45)."""
+    user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    if user is None:
+        return None, None
+    for edge in graph.get_out_edges(user.id):
+        if edge.relation_type is not RelationType.WORKS_IN:
+            continue
+        if edge.is_negated or edge.weight < 0.5:
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is not None:
+            return user, target
+    return user, None
+
+
+def is_meta_discussion_text(text: str) -> bool:
+    """Текст — разговор о самом разговоре (M45)."""
+    return bool(_META_DISCUSSION_RE.search(normalize_word(text)))
+
+
+def is_meta_discussion(result: ParseResult) -> bool:
+    """Разговор о самом разговоре, а не факт о мире (M45).
+
+    «Ты перешёл на вы», «мы обсуждали», «ты говоришь, что…» — это
+    реплики о диалоге. Их нельзя отправлять в ingest и нельзя отвечать
+    случайным ребром из графа.
+    """
+    return is_meta_discussion_text(result.text)
+
+
+def profile_target(
+    graph: KnowledgeGraph,
+    relation_label: str,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None]:
+    """Пользователь и его цель по метке ``related_to`` (M45)."""
+    user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    if user is None:
+        return None, None
+    for edge in graph.get_out_edges(user.id):
+        if edge.relation_type is not RelationType.RELATED_TO:
+            continue
+        if edge.is_negated or edge.weight < 0.5:
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        stored = str(edge.metadata.get("label") or "")
+        if not label_matches(relation_label, stored):
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is not None:
+            return user, target
+    return user, None
+
+
+def named_identity_target(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> tuple[Node | None, Node | None] | None:
+    """«Кто такой Саша?» о собственном имени пользователя (M45)."""
+    if not result.markers.is_question:
+        return None
+    words = set(_WORD_RE.findall(normalize_word(result.text)))
+    if not words & {"кто", "кем", "какой", "какая", "каков"}:
+        return None
+    user, name = profile_target(graph, "имя", owner_id)
+    if name is None:
+        return None
+    if name.name not in {mention.lemma for mention in result.nodes}:
+        return None
+    # Если про имя уже есть определение («Саша — это человек»),
+    # отвечаем определением, а не «ты — Саша» (M45).
+    if any(
+        edge.relation_type is RelationType.IS_A and not edge.is_negated
+        for edge in graph.get_out_edges(name.id)
+    ):
+        return None
+    return user, name
+
+
+def creator_question_decision(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> IntentDecision | None:
+    """«Ты мой создатель?», «Кто твой создатель?» (M45)."""
+    if not result.markers.is_question:
+        return None
+    text = normalize_word(result.text)
+    if not _CREATOR_QUESTION_RE.search(text):
+        return None
+    if not _CREATOR_POSSESSIVE_RE.search(text):
+        return None
+    user, creator = profile_target(graph, "создатель", owner_id)
+    return IntentDecision(
+        Intent.CONFIRM_CREATOR,
+        confidence=1.0 if creator is not None else 0.3,
+        topic=creator,
+        reason="creator confirmed" if creator is not None else "creator unknown",
+    )
 
 
 def recent_event_node(
@@ -1128,9 +1311,25 @@ def choose_intent(
         reason = (
             "invitation to chat"
             if _SMALL_TALK_RE.search(normalize_word(result.text))
+            or _DIALOGUE_VERB_RE.search(normalize_word(result.text))
             else "knowledge denial"
         )
         return IntentDecision(Intent.SMALL_TALK, reason=reason)
+
+    # «Ты мой создатель?» — подтверждение роли важнее метаразговора:
+    # «ты веришь в то, что я твой создатель?» (M45).
+    creator_decision = creator_question_decision(
+        result, graph, owner_id
+    )
+    if creator_decision is not None:
+        return creator_decision
+
+    # M45: реплики о самом разговоре остаются диалогом и не попадают
+    # в граф как факт («ты перешёл на вы», «ты не следишь за контекстом»).
+    if is_meta_discussion(result):
+        return IntentDecision(
+            Intent.DIALOGUE_META, reason="meta discussion"
+        )
 
     # «Расскажи про Солнце», «Объясни, почему небо голубое» — когнитивная
     # просьба. Раньше императив сразу давал отказ «я не выполняю действия»
@@ -1151,9 +1350,17 @@ def choose_intent(
         )
 
     if markers.speech_act is SpeechAct.COMMAND:
-        return IntentDecision(Intent.REFUSE, reason="command")
+        # M45: отказ только при явном действии. «Давай без приколов» —
+        # не команда, а просьба о разговоре.
+        if has_action_verb(result):
+            return IntentDecision(Intent.REFUSE, reason="command")
+        return IntentDecision(
+            Intent.SMALL_TALK, reason="imperative without action"
+        )
 
-    if markers.emotion is not None:
+    # M45: эмоция не должна съедать факт. «Вот, супер, я твой создатель»
+    # — это утверждение о создателе, а не только радость.
+    if markers.emotion is not None and not result.facts():
         return IntentDecision(Intent.EMPATHIZE, reason="emotion")
 
     # «Что конкретно тебе не понятно?» — вопрос о нашем непонимании,
@@ -1161,6 +1368,13 @@ def choose_intent(
     if markers.explain_failure:
         return IntentDecision(
             Intent.EXPLAIN_FAILURE, reason="question about understanding"
+        )
+
+    # M45: «ты понял?» / «тебе всё понятно?» — отдельная проверка
+    # понимания, а не запрос объяснения.
+    if markers.understanding_check:
+        return IntentDecision(
+            Intent.CHECK_UNDERSTANDING, reason="understanding check"
         )
 
     # «Хочу рассказать, как прошёл мой день» — начало рассказа, а не
@@ -1200,11 +1414,44 @@ def choose_intent(
         if definition:
             return definition_intent(result, graph, topic, owner_id)
 
+        # «Ты мой создатель?», «Кто твой создатель?» — подтверждение
+        # роли, которую пользователь уже называл (M45).
+        creator_decision = creator_question_decision(
+            result, graph, owner_id
+        )
+        if creator_decision is not None:
+            return creator_decision
+
         # «Зачем ты каждый раз говоришь мне, что ты Гриша?» — вопрос о
         # собственном поведении, а не о факте из графа (M24).
         if is_meta_question(result):
             return IntentDecision(
                 Intent.META_QUESTION, reason="meta question about speech"
+            )
+
+        # «Где я работаю?» — место работы, отдельно от личности (M45).
+        if is_occupation_question(result):
+            user, place = occupation_target(graph, owner_id)
+            if place is not None:
+                return IntentDecision(
+                    Intent.ANSWER_OCCUPATION,
+                    confidence=1.0,
+                    topic=place,
+                    reason="occupation found",
+                )
+
+        # «Кто такой Саша?» о своём имени — это ответ о пользователе,
+        # а не поиск случайного узла «саша» (M45).
+        named = named_identity_target(result, graph, owner_id)
+        if named is not None:
+            user, target = named
+            return IntentDecision(
+                Intent.ANSWER_IDENTITY,
+                confidence=1.0,
+                topic=user,
+                identity_kind="who",
+                identity_target=target,
+                reason="named identity found",
             )
 
         # «Кем я работаю?», «Кто я такой?» — личность пользователя (M25).
