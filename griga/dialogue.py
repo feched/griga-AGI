@@ -55,6 +55,7 @@ from griga.speech.intents import (
     Intent,
     describe_markers,
     is_definition_question,
+    is_meta_discussion_text,
 )
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
@@ -214,6 +215,9 @@ class Dialogue:
         self.turn_index = 0
         self.last_response: str | None = None
         self.last_error: ParseError | None = None
+        # Слова, которые не удалось разобрать в последнем «шумном»
+        # ходе. Нужны для честного «не всё: X и Y не разобрал» (M45).
+        self.last_unknown_words: tuple[str, ...] = ()
         self.history: list[tuple[str, str]] = []
         self.learning_log: list[EdgeChange] = []
         # Контекст для «о чём мы говорили?» (M16).
@@ -510,6 +514,7 @@ class Dialogue:
                     response for _, response in self.history[-5:]
                 ),
                 last_error=self.last_error,
+                last_unknown_words=self.last_unknown_words,
                 recent_events=tuple(self.recent_events),
                 recent_facts=tuple(self.recent_facts),
             ),
@@ -544,6 +549,14 @@ class Dialogue:
             or generated.intent is Intent.ANSWER_SELF
         ):
             self.last_error = None
+
+        # M45: запоминаем неразобранные слова до следующего такого хода.
+        # Вопрос «тебе всё понятно?» должен отвечать по последнему
+        # шумному сообщению, а не по пустой текущей реплике.
+        if parse.unknown_words:
+            self.last_unknown_words = tuple(
+                dict.fromkeys(parse.unknown_words)
+            )
 
         self.history.append((text, generated.text))
         self.last_response = generated.text
@@ -589,6 +602,10 @@ class Dialogue:
         # M41: просьба важнее длины. «Я устал, расскажи про вулканы» —
         # это диалог и эмпатия, а не статья для графа.
         if _REQUEST_MARKERS_RE.search(stripped):
+            return False
+        # M45: разговор о разговоре — не статья для графа, даже если
+        # получился длинным («мы обсуждали, ты сказал, я хочу убедить»).
+        if is_meta_discussion_text(stripped):
             return False
         sentences = [
             part
@@ -676,6 +693,11 @@ class Dialogue:
         self.history.append((text, response))
         self.last_response = response
         self.last_error = None
+        # M45: сохраняем неразобранные слова ingest, чтобы следующий
+        # вопрос «тебе всё понятно?» не отвечал «да» после шумного текста.
+        self.last_unknown_words = tuple(
+            dict.fromkeys(parse.unknown_words)
+        )
         self.turn_index += 1
         self._trace("SYMBOLIC_RESPONSE", response)
         self._trace("FINAL_RESPONSE", response)
