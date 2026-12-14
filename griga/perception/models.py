@@ -164,6 +164,8 @@ class Markers:
     narrative_start: bool = False
     # «Что конкретно тебе не понятно?» — вопрос о непонимании.
     explain_failure: bool = False
+    # «Ты понял?», «Тебе всё понятно?» — проверка понимания (M45).
+    understanding_check: bool = False
     # «Снова — это заново», «Забыть — перестать помнить»: реплика
     # объясняет слово, а не сообщает факт о мире (M14).
     word_definition: bool = False
