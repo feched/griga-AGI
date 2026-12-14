@@ -24,7 +24,12 @@ from pathlib import Path
 
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
-from griga.perception.models import Mention, Polarity, Statement
+from griga.perception.models import (
+    USER_LEMMA,
+    Mention,
+    Polarity,
+    Statement,
+)
 from griga.perception.morphology import normalize_word
 from griga.perception.parser import PerceptionParser
 from griga.speech.language import DEFAULT_LANGUAGE, detect_language
@@ -63,10 +68,52 @@ MODE_DEFINITION = "definition"
 MODE_TELL_STORY = "tell_story"
 MODE_ANSWER_WHY = "answer_why"
 MODE_SMALL_TALK = "small_talk"
+# M45: ответ о самом разговоре — тоже речь, а не факт о мире.
+MODE_DIALOGUE_META = "dialogue_meta"
 SOFT_MODES = frozenset(
-    {MODE_DEFINITION, MODE_TELL_STORY, MODE_ANSWER_WHY, MODE_SMALL_TALK}
+    {
+        MODE_DEFINITION,
+        MODE_TELL_STORY,
+        MODE_ANSWER_WHY,
+        MODE_SMALL_TALK,
+        MODE_DIALOGUE_META,
+    }
 )
 _SELF_LEMMA = "гриша"
+# M45: речевые предикаты — это речевые акты, а не факты о мире.
+# «Понял», «прочитал», «слушаю», «запомнил» не должны блокироваться как
+# галлюцинация: пользователь только что сказал, а Гриша подтвердил.
+_SPEECH_PREDICATE_LEMMAS = frozenset(
+    {
+        "понять",
+        "понимать",
+        "прочитать",
+        "прочитывать",
+        "читать",
+        "слушать",
+        "услышать",
+        "слышать",
+        "запомнить",
+        "запоминать",
+        "узнать",
+        "узнавать",
+        "сказать",
+        "говорить",
+        "ответить",
+        "отвечать",
+        "уточнить",
+        "уточнять",
+        "оперировать",
+        "знать",
+        "записать",
+        "записывать",
+        "верить",
+        "спасибо",
+    }
+)
+# Служебные существительные сводки ingest: «узнал N фактов», «главная
+# тема — X». Это не факты о мире, а отчёт о собственной работе.
+_SUMMARY_NOUNS = frozenset({"факт", "тема", "текст", "слово", "сообщение"})
 # Классы, которыми Гриша вправе себя называть. Список — не словарь
 # мира, а страховка для графа без self-узла: подмена на «человека»
 # должна блокироваться и без сида.
@@ -650,6 +697,40 @@ class Verifier:
         return counts
 
     @staticmethod
+    def _is_meta_speech_claim(claim: Statement) -> bool:
+        """M45: речевой акт или сводка ingest — не факт о мире.
+
+        Проверяем действие события (``понял``/``прочитал``), метку ребра
+        (``прочитать``) и служебные существительные сводки
+        («главная тема», «новых фактов»).
+        """
+        actions = {
+            _lemma_base(str(claim.subject.features.get("action", ""))),
+            _lemma_base(str(claim.object.features.get("action", ""))),
+        }
+        if any(action in _SPEECH_PREDICATE_LEMMAS for action in actions if action):
+            return True
+        if _lemma_base(claim.label) in _SPEECH_PREDICATE_LEMMAS:
+            return True
+        subject = _lemma_base(claim.subject.lemma)
+        obj = _lemma_base(claim.object.lemma)
+        if claim.relation is RelationType.HAS_PROPERTY and subject in _SUMMARY_NOUNS:
+            return True
+        if (
+            claim.relation is RelationType.RELATED_TO
+            and claim.subject.node_type is NodeType.SELF
+            and obj in _SUMMARY_NOUNS
+        ):
+            return True
+        if (
+            claim.relation is RelationType.RELATED_TO
+            and obj in _SUMMARY_NOUNS
+            and _lemma_base(claim.label) in _SPEECH_PREDICATE_LEMMAS
+        ):
+            return True
+        return False
+
+    @staticmethod
     def _is_empathy_claim(
         claim: Statement, allowed_facts: list[Statement]
     ) -> bool:
@@ -973,8 +1054,9 @@ class Verifier:
         )
         direct_self_classes.add("человек")
         soft_mode = self._resolve_mode(intent, mode)
-        if soft_mode == MODE_SMALL_TALK:
-            # Болтовня не утверждает факт о мире (M44).
+        if soft_mode in {MODE_SMALL_TALK, MODE_DIALOGUE_META}:
+            # Болтовня и метаразговор о диалоге не утверждают факт о
+            # мире (M44/M45).
             return VerificationResult(allowed=True)
         if self_intent:
             text = rewrite_self_pronouns(text)
@@ -1081,9 +1163,28 @@ class Verifier:
                 continue
             if self._is_empathy_claim(claim, allowed):
                 continue
+            # M45: «понял / прочитал / слушаю» — речевой акт, а не факт.
+            if self._is_meta_speech_claim(claim):
+                continue
             matches = self._matching_allowed(
                 claim, allowed_by_key, synonyms, parents
             )
+            if not matches and claim.subject.node_type is NodeType.SELF:
+                # В ответе Гриши «ты» — это пользователь, а парсер по
+                # умолчанию читает второе лицо как самого Гришу. Если
+                # пересказ совпадает с фактом о пользователе, это не
+                # галлюцинация (M45).
+                swapped = replace(
+                    claim,
+                    subject=replace(
+                        claim.subject,
+                        lemma=USER_LEMMA,
+                        node_type=NodeType.USER,
+                    ),
+                )
+                matches = self._matching_allowed(
+                    swapped, allowed_by_key, synonyms, parents
+                )
             if not matches:
                 # M41: отрицание того, чего в графе нет, — не выдумка.
                 # «Вулкан — не животное» не требует связи вулкан→животное.
