@@ -195,7 +195,7 @@ _PART_LEMMAS = frozenset(
 
 _DASH_RE = re.compile(r"^(?P<left>.+?)\s+[—–-]\s+(?P<right>.+)$")
 _COPULA_RE = re.compile(
-    r"^(?P<left>[^,;:]+?)\s+(?:—\s+)?"
+    r"^(?P<left>[^,;:]+?)\s*,?\s+(?:—\s+)?"
     r"(?:это|является|называется|значит)\s+(?P<right>[^,;:]+)$",
     re.IGNORECASE,
 )
@@ -288,6 +288,8 @@ _DEFINITION_CONTINUATION_RE = re.compile(
     re.IGNORECASE,
 )
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
+# M45: латинское слово-термин. Латиницу не лемматизируем и не чиним.
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")
 # M43: слова-заполнители не несут факта. Раньше «прям» попадало в
 # unknown_words, и Гриша отвечал «не знаю, что такое прям».
 _FILLER_WORDS = frozenset(
@@ -425,6 +427,48 @@ _FIRST_PERSON_FORMS = frozenset(
     }
 )
 _NAME_VERBS = frozenset({"звать", "называть", "называться"})
+# M45: «я человек» — это класс, «я преподаватель» — профессия, а
+# «я обзор / улей / ночь» — обрывок без глагольной связи.
+_HUMAN_NOUNS = frozenset(
+    {
+        "человек",
+        "люди",
+        "бог",
+        "мужчина",
+        "женщина",
+        "ребенок",
+        "друг",
+        "врач",
+        "учитель",
+        "преподаватель",
+        "программист",
+        "инженер",
+        "студент",
+        "ученик",
+        "создатель",
+        "автор",
+        "творец",
+        "пользователь",
+        "собеседник",
+        "помощник",
+        "ассистент",
+    }
+)
+_HUMAN_SUFFIXES = (
+    "тель",
+    "ник",
+    "ист",
+    "ец",
+    "чик",
+    "щик",
+    "ент",
+    "ант",
+    "олог",
+    "вед",
+)
+_ROLE_NOUNS = frozenset(
+    {"создатель", "бог", "автор", "творец", "владелец", "хозяин"}
+)
 
 # Притяжательные формы первого лица: «Ульяна моя девушка» (M26).
 _FIRST_PERSON_POSSESSIVES = frozenset(
@@ -533,6 +577,23 @@ _DISCOURSE_MARKER_RE = re.compile(
 )
 
 _PROPERTY_POS = frozenset({"ADJF", "ADJS", "COMP", "PRTF", "PRTS"})
+# M45: оценочные предикаты о пользователе («мне сложно», «мне скучно») —
+# это состояние разговора, а не свойство, которое стоит записывать в граф.
+_EVALUATIVE_PROPERTIES = frozenset(
+    {
+        "сложно",
+        "сложный",
+        "просто",
+        "интересно",
+        "нормально",
+        "хорошо",
+        "плохо",
+        "скучно",
+        "грустно",
+        "весело",
+        "конкретный",
+    }
+)
 
 # Части речи, которые могут быть синонимами: наречия и прилагательные.
 # «Снова — это заново» — synonym_of, а не is_a (M14).
@@ -564,6 +625,17 @@ _MODAL_PROPERTY_LEMMAS = {
 # Вопрос о непонимании: «ты/тебе» + «понять/понятно».
 _UNDERSTANDING_LEMMAS = frozenset(
     {"понять", "понимать", "понятный", "понятно"}
+)
+# M45: «что тебе не понятно?» — запрос объяснения, а не проверка.
+_EXPLAIN_FAILURE_RE = re.compile(
+    r"\bчто\b[^.!?…]{0,30}\b(?:не\s*понятно|непонятно|не\s*ясно|неясно|"
+    r"не\s*понял(?:а|и)?|не\s*разобрал(?:а|и)?)\b"
+)
+# «Ты понял?», «Тебе всё понятно?», «Всё ли понятно?» — проверка.
+_UNDERSTANDING_CHECK_RE = re.compile(
+    r"\b(?:ты|вы|тебе|вам)\b[^.!?…]{0,25}"
+    r"\b(?:понял|поняла|поняли|понятно)\b"
+    r"|^\s*(?:вс[её]\s+)?(?:ли\s+)?понятно\b"
 )
 _SECOND_PERSON_FORMS = frozenset(
     {
@@ -1030,6 +1102,48 @@ class PerceptionParser:
                 mentions.append(term)
 
         deduped_statements = self._dedupe_statements(statements)
+        # M45: оценка состояния пользователя не становится свойством.
+        deduped_statements = [
+            statement
+            for statement in deduped_statements
+            if not (
+                statement.relation is RelationType.HAS_PROPERTY
+                and statement.subject.node_type
+                in {NodeType.USER, NodeType.SELF}
+                and statement.object.lemma in _EVALUATIVE_PROPERTIES
+            )
+        ]
+        # «…, в данном случае тебя» — оборот речи, а не факт «человек
+        # создаёт случай». Убираем мусорные рёбра вокруг «случай» (M45).
+        if re.search(r"\bв\s+данном\s+случае\b", normalize_word(normalized)):
+            deduped_statements = [
+                statement
+                for statement in deduped_statements
+                if statement.subject.lemma not in {"случай", "данный"}
+                and statement.object.lemma not in {"случай", "данный"}
+            ]
+        # «…, и это я» может быть отделено сочинительным делением.
+        # Возвращаем связь «пользователь — предмет владения» (M45).
+        if re.search(r"\bэто\s+я\b", normalize_word(normalized)):
+            identity = [
+                self._statement(
+                    self._user_mention(),
+                    RelationType.RELATED_TO,
+                    statement.subject,
+                    statement.subject.lemma,
+                    polarity=Polarity.ASSERTED,
+                    is_question=False,
+                    sentence=normalized,
+                    metadata={"rule": "possession_identity"},
+                )
+                for statement in deduped_statements
+                if statement.metadata.get("rule") == "possession"
+                and statement.object.node_type is NodeType.SELF
+            ]
+            if identity:
+                deduped_statements = self._dedupe_statements(
+                    [*deduped_statements, *identity]
+                )
         (
             events,
             deduped_statements,
@@ -1138,6 +1252,13 @@ class PerceptionParser:
         explain_failure = bool(is_question) and self._is_explain_failure(
             sentences[0] if sentences else text
         )
+        understanding_check = (
+            bool(is_question)
+            and not explain_failure
+            and self._is_understanding_check(
+                sentences[0] if sentences else text
+            )
+        )
         word_definition = any(
             self._is_word_definition(sentence) for sentence in sentences
         )
@@ -1211,6 +1332,7 @@ class PerceptionParser:
             definition=definition,
             narrative_start=narrative_start,
             explain_failure=explain_failure,
+            understanding_check=understanding_check,
             word_definition=word_definition,
             belief=belief,
             summarize_context=summarize_context,
@@ -1312,17 +1434,17 @@ class PerceptionParser:
         return False
 
     def _is_explain_failure(self, sentence: str) -> bool:
-        """«Что тебе не понятно?» — вопрос о непонимании (M12 фаза 5)."""
-        words = _WORD_RE.findall(sentence)
-        has_second_person = any(
-            normalize_word(word) in _SECOND_PERSON_FORMS for word in words
-        )
-        if not has_second_person:
-            return False
-        return any(
-            self.morph.normal_form(word) in _UNDERSTANDING_LEMMAS
-            or normalize_word(word) in _UNDERSTANDING_LEMMAS
-            for word in words
+        """«Что тебе не понятно?» — вопрос о непонимании (M12 фаза 5).
+
+        M45: «Ты понял?» и «Тебе всё понятно?» — не тот же вопрос, а
+        проверка понимания. Их разбирает :meth:`_is_understanding_check`.
+        """
+        return bool(_EXPLAIN_FAILURE_RE.search(normalize_word(sentence)))
+
+    def _is_understanding_check(self, sentence: str) -> bool:
+        """«Ты понял?», «Тебе всё понятно?» — проверка понимания (M45)."""
+        return bool(
+            _UNDERSTANDING_CHECK_RE.search(normalize_word(sentence))
         )
 
     def _is_word_definition(self, sentence: str) -> bool:
@@ -2695,6 +2817,12 @@ class PerceptionParser:
                 tree, sentence, polarity, is_question
             )
         )
+        # «У тебя есть создатель, и это я» — владение и роль (M45).
+        statements.extend(
+            self._possession_statements(
+                tree, sentence, polarity, is_question
+            )
+        )
         # Причину разбираем отдельно: её узел должен получить фразу для
         # ответа «Почему?», а не потеряться среди обычных событий (M20).
         causal = self._causal_tree(tree)
@@ -3038,7 +3166,11 @@ class PerceptionParser:
 
         statements: list[Statement] = []
         for root in tree.tokens:
-            if root.deprel != "root" or not root.is_noun:
+            if not root.is_noun:
+                continue
+            # M45: «…, я твой создатель» после вводного слова даёт
+            # deprel=conj, а не root. Субъект всё равно «я».
+            if root.deprel not in {"root", "conj"}:
                 continue
             if root.upos == "PROPN":
                 continue
@@ -3053,6 +3185,44 @@ class PerceptionParser:
             if profession is None:
                 continue
             user = self._user_mention()
+
+            # «Я саша» — имя, а не профессия (M45).
+            if self.morph.is_name_word(root.form):
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.RELATED_TO,
+                        profession,
+                        USER_NAME_LABEL,
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                    )
+                )
+                continue
+
+            lemma = profession.lemma
+            # «Я — обзор / улей / ночь»: существительное без глагольной
+            # связи не делает пользователя обзором (M45).
+            if lemma not in _HUMAN_NOUNS and not lemma.endswith(
+                _HUMAN_SUFFIXES
+            ):
+                continue
+
+            if lemma in _ROLE_NOUNS:
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.RELATED_TO,
+                        profession,
+                        lemma,
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                    )
+                )
+                continue
+
             statements.append(
                 self._statement(
                     user,
@@ -3087,6 +3257,86 @@ class PerceptionParser:
                 )
                 break
         return statements
+
+    def _possession_statements(
+        self,
+        tree: SyntaxTree,
+        sentence: str,
+        polarity: Polarity,
+        is_question: bool,
+    ) -> list[Statement]:
+        """«У тебя есть создатель», «Марс имеет спутников» (M45).
+
+        В чат-режиме DeepParser не участвует, поэтому базовое владение
+        разбираем здесь. Направление — предмет → владелец, как в M33.
+        """
+        if is_question:
+            return []
+        statements: list[Statement] = []
+        for verb in tree.verbs:
+            form = normalize_word(verb.form)
+            lemma = self.morph.normal_form(verb.form)
+            if form not in {"есть", "имеется", "имеются"} and lemma not in {
+                "иметь",
+                "владеть",
+            }:
+                continue
+            item_token = tree.subject_of(verb)
+            if item_token is None or not item_token.is_noun:
+                continue
+            owner: Mention | None = None
+            for child in verb.children:
+                if child.deprel not in {"obl", "nmod"}:
+                    continue
+                if normalize_word(child.preposition or "") != "у":
+                    continue
+                if child.is_noun:
+                    owner = self._mention(child)
+                elif child.is_pronoun:
+                    owner = self._pronoun_owner_mention(child)
+                break
+            if owner is None:
+                continue
+            item = self._mention(item_token)
+            if item is None:
+                continue
+            statements.append(
+                self._statement(
+                    item,
+                    RelationType.RELATED_TO,
+                    owner,
+                    "есть_у" if form in {"есть", "имеется", "имеются"} else lemma,
+                    polarity=polarity,
+                    is_question=False,
+                    sentence=sentence,
+                    metadata={"rule": "possession"},
+                )
+            )
+            if (
+                owner.node_type is NodeType.SELF
+                and re.search(r"\bэто\s+я\b", normalize_word(sentence))
+            ):
+                statements.append(
+                    self._statement(
+                        self._user_mention(),
+                        RelationType.RELATED_TO,
+                        item,
+                        item.lemma,
+                        polarity=polarity,
+                        is_question=False,
+                        sentence=sentence,
+                        metadata={"rule": "possession_identity"},
+                    )
+                )
+        return statements
+
+    def _pronoun_owner_mention(self, token: SyntaxToken) -> Mention | None:
+        form = normalize_word(token.form)
+        if form in {"я", "меня", "мне", "мной"}:
+            return self._user_mention()
+        if form in {"ты", "тебя", "тебе", "тобой"}:
+            return self._self_mention()
+        return None
 
     @staticmethod
     def _has_demonstrative_copula(
@@ -4609,12 +4859,24 @@ class PerceptionParser:
             return self._concept(form, pos, {})
         if pos in _PROPERTY_POS:
             return self._property(form, pos, {})
+        if _LATIN_WORD_RE.fullmatch(form) and len(form) >= 3:
+            # M45: латиница без лемматизации. «Bioshock» — термин, а не
+            # опечатка и не повод искать похожее русское слово.
+            lemma = normalize_word(form)
+            if self._is_node_word(lemma):
+                return Mention(
+                    lemma=lemma,
+                    form=form,
+                    pos="NOUN",
+                    node_type=NodeType.CONCEPT,
+                    features={"latin": "true"},
+                )
         return None
 
     def _concept(
         self, form: str, pos: str, features: dict[str, str]
     ) -> Mention | None:
-        lemma = self.morph.normal_form(form)
+        lemma = self.morph.normal_form(form, pos)
         if not self._is_node_word(lemma):
             return None
         return Mention(
@@ -4628,7 +4890,7 @@ class PerceptionParser:
     def _property(
         self, form: str, pos: str, features: dict[str, str]
     ) -> Mention | None:
-        lemma = self.morph.normal_form(form)
+        lemma = self.morph.normal_form(form, pos)
         if not self._is_node_word(lemma):
             return None
         return Mention(
