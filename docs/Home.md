@@ -4,7 +4,7 @@
 копируется: и человек, и агент редактируют одни и те же Markdown-файлы в
 репозитории. Obsidian только показывает их с графом ссылок.
 
-> Статус проекта: **v0.4.0** (08.12.2026).
+> Статус проекта: **v0.4.5** (14.12.2026).
 
 ## С чего начать
 
@@ -32,6 +32,10 @@
 | [[adr/0014-memory-privacy\|ADR-014 Приватность]] | accepted |
 | [[adr/0015-scope-v0.1\|ADR-015 Scope v0.1]] | accepted |
 | [[adr/0041-language-as-parameter\|ADR-041 Язык сессии]] | accepted |
+| [[adr/0042-model-router\|ADR-042 Две модели: Saiga + Qwen]] | accepted |
+| [[adr/0043-smart-verifier\|ADR-043 Умный Верификатор]] | accepted |
+| [[adr/0044-language-aware-verifier\|ADR-044 Верификатор понимает язык]] | accepted |
+| [[adr/0045-honest-dialogue\|ADR-045 Честный диалог]] | accepted |
 | ADR-011 Лицензия | TBD → [[DEBT#A. Архитектурные решения (ADR)\|DEBT-001]] |
 | ADR-012 Один агент с ролями | TBD → DEBT-002 |
 | ADR-013 Причинность | TBD → DEBT-003 |
