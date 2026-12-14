@@ -112,6 +112,9 @@ class TurnContext:
     turn_index: int = 0
     recent_responses: tuple[str, ...] = ()
     last_error: ParseError | None = None
+    # M45: слова, которые не разобрал последний ingest (для честного
+    # «не всё понял, X и Y не разобрал»).
+    last_unknown_words: tuple[str, ...] = ()
     # События и факты прошлых ходов — для «о чём мы говорили?» (M16).
     recent_events: tuple[EventInfo, ...] = ()
     recent_facts: tuple[Statement, ...] = ()
@@ -282,6 +285,9 @@ class Generator:
         if decision.intent is Intent.ANSWER_IDENTITY:
             return self._identity_candidates(decision)
 
+        if decision.intent is Intent.ANSWER_OCCUPATION:
+            return self._occupation_candidates(decision)
+
         if decision.intent is Intent.CLARIFY_EVENT:
             return self._clarify_event_candidates(decision)
 
@@ -303,6 +309,15 @@ class Generator:
 
         if decision.intent is Intent.EXPLAIN_FAILURE:
             return self._explain_candidates(context)
+
+        if decision.intent is Intent.CHECK_UNDERSTANDING:
+            return self._understanding_candidates(context)
+
+        if decision.intent is Intent.CONFIRM_CREATOR:
+            return self._confirm_creator_candidates(decision)
+
+        if decision.intent is Intent.DIALOGUE_META:
+            return self._simple_candidates(Intent.DIALOGUE_META)
 
         if decision.intent is Intent.ANSWER_SELF:
             return self._simple_candidates(Intent.ANSWER_SELF)
@@ -827,19 +842,35 @@ class Generator:
         target = decision.identity_target
         if target is None:
             return []
-        preferred = (
-            "answer_identity_work"
+        order = (
+            ["answer_identity_work"]
             if decision.identity_kind == "work"
-            else "answer_identity_who"
+            else ["answer_identity_who", "answer_identity_who_alt"]
         )
+        priority = {name: index for index, name in enumerate(order)}
         values = {"X": self._slot_from_node(target)}
-        return [
-            candidate
-            for candidate in self._simple_candidates(
-                Intent.ANSWER_IDENTITY, values=values
-            )
-            if candidate.construction.id == preferred
-        ]
+        return sorted(
+            (
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.ANSWER_IDENTITY, values=values
+                )
+                if candidate.construction.id in priority
+            ),
+            key=lambda item: priority[item.construction.id],
+        )
+
+    def _occupation_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Где я работаю?» — место из ``WORKS_IN`` (M45)."""
+        if decision.topic is None:
+            return []
+        values = {"X": self._slot_from_node(decision.topic)}
+        return self._simple_candidates(
+            Intent.ANSWER_OCCUPATION, values=values
+        )
 
     def _clarify_event_candidates(
         self,
@@ -1228,6 +1259,60 @@ class Generator:
         )
         return candidates
 
+    def _understanding_candidates(
+        self,
+        context: TurnContext,
+    ) -> list[_Candidate]:
+        """«Ты понял?»: честно перечисляем неразобранные слова (M45)."""
+        unknown = tuple(dict.fromkeys(context.last_unknown_words))
+        if unknown:
+            values = {
+                "X": SlotValue(lemma=unknown[0], text=unknown[0]),
+                "Y": SlotValue(
+                    lemma=unknown[1] if len(unknown) > 1 else unknown[0],
+                    text=unknown[1] if len(unknown) > 1 else unknown[0],
+                ),
+            }
+            order = ["understanding_gaps", "understanding_generic"]
+        else:
+            values = {}
+            order = ["understanding_ok", "understanding_generic"]
+        candidates: list[_Candidate] = []
+        for construction in by_intent(
+            self.constructions, Intent.CHECK_UNDERSTANDING
+        ):
+            if not construction.slot_names.issubset(values):
+                continue
+            candidates.append(
+                _Candidate(construction=construction, values=values)
+            )
+        priority = {name: index for index, name in enumerate(order)}
+        candidates.sort(
+            key=lambda item: priority.get(item.construction.id, 99)
+        )
+        return candidates
+
+    def _confirm_creator_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Ты мой создатель?» — да, если роль записана (M45)."""
+        if decision.topic is None:
+            order = ["confirm_creator_no"]
+        else:
+            order = ["confirm_creator_yes", "confirm_creator_yes_alt"]
+        priority = {name: index for index, name in enumerate(order)}
+        return sorted(
+            (
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.CONFIRM_CREATOR
+                )
+                if candidate.construction.id in priority
+            ),
+            key=lambda item: priority[item.construction.id],
+        )
+
     def _explain_candidates(
         self,
         context: TurnContext,
@@ -1235,11 +1320,21 @@ class Generator:
         """Ответ на «Что тебе не понятно?» из последней ошибки парсера."""
         error = context.last_error
         values: dict[str, SlotValue] = {}
+        unknown = tuple(dict.fromkeys(context.last_unknown_words))
         if error is not None and error.is_unknown_word and error.word:
             values["WORD"] = SlotValue(
                 lemma=error.word,
                 text=error.word,
             )
+            order = [
+                "explain_unknown_word",
+                "explain_unknown_word_alt",
+                "explain_generic",
+            ]
+        elif unknown:
+            # Ошибки в текущем ходе нет, но прошлый ingest оставил
+            # неразобранные слова — не говорим «мне всё понятно» (M45).
+            values["WORD"] = SlotValue(lemma=unknown[0], text=unknown[0])
             order = [
                 "explain_unknown_word",
                 "explain_unknown_word_alt",
