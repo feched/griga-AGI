@@ -35,6 +35,8 @@ from griga.perception.models import (
     Polarity,
     SpeechAct,
     Statement,
+    SELF_LEMMA,
+    USER_LEMMA,
 )
 from griga.perception.morphology import Morphology, normalize_word
 from griga.perception.parser import PerceptionParser
@@ -1268,9 +1270,14 @@ class DeepParser(PerceptionParser):
                 continue
             possessor = self._possession_owner(tree, token)
             possessed = self._possession_items(tree, token)
-            if possessor is None or not possessed:
+            if not possessed:
                 continue
-            owner_mention = self._nominal_mention(possessor)
+            if possessor is not None:
+                owner_mention = self._nominal_mention(possessor)
+            else:
+                # «У тебя есть создатель»: местоимение не разрешилось в
+                # существительное, но владелец известен (M45).
+                owner_mention = self._pronoun_possession_owner(tree, token)
             if owner_mention is None:
                 continue
 
@@ -1279,7 +1286,8 @@ class DeepParser(PerceptionParser):
                 if item_mention is None:
                     continue
                 if (
-                    normalize_word(item.lemma or item.form)
+                    possessor is not None
+                    and normalize_word(item.lemma or item.form)
                     == normalize_word(possessor.lemma or possessor.form)
                 ):
                     continue
@@ -1329,6 +1337,34 @@ class DeepParser(PerceptionParser):
                     mentions.append(instance_mention)
                     statements.append(is_a)
 
+        # «У тебя есть создатель, и это я»: владелец изъясняется как сам
+        # предмет владения. Записываем второе ребро «пользователь →
+        # создатель» с меткой роли (M45).
+        if re.search(r"\bэто\s+я\b", normalize_word(sentence)):
+            user = Mention(
+                lemma=USER_LEMMA,
+                form="я",
+                pos="PRON",
+                node_type=NodeType.USER,
+                features={"person": "1"},
+            )
+            for statement in list(statements):
+                if statement.object.lemma != SELF_LEMMA:
+                    continue
+                mentions.append(user)
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.RELATED_TO,
+                        statement.subject,
+                        statement.subject.lemma,
+                        polarity=Polarity.ASSERTED,
+                        is_question=False,
+                        sentence=sentence,
+                        metadata={"rule": "possession_identity"},
+                    )
+                )
+
     def _is_possession_verb(self, token: SyntaxToken) -> bool:
         if not self._is_verb(token):
             return False
@@ -1359,6 +1395,38 @@ class DeepParser(PerceptionParser):
         subject = tree.subject_of(verb)
         if subject is not None and subject.is_noun:
             return subject
+        return None
+
+    def _pronoun_possession_owner(
+        self,
+        tree: SyntaxTree,
+        verb: SyntaxToken,
+    ) -> Mention | None:
+        """«У тебя есть создатель» → владелец [Гриша] (M45)."""
+        for child in verb.children:
+            if child.deprel not in {"obl", "nmod"}:
+                continue
+            if normalize_word(child.preposition or "") != "у":
+                continue
+            if not child.is_pronoun:
+                continue
+            form = normalize_word(child.form)
+            if form in {"я", "меня", "мне", "мной"}:
+                return Mention(
+                    lemma=USER_LEMMA,
+                    form=child.form,
+                    pos="PRON",
+                    node_type=NodeType.USER,
+                    features={"person": "1"},
+                )
+            if form in {"ты", "тебя", "тебе", "тобой"}:
+                return Mention(
+                    lemma=SELF_LEMMA,
+                    form=child.form,
+                    pos="PRON",
+                    node_type=NodeType.SELF,
+                    features={"person": "2"},
+                )
         return None
 
     def _possession_items(
@@ -1430,7 +1498,13 @@ class DeepParser(PerceptionParser):
     def _instance_mention(self, token: SyntaxToken) -> Mention | None:
         """Имя собственное как отдельный узел, без «фобосой» из pymorphy2."""
         form = token.form
-        lemma = normalize_word(token.lemma or form)
+        # M45: «Уля» — имя «уля», а UDPipe иногда даёт «Уль»/«улей».
+        # Если pymorphy2 видит обычное существительное, его начальная
+        # форма надёжнее для русских имён.
+        if self.morph.pos(form) == "NOUN":
+            lemma = self.morph.proper_name_lemma(form)
+        else:
+            lemma = normalize_word(token.lemma or form)
         if not lemma or not self._is_node_word(lemma):
             lemma = self.morph.proper_name_lemma(form)
         if not lemma or not self._is_node_word(lemma):
