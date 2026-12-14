@@ -22,6 +22,7 @@
 | ADR-043 | Умный Верификатор: self-модель и кореференция   | accepted           | [`0043-smart-verifier.md`](0043-smart-verifier.md)       |
 | ADR-044 | Верификатор, который понимает язык              | accepted           | [`0044-language-aware-verifier.md`](0044-language-aware-verifier.md) |
 | ADR-045 | Честный диалог: речь не становится фактом       | accepted           | [`0045-honest-dialogue.md`](0045-honest-dialogue.md)     |
+| ADR-046 | Source-aware perception: текст знает, кто его произвёл | accepted      | [`0046-source-aware-perception.md`](0046-source-aware-perception.md) |
 
 ## Ближайшие недостающие решения для v0.1
 
