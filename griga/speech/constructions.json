@@ -689,6 +689,28 @@
       "user_only": true
     },
     {
+      "id": "ack_role_creator",
+      "intent": "запомнить_факт",
+      "template": "Понял: ты говоришь, что ты — мой {Y}.",
+      "graph_pattern": {"relation": "related_to", "direction": "forward"},
+      "slots": {"Y": {"pos": "noun", "case": "nominative"}},
+      "weight": 1.5,
+      "label": "создатель",
+      "user_only": true
+    },
+    {
+      "id": "ack_possession",
+      "intent": "запомнить_факт",
+      "template": "У {Y} есть {X}.",
+      "graph_pattern": {"relation": "related_to", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "genitive"}
+      },
+      "weight": 1.5,
+      "label": "есть_у"
+    },
+    {
       "id": "ack_negation",
       "intent": "запомнить_факт",
       "template": "Понял, что это не так. Отрицания в граф не записываю.",
@@ -797,6 +819,73 @@
       "weight": 0.8
     },
     {
+      "id": "understanding_gaps",
+      "intent": "check_understanding",
+      "template": "Не всё: {X} и {Y} я не разобрал. Попробуй сказать иначе.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "understanding_ok",
+      "intent": "check_understanding",
+      "template": "Да, всё понятно. Продолжай, я слушаю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "understanding_generic",
+      "intent": "check_understanding",
+      "template": "В целом понятно. Если что-то не так — уточни, и я разберусь.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.8
+    },
+    {
+      "id": "confirm_creator_yes",
+      "intent": "confirm_creator",
+      "template": "Да, ты говорил, что ты мой создатель. Я это записал.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.2
+    },
+    {
+      "id": "confirm_creator_yes_alt",
+      "intent": "confirm_creator",
+      "template": "Конечно: ты сам сказал, что ты мой создатель.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "confirm_creator_no",
+      "intent": "confirm_creator",
+      "template": "Ты пока не говорил, кто мой создатель. Если это ты — скажи прямо.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "dialogue_meta_continue",
+      "intent": "dialogue_meta",
+      "template": "Понял. Давай продолжим разговор по существу.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "dialogue_meta_context",
+      "intent": "dialogue_meta",
+      "template": "Ты прав, я могу терять нить. Напомни, о чём мы говорили?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
       "id": "refuse_action",
       "intent": "отказать",
       "template": "В этой версии я не выполняю действия и не пишу код. Могу поговорить и запомнить факты.",
@@ -839,6 +928,26 @@
         "X": {"pos": "noun", "case": "nominative"}
       },
       "weight": 1.1
+    },
+    {
+      "id": "answer_occupation_place",
+      "intent": "answer_occupation",
+      "template": "Ты работаешь в {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "prepositional"}
+      },
+      "weight": 1.1
+    },
+    {
+      "id": "answer_identity_who_alt",
+      "intent": "answer_identity",
+      "template": "Тебя зовут {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
     },
     {
       "id": "tell_about_self",
