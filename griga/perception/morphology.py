@@ -76,6 +76,19 @@ _PREPOSITION_CASE = {
 _ALPHABET = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
 _VOWELS = frozenset("аеёиоуыэюя")
 _CORRECTION_WORD_RE = re.compile(r"[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)?")
+_CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
+# UDPipe использует UPOS, pymorphy2 — свои имена граммем.
+_POS_ALIASES = {
+    "ADJ": "ADJF",
+    "ADV": "ADVB",
+    "PROPN": "NOUN",
+    "DET": "NPRO",
+    "AUX": "VERB",
+    "SCONJ": "CONJ",
+    "CCONJ": "CONJ",
+    "PART": "PRCL",
+    "ADP": "PREP",
+}
 
 
 def case_for_preposition(preposition: str | None) -> str:
@@ -98,6 +111,7 @@ class Morphology:
         self._known_cache: dict[str, bool] = {}
         self._ordinal_cache: dict[str, bool] = {}
         self._typo_cache: dict[str, str | None] = {}
+        self._normal_cache: dict[tuple[str, str | None], str] = {}
 
     def parse(self, word: str):
         key = normalize_word(word)
@@ -107,12 +121,55 @@ class Morphology:
             self._cache[key] = cached
         return cached
 
-    def normal_form(self, word: str) -> str:
-        return normalize_word(self.parse(word).normal_form)
+    def normal_form(self, word: str, pos: str | None = None) -> str:
+        """Начальная форма слова с учётом ожидаемой части речи (M45).
+
+        pymorphy2 для «приколов» даёт два равновероятных разбора:
+        ``приколоть`` (деепричастие) и ``прикол`` (существительное).
+        Синтаксис уже знает, что это существительное, поэтому передаём
+        ожидаемый POS и выбираем согласованный разбор. Если разборов с
+        таким POS нет — ведём себя как раньше.
+        """
+        key = normalize_word(word)
+        cache_key = (key, pos)
+        cached = self._normal_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        parses = self._morph.parse(key)
+        chosen = parses[0]
+        if pos is not None:
+            wanted = _POS_ALIASES.get(pos, pos)
+            matching = [
+                item for item in parses if str(item.tag.POS) == wanted
+            ]
+            if matching:
+                exact = [
+                    item
+                    for item in matching
+                    if normalize_word(item.normal_form) == key
+                ]
+                chosen = max(
+                    exact or matching, key=lambda item: item.score
+                )
+        else:
+            # «улей» — это улей, а не форма имени «Уля»: точное совпадение
+            # начальной формы важно для существительных. Для «может»
+            # точный разбор — союз, а глагол «мочь» нужнее модальной
+            # цепочке, поэтому предпочитаем exact только среди NOUN (M45).
+            exact = [
+                item
+                for item in parses
+                if normalize_word(item.normal_form) == key
+                and str(item.tag.POS) in {"NOUN", "PROPN"}
+            ]
+            if exact:
+                chosen = max(exact, key=lambda item: item.score)
+        result = normalize_word(chosen.normal_form)
+        self._normal_cache[cache_key] = result
+        return result
 
     def proper_name_lemma(self, word: str) -> str:
         """Начальная форма имени, устойчивая к омонимии падежей (M26).
-
         pymorphy2 для «Ульяну» даёт два равновероятных разбора: мужское
         дательное «ульян» и женское винительное «ульяна». Для узла графа
         нужна именительная форма, поэтому при равном счёте предпочитаем
@@ -134,6 +191,20 @@ class Morphology:
                 if feminine:
                     return normalize_word(feminine[0].normal_form)
         return self.normal_form(word)
+
+    def is_name_word(self, word: str) -> bool:
+        """Слово — имя собственное без омонимичного нарицательного (M45).
+
+        «Саша» и «Уля» — имена, а «улей» имеет ещё и обычный разбор,
+        поэтому именем не считается.
+        """
+        key = normalize_word(word)
+        parses = self._morph.parse(key)
+        if not parses:
+            return False
+        has_name = any("Name" in item.tag for item in parses)
+        has_common = any("Name" not in item.tag for item in parses)
+        return has_name and not has_common
 
     def pos(self, word: str) -> str | None:
         return self.parse(word).tag.POS
@@ -202,6 +273,23 @@ class Morphology:
             self._known_cache[norm] = cached
         return cached
 
+    def _plausible_parse(self, word: str) -> bool:
+        """Похоже ли неизвестное слово на самостоятельную лексему (M45).
+
+        Слово вне словаря, но с уверенным разбором (NOUN/VERB и т. п.) и
+        неизменной начальной формой — скорее неологизм или имя, чем
+        опечатка. Так «биошок» не становится «биотоком».
+        """
+        for item in self._morph.parse(word):
+            if item.tag.POS is None:
+                continue
+            if item.score < 0.5:
+                continue
+            if normalize_word(item.normal_form) != normalize_word(word):
+                continue
+            return True
+        return False
+
     @staticmethod
     def _edit_candidates(word: str) -> set[str]:
         """Все варианты на расстоянии одной правки (Левенштейн)."""
@@ -261,6 +349,14 @@ class Morphology:
             )
 
         proper = word[:1].isupper() and self.is_proper_word(word)
+
+        # M45: неизвестное слово с уверенным словарным разбором — это
+        # не опечатка, а редкое/новое слово. «Биошок» pymorphy2 уверенно
+        # читает как NOUN, а корректор раньше превращал его в «биоток».
+        if not proper and not _CYRILLIC_RE.search(norm):
+            return None
+        if not proper and self._plausible_parse(norm):
+            return None
 
         if self.word_is_known(norm):
             # Известное имя может быть опечаткой-дублем: pymorphy2 знает
