@@ -61,7 +61,6 @@ from griga.speech.language import (
     DEFAULT_LANGUAGE,
     language_name,
 )
-from griga.speech.preprocessor import strip_fillers
 from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import (
     REASON_LANGUAGE,
@@ -1046,10 +1045,11 @@ class Dialogue:
             )
             return generated
 
-        clean = strip_fillers(llm_text)
-        if not clean.strip():
-            # После вырезания вежливости не осталось утверждения —
-            # показывать пустую строку нельзя, отвечаем шаблоном.
+        # M46: филлеры вырезаются только для проверки (verifier.py),
+        # пользователь видит ответ LLM целиком — эмоция не пропадает.
+        clean = llm_text.strip()
+        if not clean:
+            # Пустой ответ показывать нельзя — отвечаем шаблоном.
             return generated
         self.last_llm_text = clean
         return replace(generated, text=clean)
