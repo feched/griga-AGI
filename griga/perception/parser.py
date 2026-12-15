@@ -1168,6 +1168,13 @@ class PerceptionParser:
             deduped_statements = self._filter_llm_statements(
                 deduped_statements
             )
+        elif source == "ingest":
+            # ADR-046: автор ingested-текста — не Гриша и не пользователь.
+            # «Я бы сказала так…» не должно давать фактов от первого лица.
+            # Мета-действия и события ingest оставляет: это факты о мире.
+            deduped_statements = self._filter_ingest_statements(
+                deduped_statements
+            )
         (
             events,
             deduped_statements,
@@ -1248,6 +1255,20 @@ class PerceptionParser:
                 ),
             )
             for statement in kept
+        ]
+
+    @staticmethod
+    def _filter_ingest_statements(
+        statements: list[Statement],
+    ) -> list[Statement]:
+        """Убирает факты от первого лица из ingested-текста (ADR-046).
+
+        Только первое лицо: события и мета-действия ingest — факты о мире.
+        """
+        return [
+            statement
+            for statement in statements
+            if not PerceptionParser._is_first_person_mention(statement.subject)
         ]
 
     @staticmethod

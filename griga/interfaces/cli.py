@@ -223,7 +223,7 @@ def _run_ingest(cfg, file_path: str | None, storage=None) -> int:
 
     # Только UDPipe + pymorphy2: LLM и Ollama здесь не вызываются.
     parser = DeepParser(cfg)
-    result = parser.parse_deep(text)
+    result = parser.parse_deep(text, source="ingest")
     facts = result.facts()
 
     owns_storage = storage is None

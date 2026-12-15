@@ -633,7 +633,7 @@ class Dialogue:
     def _turn_learning(self, text: str) -> TurnResult:
         """Ingest внутри чата: DeepParser пишет факты в общий граф (M32)."""
         self._trace("TURN_MODE", "ingest")
-        parse = self._get_deep_parser().parse_deep(text)
+        parse = self._get_deep_parser().parse_deep(text, source="ingest")
         self._trace(
             "DEEP_PARSE",
             {
