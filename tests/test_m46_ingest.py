@@ -78,6 +78,22 @@ def test_ingest_drops_implicit_user_from_participle(deep_parser):
     )
 
 
+def test_ingest_prepositional_case_is_not_property(deep_parser):
+    """«забота о другом человеке» не даёт `человек has_property другой`."""
+    text = (
+        "Дружить - значит выстраивать с кем-то особые, глубокие отношения. "
+        "Я бы сказала так: это не просто приятное общение или совместное "
+        "времяпрепровождение, а связь, где есть взаимное доверие, уважение "
+        "и искренняя забота о другом человеке."
+    )
+    result = deep_parser.parse_deep(text, source="ingest")
+    assert not any(
+        statement.relation is RelationType.HAS_PROPERTY
+        and statement.subject.lemma == "человек"
+        for statement in result.statements
+    )
+
+
 def test_user_source_keeps_first_person(deep_parser):
     """Дефолт source="user" не меняется: «я» — пользователь."""
     result = deep_parser.parse_deep(FIRST_PERSON)

@@ -12,6 +12,7 @@ from pathlib import Path
 from griga.config import Config, MemoryConfig
 from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
+from griga.graph.relations import RelationType
 from griga.storage.memory import MemoryStorage
 
 LOG = (
@@ -91,3 +92,31 @@ def test_log_has_no_blocked_turns_and_keeps_llm_text():
             assert result.intent == "confirm_relation"
 
     assert blocked == []
+
+
+def test_turn9_context_contains_definitions():
+    """P1.1: ход 9 видит `друг is_a человек` и `дружба is_a отношение`."""
+    turns = load_turns(LOG)
+    dialogue = Dialogue(
+        KnowledgeGraph(MemoryStorage()),
+        Config(memory=MemoryConfig(top_k=5)),
+        learning=False,
+        use_llm_stylist=False,
+    )
+    for turn in turns[:8]:
+        dialogue.turn(turn["user"])
+
+    parse = dialogue.parser.parse(turns[8]["user"])
+    memory = dialogue.spreader.activate(
+        dialogue._seed_nodes(parse), top_k=5
+    )
+    statements, facts = dialogue._llm_context(parse, memory)
+    triples = {
+        (statement.subject.lemma, statement.relation, statement.object.lemma)
+        for statement in statements
+    }
+
+    assert ("друг", RelationType.IS_A, "человек") in triples
+    assert ("дружба", RelationType.IS_A, "отношение") in triples
+    assert "друг — это человек" in facts
+    assert "дружба — это отношение" in facts

@@ -125,6 +125,19 @@ def test_amod_in_prepositional_phrase_is_not_property(parser, text, subject):
     )
 
 
+@pytest.mark.parametrize("source", ["user", "llm"])
+def test_prepositional_case_is_not_property(parser, source):
+    """«о другом человеке» — обстоятельство, а не «человек другой»."""
+    result = parser.parse(
+        "искренняя забота о другом человеке", source=source
+    )
+    assert not any(
+        statement.relation is RelationType.HAS_PROPERTY
+        and statement.subject.lemma == "человек"
+        for statement in result.statements
+    )
+
+
 def test_vocative_is_not_subject_of_property(parser):
     """«Ой, Саша, кажется, тебе нужно отдохнуть» — не «саша нужно»."""
     result = parser.parse(
