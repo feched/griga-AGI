@@ -1,0 +1,93 @@
+"""M46.2: регрессия живого лога 2026-12-14 (14 ходов).
+
+Ответы LLM не генерируются заново: тест подставляет записанные
+``LLM_RAW_OUTPUT`` в том же порядке, как это делал replay при разборе
+четырёх экспериментов.
+"""
+
+import json
+import re
+from pathlib import Path
+
+from griga.config import Config, MemoryConfig
+from griga.dialogue import Dialogue
+from griga.graph.graph import KnowledgeGraph
+from griga.storage.memory import MemoryStorage
+
+LOG = (
+    Path(__file__).resolve().parents[1]
+    / "logs"
+    / "session_2026-12-14_19-55-41.txt"
+)
+_TRACE_RE = re.compile(r"--- \[([A-Z_]+)\] ---\n(.*?)\n-{29}", re.S)
+
+
+class FakeStylist:
+    """Отдаёт записанные ответы Saiga в том же порядке."""
+
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.last_model_name = "replay"
+
+    def generate(self, **kwargs):
+        if not self.outputs:
+            return None
+        return self.outputs.pop(0)
+
+
+def load_turns(path: Path) -> list[dict]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    turns: list[dict] = []
+    current: dict = {}
+    for name, body in _TRACE_RE.findall(text):
+        body = body.strip()
+        if name == "USER_INPUT":
+            if current:
+                turns.append(current)
+            current = {"user": body}
+        elif not current:
+            continue
+        elif name == "VERIFIER_RESULT":
+            try:
+                current[name] = json.loads(body)
+            except json.JSONDecodeError:
+                pass
+        elif name in {"LLM_RAW_OUTPUT", "SYMBOLIC_RESPONSE"}:
+            current[name] = body
+    if current:
+        turns.append(current)
+    return turns
+
+
+def test_log_has_no_blocked_turns_and_keeps_llm_text():
+    turns = load_turns(LOG)
+    assert len(turns) == 14
+
+    outputs = [turn.get("LLM_RAW_OUTPUT") for turn in turns if turn.get("LLM_RAW_OUTPUT")]
+    dialogue = Dialogue(
+        KnowledgeGraph(MemoryStorage()),
+        Config(memory=MemoryConfig(top_k=8)),
+        learning=False,
+        use_llm_stylist=True,
+        stylist=FakeStylist(outputs),
+    )
+
+    blocked: list[tuple[int, str | None]] = []
+    for index, turn in enumerate(turns, start=1):
+        result = dialogue.turn(turn["user"])
+        verification = dialogue.last_llm_verification
+        if verification is None:
+            continue
+        if not verification.allowed:
+            blocked.append((index, verification.reason))
+            continue
+        raw = (turn.get("LLM_RAW_OUTPUT") or "").strip()
+        if raw:
+            assert result.response.strip() == raw, (
+                f"ход {index}: ответ обрезан"
+            )
+        if index == 9:
+            # «Можешь назвать меня другом?» — согласие на роль, не эмпатия.
+            assert result.intent == "confirm_relation"
+
+    assert blocked == []

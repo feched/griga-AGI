@@ -5,9 +5,12 @@ import inspect
 import pytest
 
 from griga.config import Config
+from griga.graph.graph import KnowledgeGraph
 from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser
 from griga.perception.deep_parser import DeepParser
+from griga.speech.verifier import Verifier
+from griga.storage.memory import MemoryStorage
 
 
 @pytest.fixture(scope="module")
@@ -77,12 +80,22 @@ def test_llm_keeps_property_for_verifier(parser):
     Вырезать HAS_PROPERTY целиком нельзя — тогда «Трава красная» на
     пустом графе проходит как факт (M29/M39/M40/M45).
     """
-    result = parser.parse("Трава красная.", source="llm")
+    result = parser.parse("Трава красивая.", source="llm")
     assert (
         "трава",
         RelationType.HAS_PROPERTY,
-        "красный",
+        "красивый",
     ) in statements(result)
+
+    # Свойство не вырезано — Верификатор видит галлюцинацию на пустом графе.
+    verifier = Verifier(
+        parser=parser,
+        graph=KnowledgeGraph(MemoryStorage()),
+        language="ru",
+    )
+    verdict = verifier.verify("Трава красивая.", [])
+    assert not verdict.allowed
+    assert verdict.reason == "hallucination"
 
 
 # --- извлечение свойств: определения в оборотах с предлогом ------------
