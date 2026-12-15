@@ -316,6 +316,9 @@ class Generator:
         if decision.intent is Intent.CONFIRM_CREATOR:
             return self._confirm_creator_candidates(decision)
 
+        if decision.intent is Intent.CONFIRM_RELATION:
+            return self._confirm_relation_candidates(decision)
+
         if decision.intent is Intent.DIALOGUE_META:
             return self._simple_candidates(Intent.DIALOGUE_META)
 
@@ -1312,6 +1315,16 @@ class Generator:
             ),
             key=lambda item: priority[item.construction.id],
         )
+
+    def _confirm_relation_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Можешь назвать меня другом?» — социальное согласие (M46)."""
+        if not decision.relation_lemma:
+            return []
+        values = {"RELATION": SlotValue(lemma=decision.relation_lemma)}
+        return self._simple_candidates(Intent.CONFIRM_RELATION, values=values)
 
     def _explain_candidates(
         self,

@@ -156,6 +156,17 @@ _CREATOR_POSSESSIVE_RE = re.compile(
     r"\b(?:твой|твоя|тво[её]го|твоим|мой|моя|мо[её]го|моим)\b",
     re.IGNORECASE,
 )
+# M46: «ты можешь назвать меня другом?» — просьба о социальной роли,
+# а не вопрос об определении слова «дружба» в придаточном.
+_RELATION_REQUEST_RE = re.compile(
+    # Просьба, а не упрёк: нужен модальный глагол или «считаешь».
+    # «Почему ты называешь меня другом?» сюда не попадает.
+    r"\b(?:мож(?:ешь|ете|ет|но)|счита(?:ешь|ете|ет|ть))\b"
+    r"[\s\S]{0,40}?\bменя\s+"
+    r"(?:(?:наз(?:вать|ови|ывать)|счита(?:ть|ешь|ете|ет))\s+)?"
+    r"(?:сво(?:им|ей|ю|ё|его|ими)\s+)?(?P<form>[а-яё]+)",
+    re.IGNORECASE,
+)
 
 
 class Intent(str, Enum):
@@ -198,6 +209,9 @@ class Intent(str, Enum):
     # M45: «ты мой создатель?» / «кто твой создатель?» — подтверждение
     # того, что пользователь уже говорил о роли.
     CONFIRM_CREATOR = "confirm_creator"
+    # M46: «ты можешь назвать меня другом?» — согласие на социальную
+    # роль, а не определение слова и не эмпатия.
+    CONFIRM_RELATION = "confirm_relation"
     # M45: разговор о самом разговоре («ты перешёл на вы», «мы
     # обсуждали») — это диалог, а не материал для графа.
     DIALOGUE_META = "dialogue_meta"
@@ -236,6 +250,8 @@ class IntentDecision:
     count_item: Node | None = None
     count_owner: Node | None = None
     count_value: str | None = None
+    # M46: слово-роль для согласия — «друг» из «назвать меня другом».
+    relation_lemma: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -844,6 +860,47 @@ def creator_question_decision(
     )
 
 
+def relation_question_decision(
+    result: ParseResult,
+) -> IntentDecision | None:
+    """«Ты можешь назвать меня другом?» — согласие на роль (M46).
+
+    Вопрос синтаксически вложен в «когда ты знаешь, что такое дружба»,
+    поэтому `markers.definition` взводится на придаточном. Главное
+    действие — «назвать меня X», и отвечать нужно на него.
+    """
+    if not result.markers.is_question:
+        return None
+    match = _RELATION_REQUEST_RE.search(normalize_word(result.text))
+    if match is None:
+        return None
+    form = match.group("form")
+    # «другом» и «подругой» — падежные формы; леммы в узлах уже
+    # нормализованы, поэтому сверяем по основе.
+    def stem(word: str) -> str:
+        return word[:-1] if word[-1:] in "аяоеёиыую" else word
+
+    mention = max(
+        (
+            item
+            for item in result.nodes
+            if item.node_type is NodeType.CONCEPT
+            and stem(item.lemma)
+            and form.startswith(stem(item.lemma))
+        ),
+        key=lambda item: len(item.lemma),
+        default=None,
+    )
+    if mention is None:
+        return None
+    return IntentDecision(
+        Intent.CONFIRM_RELATION,
+        confidence=1.0,
+        reason=f"relation consent: {mention.lemma}",
+        relation_lemma=mention.lemma,
+    )
+
+
 def recent_event_node(
     graph: KnowledgeGraph,
     memory: WorkingMemory,
@@ -1360,7 +1417,13 @@ def choose_intent(
 
     # M45: эмоция не должна съедать факт. «Вот, супер, я твой создатель»
     # — это утверждение о создателе, а не только радость.
-    if markers.emotion is not None and not result.facts():
+    # M46: вопрос важнее эмоции. «Супер, ты можешь назвать меня другом?»
+    # — вопрос, а не эмпатия; эмоция остаётся стилевым сигналом.
+    if (
+        markers.emotion is not None
+        and not result.facts()
+        and not markers.is_question
+    ):
         return IntentDecision(Intent.EMPATHIZE, reason="emotion")
 
     # «Что конкретно тебе не понятно?» — вопрос о нашем непонимании,
@@ -1409,6 +1472,12 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # M46: «можешь назвать меня другом?» — согласие на роль важнее
+        # встроенного «что такое дружба» в придаточном.
+        relation_decision = relation_question_decision(result)
+        if relation_decision is not None:
+            return relation_decision
+
         # «Что такое X?» / «Что значит X?» — приоритет определения над
         # вопросами о «ты» (M27). Проверка стоит до meta/identity/ability.
         if definition:

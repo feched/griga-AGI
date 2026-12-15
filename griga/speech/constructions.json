@@ -1485,6 +1485,22 @@
       "weight": 0.5
     },
     {
+      "id": "confirm_relation_yes",
+      "intent": "confirm_relation",
+      "template": "Да, я могу называть тебя {RELATION}.",
+      "graph_pattern": {},
+      "slots": {"RELATION": {"pos": "noun", "case": "instrumental"}},
+      "weight": 1.2
+    },
+    {
+      "id": "confirm_relation_yes_alt",
+      "intent": "confirm_relation",
+      "template": "Конечно, я буду называть тебя {RELATION}.",
+      "graph_pattern": {},
+      "slots": {"RELATION": {"pos": "noun", "case": "instrumental"}},
+      "weight": 1.0
+    },
+    {
       "id": "linguistic_limit",
       "intent": "linguistic_limit",
       "template": "Я не разбираюсь в грамматике. Я — модель мира, я понимаю только факты и события.",
