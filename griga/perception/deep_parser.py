@@ -205,7 +205,7 @@ class DeepParser(PerceptionParser):
 
     # --- публичный вход ------------------------------------------------
 
-    def parse_deep(self, text: str) -> ParseResult:
+    def parse_deep(self, text: str, *, source: str = "user") -> ParseResult:
         """Разбирает длинный текст и возвращает только проверенные факты.
 
         Нейросети не вызываются: метод работает только с UDPipe и
@@ -232,7 +232,7 @@ class DeepParser(PerceptionParser):
                 sentence, previous_tree
             )
             resolved = self._resolve_coreference(resolved, previous_tree)
-            parsed = super().parse(resolved)
+            parsed = super().parse(resolved, source=source)
             mentions.extend(parsed.nodes)
             for word in parsed.unknown_words:
                 key = normalize_word(word)

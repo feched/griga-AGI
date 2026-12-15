@@ -1064,7 +1064,7 @@ class Verifier:
         if _HYPOTHETICAL_RE.search(text):
             # Гипотетический ответ не утверждает факт о мире (M43).
             return VerificationResult(allowed=True)
-        parsed = self.parser.parse(text)
+        parsed = self.parser.parse(text, source="llm")
         claims = [
             self._canonical_statement(statement)
             for statement in parsed.statements

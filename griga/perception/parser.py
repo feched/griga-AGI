@@ -595,6 +595,22 @@ _EVALUATIVE_PROPERTIES = frozenset(
     }
 )
 
+# M46: мета-действия в ответе LLM — речевой акт, а не факт о мире.
+# «Ты правильно определил», «удалось настроиться»: субъект — не тот,
+# кто действовал, а сам разговор (ADR-046).
+_LLM_META_ACTIONS = frozenset(
+    {
+        "понять",
+        "определить",
+        "прочитать",
+        "удаться",
+        "сказать",
+        "говорить",
+        "ответить",
+        "объяснить",
+    }
+)
+
 # Части речи, которые могут быть синонимами: наречия и прилагательные.
 # «Снова — это заново» — synonym_of, а не is_a (M14).
 _SYNONYM_POS = frozenset(
@@ -909,7 +925,7 @@ class PerceptionParser:
 
     # --- публичный вход ------------------------------------------------
 
-    def parse(self, text: str) -> ParseResult:
+    def parse(self, text: str, *, source: str = "user") -> ParseResult:
         raw = " ".join(text.replace("\u00a0", " ").split())
         if not raw:
             return ParseResult(text=text, markers=Markers(speech_act=SpeechAct.UNKNOWN))
@@ -1144,6 +1160,14 @@ class PerceptionParser:
                 deduped_statements = self._dedupe_statements(
                     [*deduped_statements, *identity]
                 )
+        if source == "llm":
+            # ADR-046: ответ LLM — стиль, а не знание. Мета-действия,
+            # события и утверждения от первого лица не становятся рёбрами;
+            # «ты» в ответе — пользователь. Свойства остаются: их сверяет
+            # Верификатор, иначе «трава красная» пройдёт как факт.
+            deduped_statements = self._filter_llm_statements(
+                deduped_statements
+            )
         (
             events,
             deduped_statements,
@@ -1186,6 +1210,76 @@ class PerceptionParser:
             error=error,
             events=tuple(events),
         )
+
+    def _filter_llm_statements(
+        self, statements: list[Statement]
+    ) -> list[Statement]:
+        """Чистит statements из ответа LLM (ADR-046).
+
+        Первое лицо проверяется до замены SELF → USER, иначе «ты» тоже
+        получило бы ``person="1"``. Второе лицо в ответе LLM — пользователь,
+        поэтому SELF-упоминания заменяются на USER.
+        """
+        kept = [
+            statement
+            for statement in statements
+            if not self._is_llm_meta_action(statement.subject)
+            and not self._is_llm_meta_action(statement.object)
+            and not (
+                statement.label
+                and normalize_word(statement.label) in _LLM_META_ACTIONS
+            )
+            and not self._is_event_mention(statement.subject)
+            and not self._is_event_mention(statement.object)
+            and not self._is_first_person_mention(statement.subject)
+        ]
+        return [
+            replace(
+                statement,
+                subject=(
+                    self._user_mention()
+                    if statement.subject.node_type is NodeType.SELF
+                    else statement.subject
+                ),
+                object=(
+                    self._user_mention()
+                    if statement.object.node_type is NodeType.SELF
+                    else statement.object
+                ),
+            )
+            for statement in kept
+        ]
+
+    @staticmethod
+    def _is_adjunct_modifier(
+        adjective: SyntaxToken, tree: SyntaxTree
+    ) -> bool:
+        """Прилагательное-определение при существительном в обороте с предлогом."""
+        head = tree.token(adjective.head)
+        return (
+            head is not None
+            and head.is_noun
+            and head.has_preposition
+            and head.deprel in {"obl", "nmod"}
+        )
+
+    @staticmethod
+    def _is_first_person_mention(mention: Mention) -> bool:
+        return str(mention.features.get("person") or "") == "1"
+
+    @staticmethod
+    def _is_event_mention(mention: Mention) -> bool:
+        return mention.node_type is NodeType.EVENT
+
+    def _is_llm_meta_action(self, mention: Mention) -> bool:
+        """Мета-действие («понял», «определил», «удалось») — не факт."""
+        action = mention.features.get("action")
+        if isinstance(action, str) and action:
+            return self.morph.normal_form(action) in _LLM_META_ACTIONS
+        if mention.node_type is NodeType.EVENT:
+            base = mention.lemma.split("_", 1)[0]
+            return self.morph.normal_form(base) in _LLM_META_ACTIONS
+        return False
 
     # --- маркеры -------------------------------------------------------
 
@@ -3060,6 +3154,13 @@ class PerceptionParser:
                 continue
             if adjective.deprel == "amod" and has_copula:
                 continue
+            # M46: определение внутри предложной группы («на рабочий лад»,
+            # «к новым задачам», «после активного отдыха», «в следующий
+            # раз») — часть обстоятельства, а не свойство субъекта.
+            if adjective.deprel == "amod" and self._is_adjunct_modifier(
+                adjective, tree
+            ):
+                continue
             subject_token = tree.subject_of(adjective)
             if subject_token is None:
                 head = tree.token(adjective.head)
@@ -3073,7 +3174,17 @@ class PerceptionParser:
             if subject_token is None:
                 # «Саша умный»: имя собственное прицеплено как det, а не
                 # nsubj. Ищем его среди зависимых прилагательного (M27).
+                # M46: «Ой, Саша, кажется, тебе нужно…» — обращение
+                # (parataxis) и обстоятельство с предлогом («к новым
+                # задачам») не подлежащее свойства.
                 for child in adjective.children:
+                    if child.has_preposition or child.deprel in {
+                        "obl",
+                        "nmod",
+                        "iobj",
+                        "parataxis",
+                    }:
+                        continue
                     if self._subject_mention(child) is not None:
                         subject_token = child
                         break
