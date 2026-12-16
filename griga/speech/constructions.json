@@ -1515,6 +1515,102 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 1.0
+    },
+    {
+      "id": "belief_confirmed",
+      "intent": "answer_belief",
+      "template": "Да, я это знаю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.2
+    },
+    {
+      "id": "belief_asserted",
+      "intent": "answer_belief",
+      "template": "Ты так говорил, но подтверждения у меня нет.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "belief_unknown",
+      "intent": "answer_belief",
+      "template": "Я такого не помню.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_negated",
+      "intent": "answer_belief",
+      "template": "Нет, я в это не верю.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_sure",
+      "intent": "answer_belief",
+      "template": "Я уверен в том, что ты мне говорил.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "belief_sure_unknown",
+      "intent": "answer_belief",
+      "template": "Я не уверен: ты мне об этом ещё не говорил.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_knows_confirmed",
+      "intent": "answer_belief",
+      "template": "Я знаю то, что ты подтверждал.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "belief_knows_asserted",
+      "intent": "answer_belief",
+      "template": "Я помню то, что ты говорил один раз.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_told",
+      "intent": "answer_belief",
+      "template": "Я помню то, что ты мне рассказывал.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_source_confirmed",
+      "intent": "answer_belief",
+      "template": "Я знаю это потому, что ты говорил это не один раз.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.1
+    },
+    {
+      "id": "belief_source_asserted",
+      "intent": "answer_belief",
+      "template": "Я знаю это из твоих слов.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
+      "id": "belief_source_unknown",
+      "intent": "answer_belief",
+      "template": "Мне пока неоткуда это знать: ты мне этого не говорил.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 0.9
     }
   ]
 }

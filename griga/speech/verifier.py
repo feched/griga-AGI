@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from griga.graph.edge import ACTIVE_STATUSES, STATUS_ASSERTED, STATUS_RETRACTED
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
 from griga.perception.models import (
@@ -49,6 +50,8 @@ DEFAULT_SAFETY_RULES_PATH = PROJECT_ROOT / "data" / "safety_rules.json"
 REASON_SAFETY = "safety"
 REASON_HALLUCINATION = "hallucination"
 REASON_NEGATION = "negation"
+# M47.1 (ADR-047): ссылка на отменённый пользователем факт — не выдумка.
+REASON_STALE_REFERENCE = "stale_reference"
 # M30.3/M41: модель ушла в другой язык — это не ответ Гриши. Язык
 # ожидания — параметр сессии, а не «русский по умолчанию» в коде.
 REASON_LANGUAGE = "language"
@@ -836,8 +839,14 @@ class Verifier:
         violations: list[str],
         messages: list[str],
         negation_found: bool,
+        stale_found: bool = False,
     ) -> VerificationResult:
-        reason = REASON_NEGATION if negation_found else REASON_HALLUCINATION
+        if negation_found:
+            reason = REASON_NEGATION
+        elif stale_found:
+            reason = REASON_STALE_REFERENCE
+        else:
+            reason = REASON_HALLUCINATION
         shown = messages[:_MAX_VIOLATIONS_IN_MESSAGE]
         if len(messages) > _MAX_VIOLATIONS_IN_MESSAGE:
             shown.append(f"и ещё {len(messages) - _MAX_VIOLATIONS_IN_MESSAGE}.")
@@ -1029,6 +1038,7 @@ class Verifier:
         intent: str | None = None,
         focus: str | None = None,
         mode: str | None = None,
+        stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
         """Сверяет тройки из ответа LLM с разрешёнными фактами графа.
 
@@ -1085,9 +1095,20 @@ class Verifier:
                     for statement in self._demonstrative_claims(text, focus)
                 )
 
+        # M47.1 (ADR-047): белый список — только активные статусы
+        # (asserted/confirmed); retracted/negated в него не попадают.
         allowed = [
-            self._canonical_statement(fact) for fact in allowed_facts
+            self._canonical_statement(fact)
+            for fact in allowed_facts
+            if str(fact.metadata.get("status") or STATUS_ASSERTED)
+            in ACTIVE_STATUSES
         ]
+        stale_by_key: dict[tuple[str, str, str], list[Statement]] = defaultdict(list)
+        for fact in stale_facts:
+            if str(fact.metadata.get("status") or "") != STATUS_RETRACTED:
+                continue
+            canonical = self._canonical_statement(fact)
+            stale_by_key[self._fact_key(canonical)].append(canonical)
         allowed_by_key: dict[
             tuple[str, str, str], list[Statement]
         ] = defaultdict(list)
@@ -1128,6 +1149,7 @@ class Verifier:
         violations: list[str] = []
         messages: list[str] = []
         negation_found = False
+        stale_found = False
 
         for claim in claims:
             subject = _normalize_text(claim.subject.lemma)
@@ -1165,6 +1187,25 @@ class Verifier:
                     "» не соответствует графу."
                 )
                 continue
+            if stale_by_key:
+                stale_matches = self._matching_allowed(
+                    claim, stale_by_key, synonyms, parents
+                )
+                if any(
+                    match.polarity is claim.polarity
+                    for match in stale_matches
+                ):
+                    stale_found = True
+                    key = self._fact_key(claim)
+                    violations.append(
+                        f"{REASON_STALE_REFERENCE}:{' '.join(key)}"
+                    )
+                    messages.append(
+                        "Отменённый факт «"
+                        f"{self._describe(claim)}"
+                        "» больше не в силе."
+                    )
+                    continue
             if self._is_empathy_claim(claim, allowed):
                 continue
             # M45: «понял / прочитал / слушаю» — речевой акт, а не факт.
@@ -1238,7 +1279,7 @@ class Verifier:
             return VerificationResult(allowed=True)
 
         return self._violation_result(
-            violations, messages, negation_found
+            violations, messages, negation_found, stale_found
         )
 
     # --- общий вход -----------------------------------------------------
@@ -1278,6 +1319,7 @@ class Verifier:
         intent: str | None = None,
         focus: str | None = None,
         mode: str | None = None,
+        stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
         """Полная проверка: Safety → язык → факты."""
         safety = self._safety_result(llm_text)
@@ -1292,6 +1334,7 @@ class Verifier:
             intent=intent,
             focus=focus,
             mode=mode,
+            stale_facts=stale_facts,
         )
 
     def generate_and_verify(
@@ -1302,6 +1345,7 @@ class Verifier:
         intent: str | None = None,
         focus: str | None = None,
         mode: str | None = None,
+        stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
         """Проверяет «ответ LLM» по тому же контракту."""
         return self.verify(
@@ -1310,4 +1354,5 @@ class Verifier:
             intent=intent,
             focus=focus,
             mode=mode,
+            stale_facts=stale_facts,
         )

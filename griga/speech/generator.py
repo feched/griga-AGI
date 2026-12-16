@@ -260,6 +260,9 @@ class Generator:
         if decision.intent is Intent.GREET:
             return self._greet_candidates(owner_id)
 
+        if decision.intent is Intent.ANSWER_BELIEF:
+            return self._belief_candidates(decision)
+
         if decision.intent is Intent.REFUSE:
             return self._simple_candidates(Intent.REFUSE)
 
@@ -836,6 +839,56 @@ class Generator:
             if unknown:
                 return unknown
         return self._simple_candidates(Intent.ANSWER_ABILITIES)
+
+    def _belief_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """M47.1 (ADR-047): ответ о вере/знании по статусу ребра."""
+        kind = decision.belief_kind or ""
+        status = decision.belief_status
+        if kind == "believe":
+            if status == "confirmed":
+                order = ["belief_confirmed"]
+            elif status == "asserted":
+                order = ["belief_asserted"]
+            elif status in {"negated", "retracted"}:
+                order = ["belief_negated"]
+            else:
+                order = ["belief_unknown"]
+        elif kind == "sure":
+            order = (
+                ["belief_sure"] if status else ["belief_sure_unknown"]
+            )
+        elif kind == "knows_about_me":
+            if status == "confirmed":
+                order = ["belief_knows_confirmed"]
+            elif status == "asserted":
+                order = ["belief_knows_asserted"]
+            else:
+                order = ["belief_unknown"]
+        elif kind == "what_told":
+            order = ["belief_told"] if status else ["belief_unknown"]
+        elif kind == "source":
+            if status == "confirmed":
+                order = ["belief_source_confirmed"]
+            elif status == "asserted":
+                order = ["belief_source_asserted"]
+            else:
+                order = ["belief_source_unknown"]
+        else:
+            order = ["belief_unknown"]
+        priority = {name: index for index, name in enumerate(order)}
+        return sorted(
+            (
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.ANSWER_BELIEF
+                )
+                if candidate.construction.id in priority
+            ),
+            key=lambda item: priority[item.construction.id],
+        )
 
     def _identity_candidates(
         self,

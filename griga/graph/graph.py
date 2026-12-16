@@ -6,7 +6,13 @@ import uuid
 from collections import defaultdict
 from typing import Iterable
 
-from griga.graph.edge import Edge
+from griga.graph.edge import (
+    INACTIVE_STATUSES,
+    STATUS_ASSERTED,
+    STATUS_CONFIRMED,
+    VALID_STATUSES,
+    Edge,
+)
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.storage.postgres import PostgresStorage
@@ -228,6 +234,7 @@ class KnowledgeGraph:
             edge.source_id, edge.target_id, edge.relation_type
         )
         if existing is not None:
+            self._maybe_auto_confirm(existing, edge)
             return existing
 
         edge.id = self.storage.save_edge(edge)
@@ -314,6 +321,132 @@ class KnowledgeGraph:
             source=source,
         )
         return target
+
+    # --- belief-state (M47.1, ADR-047) ---------------------------------
+
+    def _maybe_auto_confirm(self, existing: Edge, incoming: Edge) -> None:
+        """Повторное утверждение того же триплета в другом ходу → confirmed.
+
+        Повышаем только существующее ``asserted``-ребро: ``confirmed``
+        уже подтверждено, ``negated``/``retracted`` требуют restore_edge
+        (M47.2), а не тихого воскрешения.
+        """
+        incoming_turn = incoming.metadata.get("asserted_turn")
+        existing_turn = existing.metadata.get("asserted_turn")
+        if (
+            existing.status != STATUS_ASSERTED
+            or incoming_turn is None
+            or existing_turn is None
+            or incoming_turn == existing_turn
+        ):
+            return
+        self.confirm_edge(
+            existing,
+            turn=incoming_turn,
+            by=str(incoming.metadata.get("asserted_by") or "user"),
+            session_id=incoming.metadata.get("session_id"),
+        )
+
+    def confirm_edge(
+        self,
+        edge: Edge | uuid.UUID | str,
+        *,
+        turn: int | None = None,
+        by: str = "user",
+        session_id: str | None = None,
+    ) -> Edge:
+        """``asserted → confirmed`` с записью в БД (ADR-047 §2).
+
+        Не трогает рёбра в других статусах: подтверждать ``confirmed``
+        или ``negated`` нечего.
+        """
+        target = self._resolve_edge(edge)
+        if target.status != STATUS_ASSERTED:
+            return target
+
+        previous_weight = target.weight
+        previous_metadata = dict(target.metadata)
+        metadata = {
+            **previous_metadata,
+            "status": STATUS_CONFIRMED,
+            "confirmed_by": by,
+            "confirmed_session_id": session_id,
+        }
+        if turn is not None:
+            metadata["confirmed_turn"] = turn
+        target.metadata = metadata
+        try:
+            self.storage.save_edge(target)
+        except Exception:
+            target.weight = previous_weight
+            target.metadata = previous_metadata
+            raise
+        self._audit(
+            "edge",
+            target.id,
+            "confirm",
+            before={
+                "status": previous_metadata.get("status"),
+                "weight": previous_weight,
+            },
+            after={
+                "status": STATUS_CONFIRMED,
+                "confirmed_turn": metadata.get("confirmed_turn"),
+            },
+            source=metadata.get("source"),
+        )
+        return target
+
+    def set_status(
+        self,
+        edge_id: Edge | uuid.UUID | str,
+        status: str,
+        *,
+        source: str | None = None,
+    ) -> Edge:
+        """Прямая смена belief-статуса ребра (M47.1)."""
+        if status not in VALID_STATUSES:
+            raise ValueError(f"Unknown edge status: {status!r}")
+        target = self._resolve_edge(edge_id)
+        if target.status == status:
+            return target
+
+        previous_weight = target.weight
+        previous_metadata = dict(target.metadata)
+        metadata = {**previous_metadata, "status": status}
+        if status in INACTIVE_STATUSES:
+            target.weight = Edge.MIN_WEIGHT
+        elif target.weight <= Edge.MIN_WEIGHT:
+            # Возврат из погашенного состояния: вес не должен остаться
+            # на минимуме схемы, иначе ребро не всплывёт в поиске.
+            target.weight = 0.5
+        target.metadata = metadata
+        try:
+            self.storage.save_edge(target)
+        except Exception:
+            target.weight = previous_weight
+            target.metadata = previous_metadata
+            raise
+        self._audit(
+            "edge",
+            target.id,
+            "set_status",
+            before={
+                "status": previous_metadata.get("status"),
+                "weight": previous_weight,
+            },
+            after={"status": status, "weight": target.weight},
+            source=source,
+        )
+        return target
+
+    def get_status(self, edge_id: Edge | uuid.UUID | str) -> str:
+        """Belief-статус ребра; ребро без ``status`` читается как asserted."""
+        return self._resolve_edge(edge_id).status
+
+    def is_active(self, edge_id: Edge | uuid.UUID | str) -> bool:
+        """Активно ли ребро (``asserted``/``confirmed``)."""
+        return self._resolve_edge(edge_id).is_active
 
     def _resolve_edge(self, edge: Edge | uuid.UUID | str) -> Edge:
         if isinstance(edge, Edge):

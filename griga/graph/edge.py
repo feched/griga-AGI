@@ -9,6 +9,16 @@ from typing import Any, ClassVar
 
 from griga.graph.relations import RelationType
 
+# M47.1 (ADR-047): статусы belief-state в Edge.metadata.
+STATUS_ASSERTED = "asserted"
+STATUS_CONFIRMED = "confirmed"
+STATUS_NEGATED = "negated"
+STATUS_RETRACTED = "retracted"
+
+ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
+INACTIVE_STATUSES = frozenset({STATUS_NEGATED, STATUS_RETRACTED})
+VALID_STATUSES = ACTIVE_STATUSES | INACTIVE_STATUSES
+
 
 @dataclass
 class Edge:
@@ -43,9 +53,24 @@ class Edge:
             raise ValueError("Edge.weight must be in [0.05, 1.0]")
 
     @property
+    def status(self) -> str:
+        """Belief-статус ребра (M47.1); без метки — ``asserted``."""
+        return str(self.metadata.get("status") or STATUS_ASSERTED)
+
+    @property
+    def is_active(self) -> bool:
+        """Ребро участвует в выводе: ``asserted`` или ``confirmed``."""
+        return self.status in ACTIVE_STATUSES
+
+    @property
+    def is_retracted(self) -> bool:
+        """Пользователь отменил собственное утверждение (M47.1)."""
+        return self.status == STATUS_RETRACTED
+
+    @property
     def is_negated(self) -> bool:
-        """Ребро опровергнуто более поздним фактом (DEBT-209)."""
-        return self.metadata.get("status") == "negated"
+        """Legacy: ребро не используется (``negated`` или ``retracted``)."""
+        return self.status in INACTIVE_STATUSES
 
     def to_row(self) -> dict[str, Any]:
         """Параметры для INSERT/UPDATE в таблицу edges."""

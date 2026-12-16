@@ -196,6 +196,52 @@ def _ensure_node(
     return node, True
 
 
+def _statement_metadata(
+    statement: Statement,
+    metadata_extra: dict | None,
+    turn_index: int | None,
+    asserted_by: str,
+) -> dict:
+    metadata = {
+        "label": statement.label,
+        "source": statement.source_text,
+        "pos_subject": statement.subject.pos,
+        "pos_object": statement.object.pos,
+    }
+    # Модальность и прочие признаки утверждения должны дойти до ребра:
+    # «должна быть уникальной» → metadata["modality"] = "obligation" (M27).
+    metadata.update(statement.metadata)
+    # M47.1 (ADR-047): статус и происхождение утверждения.
+    metadata.setdefault("status", "asserted")
+    metadata.setdefault("asserted_by", asserted_by)
+    if turn_index is not None:
+        metadata["asserted_turn"] = turn_index
+    if metadata_extra:
+        metadata.update(metadata_extra)
+    return metadata
+
+
+def _new_edge(
+    subject: Node,
+    obj: Node,
+    statement: Statement,
+    owner_id: uuid.UUID | None,
+    weight: float | None,
+    metadata: dict,
+) -> Edge:
+    return Edge(
+        source_id=subject.id,
+        target_id=obj.id,
+        relation_type=statement.relation,
+        weight=max(
+            0.05,
+            min(1.0, statement.weight if weight is None else weight),
+        ),
+        owner_id=owner_id,
+        metadata=metadata,
+    )
+
+
 def _apply_statement(
     graph: KnowledgeGraph,
     statement: Statement,
@@ -203,6 +249,8 @@ def _apply_statement(
     *,
     weight: float | None = None,
     metadata_extra: dict | None = None,
+    turn_index: int | None = None,
+    asserted_by: str = "user",
 ) -> tuple[Node | None, Node | None, Edge | None, bool]:
     subject, subject_created = _ensure_node(
         graph,
@@ -248,28 +296,25 @@ def _apply_statement(
             )
             if save_edge is not None:
                 save_edge(existing)
+        # M47.1 (ADR-047): повтор в другом ходу повышает asserted→confirmed
+        # внутри graph.add_edge; сам повтор дубликатом не считается.
+        candidate = _new_edge(
+            subject,
+            obj,
+            statement,
+            owner_id,
+            weight,
+            _statement_metadata(
+                statement, metadata_extra, turn_index, asserted_by
+            ),
+        )
+        graph.add_edge(candidate)
         return subject, obj, None, False
 
-    metadata = {
-        "label": statement.label,
-        "source": statement.source_text,
-        "pos_subject": statement.subject.pos,
-        "pos_object": statement.object.pos,
-    }
-    # Модальность и прочие признаки утверждения должны дойти до ребра:
-    # «должна быть уникальной» → metadata["modality"] = "obligation" (M27).
-    metadata.update(statement.metadata)
-    if metadata_extra:
-        metadata.update(metadata_extra)
-
-    edge = Edge(
-        source_id=subject.id,
-        target_id=obj.id,
-        relation_type=statement.relation,
-        weight=max(0.05, min(1.0, statement.weight if weight is None else weight)),
-        owner_id=owner_id,
-        metadata=metadata,
+    metadata = _statement_metadata(
+        statement, metadata_extra, turn_index, asserted_by
     )
+    edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
     graph.add_edge(edge)
     return subject, obj, edge, subject_created or object_created
 
@@ -345,6 +390,8 @@ def apply_parse(
     include_all_mentions: bool = False,
     validator: GraphValidator | None = None,
     validate: bool = True,
+    turn_index: int | None = None,
+    asserted_by: str = "user",
 ) -> AppliedParse:
     """Переносит факты из ``ParseResult`` в ``KnowledgeGraph``.
 
@@ -424,6 +471,8 @@ def apply_parse(
             owner_id,
             weight=weight,
             metadata_extra=metadata_extra,
+            turn_index=turn_index,
+            asserted_by=asserted_by,
         )
         if edge is None:
             duplicates += 1

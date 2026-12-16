@@ -443,7 +443,10 @@ class Dialogue:
             self._trace("PARSER_ERROR", asdict(parse.error))
 
         applied = apply_parse(
-            parse, self.graph, owner_id=self.owner_id
+            parse,
+            self.graph,
+            owner_id=self.owner_id,
+            turn_index=self.turn_index,
         )
         self._remember_last_object(parse)
         self._trace(
@@ -641,7 +644,13 @@ class Dialogue:
             },
         )
 
-        applied = apply_parse(parse, self.graph, owner_id=None)
+        applied = apply_parse(
+            parse,
+            self.graph,
+            owner_id=None,
+            turn_index=self.turn_index,
+            asserted_by="ingest",
+        )
         self._trace(
             "GRAPH_APPLIED",
             {
@@ -1118,7 +1127,7 @@ class Dialogue:
             if (
                 edge.source_id not in active_ids
                 or edge.target_id not in active_ids
-                or edge.is_negated
+                or not edge.is_active
             ):
                 continue
             add_edge(edge)
@@ -1128,7 +1137,10 @@ class Dialogue:
         # «друг — это человек» пропадает из промпта. Spreader не трогаем;
         # рёбра между активными узлами уже добавлены и дедуплицируются.
         for edge in self.graph.edges.values():
-            if edge.relation_type is not RelationType.IS_A or edge.is_negated:
+            if (
+                edge.relation_type is not RelationType.IS_A
+                or not edge.is_active
+            ):
                 continue
             if (
                 edge.source_id not in active_ids

@@ -169,6 +169,36 @@ _RELATION_REQUEST_RE = re.compile(
 )
 
 
+# M47.1 (ADR-047): belief-вопросы — об эпистемическом состоянии, а не о
+# факте мира. Узкие шаблоны: «ты в это веришь?» остаётся answer_directly.
+_BELIEF_BELIEVE_RE = re.compile(
+    r"\bты\s+веришь\s*,?\s*(?:в\s+то\s*,?\s*)?что\b", re.IGNORECASE
+)
+_BELIEF_SURE_RE = re.compile(r"\bты\s+уверен[а]?\b", re.IGNORECASE)
+_BELIEF_SOURCE_RE = re.compile(
+    r"\bоткуда\s+ты\s+(?:это\s+|так\s+|об\s+этом\s+)?знаешь\b",
+    re.IGNORECASE,
+)
+_BELIEF_KNOWS_ME_RE = re.compile(
+    r"\bчто\s+ты\s+знаешь\s+(?:обо\s+мне|про\s+меня)\b", re.IGNORECASE
+)
+_BELIEF_TOLD_RE = re.compile(
+    r"\bчто\s+я\s+тебе\s+(?:говорил[а]?|рассказывал[а]?|сказал[а]?)\b",
+    re.IGNORECASE,
+)
+_BELIEF_STOPWORDS = frozenset(
+    {
+        "ты", "я", "мы", "он", "она", "оно", "они", "это", "этот", "эта",
+        "что", "чтобы", "как", "так", "там", "тут", "вот", "же", "ли",
+        "твой", "твоя", "твое", "твои", "мой", "моя", "мое", "мои",
+        "веришь", "думаешь", "уверен", "уверена", "знаешь", "говорил",
+        "говорила", "рассказывал", "рассказывала", "сказал", "сказала",
+        "обо", "мне", "меня", "про", "тебе", "тебя", "они", "все",
+    }
+)
+_BELIEF_RANK = {"confirmed": 3, "asserted": 2, "negated": 1, "retracted": 0}
+
+
 class Intent(str, Enum):
     """Стартовый набор ADR-004 + служебные намерения v0.1."""
 
@@ -193,6 +223,9 @@ class Intent(str, Enum):
     REFLECT_ON_DIALOGUE = "reflect_on_dialogue"
     META_QUESTION = "meta_question"
     ANSWER_IDENTITY = "answer_identity"
+    # M47.1 (ADR-047): вопрос о вере/знании («ты веришь, что я…?»,
+    # «откуда ты знаешь?»), а не о факте мира.
+    ANSWER_BELIEF = "answer_belief"
     TELL_ABOUT_SELF = "tell_about_self"
     CLARIFY_EVENT = "clarify_event"
     # M39: «Расскажи про Солнце» — не отказ, а просьба о рассказе.
@@ -252,6 +285,9 @@ class IntentDecision:
     count_value: str | None = None
     # M46: слово-роль для согласия — «друг» из «назвать меня другом».
     relation_lemma: str | None = None
+    # M47.1 (ADR-047): belief-вопрос — вид и статус известного ребра.
+    belief_kind: str | None = None
+    belief_status: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -901,6 +937,126 @@ def relation_question_decision(
     )
 
 
+def _user_belief_edges(
+    graph: KnowledgeGraph,
+    user: Node | None,
+) -> list:
+    if user is None:
+        return []
+    return [
+        edge
+        for edge in graph.edges.values()
+        if edge.source_id == user.id or edge.target_id == user.id
+    ]
+
+
+def _edge_keywords(graph: KnowledgeGraph, edge) -> set[str]:
+    keywords: set[str] = set()
+    for node_id in (edge.source_id, edge.target_id):
+        node = graph.nodes.get(node_id)
+        if node is None:
+            continue
+        for part in str(node.name).casefold().replace("ё", "е").split("_"):
+            part = re.sub(r"[^а-яa-z-]", "", part)
+            if len(part) >= 3:
+                keywords.add(part)
+    label = normalize_word(str(edge.metadata.get("label") or ""))
+    for part in re.findall(r"[а-яa-z-]{3,}", label):
+        keywords.add(part)
+    return keywords
+
+
+def _belief_token_match(word: str, keyword: str) -> bool:
+    if word == keyword:
+        return True
+    if len(word) >= 5 and len(keyword) >= 5:
+        return word[:5] == keyword[:5]
+    return False
+
+
+def belief_target_edge(
+    graph: KnowledgeGraph,
+    user: Node | None,
+    text: str,
+):
+    """Ребро пользователя, о котором спрашивают «ты веришь, что я X?»."""
+    normalized = normalize_word(text)
+    words = {
+        word
+        for word in re.findall(r"[а-яa-z-]{3,}", normalized)
+        if word not in _BELIEF_STOPWORDS
+    }
+    if not words or user is None:
+        return None
+    best = None
+    best_key = None
+    for edge in _user_belief_edges(graph, user):
+        keywords = _edge_keywords(graph, edge)
+        score = sum(
+            1
+            for word in words
+            if any(_belief_token_match(word, kw) for kw in keywords)
+        )
+        if score <= 0:
+            continue
+        key = (
+            score,
+            _BELIEF_RANK.get(edge.status, 0),
+            edge.weight,
+            str(edge.id),
+        )
+        if best_key is None or key > best_key:
+            best = edge
+            best_key = key
+    return best
+
+
+def belief_question_decision(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None = None,
+) -> IntentDecision | None:
+    """«Ты веришь, что я…?», «Откуда ты знаешь?» и др. (M47.1, ADR-047)."""
+    if not result.markers.is_question:
+        return None
+    text = normalize_word(result.text)
+    user = graph.find_user_node(owner_id)
+    edges = _user_belief_edges(graph, user)
+    confirmed = any(edge.status == "confirmed" for edge in edges)
+    asserted = any(edge.status == "asserted" for edge in edges)
+
+    def decision(kind: str, status: str | None) -> IntentDecision:
+        return IntentDecision(
+            Intent.ANSWER_BELIEF,
+            confidence=1.0,
+            topic=user,
+            belief_kind=kind,
+            belief_status=status,
+            reason=f"belief question: {kind}",
+        )
+
+    if _BELIEF_KNOWS_ME_RE.search(text):
+        status = "confirmed" if confirmed else ("asserted" if asserted else None)
+        return decision("knows_about_me", status)
+    if _BELIEF_TOLD_RE.search(text):
+        status = "confirmed" if confirmed else ("asserted" if asserted else None)
+        return decision("what_told", status)
+    if _BELIEF_SOURCE_RE.search(text):
+        status = "confirmed" if confirmed else ("asserted" if asserted else None)
+        return decision("source", status)
+    if _BELIEF_BELIEVE_RE.search(text) or (
+        _BELIEF_SURE_RE.search(text) and "что" in text.split()
+    ):
+        edge = belief_target_edge(graph, user, result.text)
+        return decision(
+            "believe", edge.status if edge is not None else None
+        )
+    if _BELIEF_SURE_RE.search(text):
+        status = "confirmed" if confirmed else ("asserted" if asserted else None)
+        return decision("sure", status)
+    return None
+
+
 def recent_event_node(
     graph: KnowledgeGraph,
     memory: WorkingMemory,
@@ -1380,6 +1536,14 @@ def choose_intent(
     )
     if creator_decision is not None:
         return creator_decision
+
+    # M47.1 (ADR-047): «ты веришь, что я…?», «откуда ты знаешь?»,
+    # «что ты знаешь обо мне?» — вопрос о вере/знании, не о факте.
+    # Стоит после creator: «ты веришь в то, что я твой создатель?»
+    # остаётся confirm_creator (M45).
+    belief_decision = belief_question_decision(result, graph, owner_id)
+    if belief_decision is not None:
+        return belief_decision
 
     # M45: реплики о самом разговоре остаются диалогом и не попадают
     # в граф как факт («ты перешёл на вы», «ты не следишь за контекстом»).
