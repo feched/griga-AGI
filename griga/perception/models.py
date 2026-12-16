@@ -96,6 +96,9 @@ class Statement:
     source_text: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
     correction: bool = False
+    # M47.2 (ADR-047): «я не X» — попытка отменить собственное
+    # утверждение/роль пользователя, а не отрицание факта о мире.
+    retraction: bool = False
 
     @property
     def is_fact(self) -> bool:

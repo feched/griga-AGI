@@ -400,6 +400,14 @@ _NEGATION_RE = re.compile(
 _CORRECTION_RE = re.compile(
     r"^\s*(?:нет|не)\s*[,:;—–-]\s*\S", re.IGNORECASE
 )
+# M47.2: «я не обзор, я саша» — две клаузы, вторая тоже от первого лица.
+# Только именная ретракция «я не X» (не «я не рассказывал, …»): иначе
+# запятая с «я» рвёт обычные продолжения и коррекции.
+_RETRACTION_CLAUSE_RE = re.compile(
+    r"^(?P<left>(?:я|мы)\s+(?:больше\s+)?не\s+[А-Яа-яЁёA-Za-z]+)"
+    r"\s*,\s*(?=(?:я|мы)\b)",
+    re.IGNORECASE,
+)
 
 # Местоимения и притяжательные формы первого лица → узел «пользователь».
 _FIRST_PERSON_FORMS = frozenset(
@@ -830,20 +838,29 @@ def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
     """
     parts: list[str] = []
     for sentence in sentences:
-        for part in _COORDINATION_SPLIT_RE.split(sentence):
-            part = part.strip()
-            if not part:
-                continue
-            match = _COPULAR_COORDINATION_RE.match(part)
-            if match is None:
-                parts.append(part)
-                continue
-            left = match.group("left").strip()
-            right = match.group("right").strip()
-            if left and right:
-                parts.extend([left, right])
-            else:
-                parts.append(part)
+        # M47.2: «я не обзор, я саша» — две клаузы от первого лица.
+        # Отрицание в первой не должно гасить имя во второй.
+        match = _RETRACTION_CLAUSE_RE.match(sentence.strip())
+        pieces = (
+            [match.group("left"), sentence.strip()[match.end() :]]
+            if match is not None
+            else [sentence]
+        )
+        for piece in pieces:
+            for part in _COORDINATION_SPLIT_RE.split(piece):
+                part = part.strip()
+                if not part:
+                    continue
+                match = _COPULAR_COORDINATION_RE.match(part)
+                if match is None:
+                    parts.append(part)
+                    continue
+                left = match.group("left").strip()
+                right = match.group("right").strip()
+                if left and right:
+                    parts.extend([left, right])
+                else:
+                    parts.append(part)
     return tuple(parts)
 
 
@@ -1800,6 +1817,7 @@ class PerceptionParser:
         is_question: bool,
         sentence: str,
         metadata: dict[str, str] | None = None,
+        retraction: bool = False,
     ) -> Statement:
         statement_metadata = {
             "parser": "udpipe" if self.syntax else "heuristic"
@@ -1817,6 +1835,7 @@ class PerceptionParser:
             source_text=sentence,
             metadata=statement_metadata,
             correction=bool(_CORRECTION_RE.match(sentence.strip())),
+            retraction=retraction,
         )
 
     def _verb_relation(
@@ -3308,7 +3327,13 @@ class PerceptionParser:
                 continue
             case = str(root.feats.get("Case") or "").casefold()
             if case and case not in {"nom", "nominative"}:
-                continue
+                # M47.2: неодушевлённое «я не обзор» UDPipe помечает
+                # винительным, хотя это именная реплика об отмене роли.
+                if not (
+                    polarity is Polarity.NEGATED
+                    and case in {"acc", "accusative"}
+                ):
+                    continue
             subject = tree.subject_of(root)
             if subject is None or not self._is_first_person(subject):
                 continue
@@ -3329,6 +3354,7 @@ class PerceptionParser:
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
+                        retraction=polarity is Polarity.NEGATED,
                     )
                 )
                 continue
@@ -3336,9 +3362,28 @@ class PerceptionParser:
             lemma = profession.lemma
             # «Я — обзор / улей / ночь»: существительное без глагольной
             # связи не делает пользователя обзором (M45).
-            if lemma not in _HUMAN_NOUNS and not lemma.endswith(
+            is_human = lemma in _HUMAN_NOUNS or lemma.endswith(
                 _HUMAN_SUFFIXES
-            ):
+            )
+            if not is_human:
+                # M47.2 (ADR-047): «я не обзор» — это ретракция
+                # собственного утверждения/роли, даже если
+                # существительное не человек. Мир по-прежнему гасится
+                # negate_edge, пользовательская идентичность —
+                # retract_edge в materialize.
+                if polarity is Polarity.NEGATED:
+                    statements.append(
+                        self._statement(
+                            user,
+                            RelationType.IS_A,
+                            profession,
+                            "это",
+                            polarity=polarity,
+                            is_question=is_question,
+                            sentence=sentence,
+                            retraction=True,
+                        )
+                    )
                 continue
 
             if lemma in _ROLE_NOUNS:
@@ -3351,6 +3396,7 @@ class PerceptionParser:
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
+                        retraction=polarity is Polarity.NEGATED,
                     )
                 )
                 continue
@@ -3364,6 +3410,7 @@ class PerceptionParser:
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
+                    retraction=polarity is Polarity.NEGATED,
                 )
             )
             for child in root.children:

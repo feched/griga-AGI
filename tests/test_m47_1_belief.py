@@ -127,7 +127,9 @@ def test_repeat_within_same_turn_stays_asserted(parser):
     assert edge.metadata["asserted_turn"] == 3
 
 
-def test_negated_edge_is_not_auto_promoted(parser):
+def test_negated_edge_is_restored_to_asserted_not_confirmed(parser):
+    # M47.2 (DEBT-316): положительное повторное утверждение чинит negated
+    # через restore_edge в asserted, но не перескакивает в confirmed.
     graph = KnowledgeGraph(MemoryStorage())
     apply_parse(parser.parse("трава синяя"), graph, turn_index=0)
     edge = edge_to(graph, "синий")
@@ -135,8 +137,10 @@ def test_negated_edge_is_not_auto_promoted(parser):
     graph.set_status(edge.id, STATUS_NEGATED)
 
     apply_parse(parser.parse("трава синяя"), graph, turn_index=1)
-    assert graph.get_status(edge.id) == STATUS_NEGATED
-    assert edge.weight == Edge.MIN_WEIGHT
+    assert graph.get_status(edge.id) == STATUS_ASSERTED
+    assert edge.weight > Edge.MIN_WEIGHT
+    assert edge.metadata.get("asserted_turn") == 1
+    assert "negated_by" not in edge.metadata
 
 
 def test_confirmed_edge_keeps_first_confirmation_turn(parser):

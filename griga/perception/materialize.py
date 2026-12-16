@@ -15,6 +15,7 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
 from griga.perception.models import (
+    USER_LEMMA,
     Mention,
     ParseResult,
     Polarity,
@@ -118,6 +119,7 @@ class AppliedParse:
     duplicate_edges: int = 0
     conflicting_edges: int = 0
     negated_edges: tuple[Edge, ...] = ()
+    retracted_edges: tuple[Edge, ...] = ()
 
     @property
     def node_count(self) -> int:
@@ -319,6 +321,77 @@ def _apply_statement(
     return subject, obj, edge, subject_created or object_created
 
 
+def _is_user_identity_statement(statement: Statement) -> bool:
+    """«Я не X» об идентичности/роли пользователя (M47.2, ADR-047 §4)."""
+    is_user = (
+        statement.subject.node_type is NodeType.USER
+        or statement.subject.lemma == USER_LEMMA
+    )
+    if not is_user:
+        return False
+    if statement.relation in {
+        RelationType.IS_A,
+        RelationType.WORKS_AS,
+        RelationType.WORKS_IN,
+    }:
+        return True
+    return (
+        statement.relation is RelationType.RELATED_TO
+        and bool(statement.label)
+        and statement.label.strip().casefold() == "имя"
+    )
+
+
+def _is_retractable_edge(edge: Edge) -> bool:
+    """Какие рёбра пользователя отменяются через ``retract_edge``.
+
+    Мир (свойства, причины, отношения) остаётся на ``negate_edge``:
+    «трава не синяя» — не отмена собственного высказывания, а факт о мире.
+    """
+    if edge.relation_type in {
+        RelationType.IS_A,
+        RelationType.WORKS_AS,
+        RelationType.WORKS_IN,
+    }:
+        return True
+    return (
+        edge.relation_type is RelationType.RELATED_TO
+        and str(edge.metadata.get("label") or "").strip().casefold() == "имя"
+    )
+
+
+def _retract_for_statement(
+    graph: KnowledgeGraph,
+    statement: Statement,
+    owner_id: uuid.UUID | None,
+    *,
+    source: str | None = None,
+    turn: int | None = None,
+) -> list[Edge]:
+    """Гасит пользовательскую идентичность статусом ``retracted`` (M47.2)."""
+    subject = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    if subject is None:
+        return []
+    wanted = normalize_word(statement.object.lemma)
+    retracted: list[Edge] = []
+    for edge in graph.get_out_edges(subject.id):
+        if not edge.is_active or not _is_retractable_edge(edge):
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is None or normalize_word(target.name) != wanted:
+            continue
+        retracted.append(
+            graph.retract_edge(
+                edge,
+                source=source or statement.source_text,
+                turn=turn,
+            )
+        )
+    return retracted
+
+
 def _negate_for_statement(
     graph: KnowledgeGraph,
     statement: Statement,
@@ -430,6 +503,7 @@ def apply_parse(
                 remember(node)
 
     negated_edges: list[Edge] = []
+    retracted_edges: list[Edge] = []
 
     for statement in result.statements:
         if statement.is_question:
@@ -437,10 +511,26 @@ def apply_parse(
             continue
 
         # Коррекция и отрицание гасят старые рёбра (DEBT-209).
+        # M47.2 (ADR-047 §4): «я не X» об идентичности пользователя —
+        # не отрицание мира, а отмена собственного утверждения (retracted).
         if statement.correction or statement.polarity is Polarity.NEGATED:
-            negated_edges.extend(
-                _negate_for_statement(graph, statement, owner_id)
-            )
+            if (
+                statement.polarity is Polarity.NEGATED
+                and _is_user_identity_statement(statement)
+            ):
+                retracted_edges.extend(
+                    _retract_for_statement(
+                        graph,
+                        statement,
+                        owner_id,
+                        source=statement.source_text,
+                        turn=turn_index,
+                    )
+                )
+            else:
+                negated_edges.extend(
+                    _negate_for_statement(graph, statement, owner_id)
+                )
             if not statement.is_fact:
                 skipped += 1
                 continue
@@ -489,4 +579,5 @@ def apply_parse(
         duplicate_edges=duplicates,
         conflicting_edges=conflicts,
         negated_edges=tuple(negated_edges),
+        retracted_edges=tuple(retracted_edges),
     )

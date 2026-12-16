@@ -1438,6 +1438,33 @@ class Generator:
         )
 
         if not facts:
+            # M47.2 (ADR-047): «я не обзор» — не «отрицание в граф не
+            # записываю», а явное «больше не считаю тебя обзором».
+            retractions = [
+                statement
+                for statement in result.statements
+                if statement.retraction
+            ]
+            if retractions:
+                statement = retractions[-1]
+                node = self.graph.find_visible_node(
+                    statement.object.lemma,
+                    statement.object.node_type,
+                    owner_id,
+                )
+                values = {
+                    "X": self._slot_from_statement(statement, 1, node)
+                }
+                specific = [
+                    candidate
+                    for candidate in self._simple_candidates(
+                        Intent.ACKNOWLEDGE, values=values
+                    )
+                    if candidate.construction.id == "ack_retraction"
+                ]
+                if specific:
+                    return specific
+
             # Отрицание/«наверное» — честно подтверждаем, но в граф не пишем.
             for construction in by_intent(
                 self.constructions, Intent.ACKNOWLEDGE

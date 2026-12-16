@@ -719,6 +719,16 @@
       "weight": 0.6
     },
     {
+      "id": "ack_retraction",
+      "intent": "запомнить_факт",
+      "template": "Понял, больше не считаю тебя {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "instrumental"}
+      },
+      "weight": 1.2
+    },
+    {
       "id": "ack_generic",
       "intent": "запомнить_факт",
       "template": "Понял. Записал.",
