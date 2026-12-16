@@ -36,7 +36,8 @@ from griga.speech.language import DEFAULT_LANGUAGE, detect_language
 from griga.speech.preprocessor import (
     rewrite_self_pronouns,
     strip_conj_flip,
-    strip_fillers,
+    strip_discourse_markers,
+    strip_empathy_clauses,
     strip_repeats,
 )
 
@@ -1041,7 +1042,10 @@ class Verifier:
         ``tell_story`` разрешают развёрнутые описания, ``answer_why``
         опирается на базовую связь ``CAUSES``.
         """
-        text = strip_fillers(llm_text)
+        # M47.6 (ADR-047): эмпатия и служебные слова снимаются раздельно.
+        # Финальный текст пользователя это не трогает (M46.2).
+        text = strip_empathy_clauses(llm_text)
+        text = strip_discourse_markers(text)
         text = strip_conj_flip(text)
         self_intent = self._is_self_intent(intent)
         direct_self_classes = (

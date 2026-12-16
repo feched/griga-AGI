@@ -148,7 +148,20 @@ def rewrite_self_pronouns(text: str) -> str:
     return _SELF_PRONOUN_RE.sub("Гриша", text)
 
 
-def _strip_sentence(sentence: str) -> str:
+def _rewrite_sentences(text: str, rewrite) -> str:
+    if not text:
+        return ""
+    sentences = _SENTENCE_RE.findall(text)
+    cleaned = [
+        stripped
+        for sentence in sentences
+        if (stripped := rewrite(sentence.strip()))
+    ]
+    return " ".join(cleaned)
+
+
+def _strip_empathy_sentence(sentence: str) -> str:
+    """Снимает эмпатийный оборот: «Понимаю, что…», «Рад…», «Извини…»."""
     text = sentence.strip()
     if not text:
         return ""
@@ -166,6 +179,14 @@ def _strip_sentence(sentence: str) -> str:
             text = text[contrast.end() :].strip()
         else:
             return ""
+    return text
+
+
+def _strip_discourse_sentence(sentence: str) -> str:
+    """Снимает вводные слова и просьбы уточнить, не трогая эмпатию."""
+    text = sentence.strip()
+    if not text:
+        return ""
 
     # Короткое вводное слово («Слушай, …», «К сожалению, …»).
     previous = None
@@ -180,19 +201,26 @@ def _strip_sentence(sentence: str) -> str:
     return text
 
 
+def strip_empathy_clauses(text: str) -> str:
+    """Убирает целые эмпатийные обороты («Понимаю, что…», «Рад…»).
+
+    Это не филлеры: эмпатия — мягкое содержание ответа. Отдельная
+    функция нужна, чтобы Верификатор мог отличить её от служебных слов
+    и не путать с фактом о мире (M47.6, ADR-047).
+    """
+    return _rewrite_sentences(text, _strip_empathy_sentence)
+
+
+def strip_discourse_markers(text: str) -> str:
+    """Убирает вводные слова («Слушай, …», «Короче, …») и просьбы уточнить."""
+    return _rewrite_sentences(text, _strip_discourse_sentence)
+
+
 def strip_fillers(text: str) -> str:
     """Убирает служебные обороты из начала и конца предложений.
 
-    Возвращает текст без «Понимаю, что…», «Извини…», «Рад…»,
-    «К сожалению…», «Слушай, …» и их хвостовых вариантов. Если после
-    очистки не осталось ни одного утверждения, возвращает пустую строку.
+    Совместимая обёртка M40: сначала эмпатийные обороты, затем вводные
+    слова. Новому коду лучше называть функции явно: «эмпатия» и
+    «дискурс» — разные вещи (M47.6, ADR-047).
     """
-    if not text:
-        return ""
-    sentences = _SENTENCE_RE.findall(text)
-    cleaned = [
-        stripped
-        for sentence in sentences
-        if (stripped := _strip_sentence(sentence))
-    ]
-    return " ".join(cleaned)
+    return strip_discourse_markers(strip_empathy_clauses(text))
