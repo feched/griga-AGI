@@ -104,6 +104,16 @@ def is_retracted(self) -> bool:   # status == "retracted"
 опираются `_llm_context`, `Spreader` и тесты. Новый код читает
 `is_active`/`is_retracted`.
 
+**Реализовано в M47.1 (v0.5.0, в работе):** `Edge.status` (по умолчанию
+`asserted`), `is_active`, `is_retracted`, legacy `is_negated`; API
+`KnowledgeGraph.set_status(edge_id, status)` / `get_status(edge_id)` /
+`is_active(edge_id)` и `confirm_edge(edge, turn=, by=, session_id=)`.
+`apply_parse(..., turn_index=, asserted_by=)` штампует `status`,
+`asserted_by`, `asserted_turn`; повтор в другом ходу повышает
+`asserted → confirmed` через `add_edge`, `confirmed`/`negated` не
+повышаются. `restore_edge`, явное подтверждение по маркерам и
+`scope`/`session_id` в M47.1 не входят (M47.2/M47.3).
+
 ### 2. Статусы: четыре, без «inferred_by_llm»
 
 | Статус | Смысл | В промпте | Пример |
@@ -180,6 +190,16 @@ Belief-интенты (M47.1):
   «ты так говорил, но подтверждения у меня нет»; нет ребра: «я такого
   не помню».
 - `answer_belief` рёбер не пишет.
+
+**Реализовано в M47.1 (v0.5.0, в работе):** `Intent.ANSWER_BELIEF`
+(`"answer_belief"`), классификатор `belief_question_decision` после
+`creator_question_decision` (чтобы «ты веришь в то, что я твой
+создатель?» осталось `confirm_creator`), шаблоны по статусам:
+`confirmed` → «Да, я это знаю.», `asserted` → «Ты так говорил, но
+подтверждения у меня нет.», нет ребра → «Я такого не помню.»;
+«что ты знаешь обо мне?», «что я тебе говорил?», «откуда ты знаешь?»,
+«ты уверен?». Верификатор: `REASON_STALE_REFERENCE`, белый список
+только по активным статусам, `stale_facts` даёт `stale_reference`.
 
 ### 4. Ретрактция
 
@@ -402,8 +422,8 @@ M47.7 — не переписывать, а **закрыть тестом на �
 | --- | --- | --- | --- |
 | M47.6 | `strip_fillers` → два маркера, инварианты | — | v0.4.8 |
 | M47.7 | `CAUSES` из «из-за того что»: тест и точечный фикс | — | v0.4.8 |
-| M47.1 | Belief-ядро: статусы, `confirm_edge`, `restore_edge`, `answer_belief` | — | v0.5.0 |
-| M47.2 | Ретрактция: `retract_edge`, `stale_reference`, фильтры | M47.1 | v0.5.0 |
+| M47.1 | Belief-ядро: статусы, `confirm_edge`, `set_status`/`get_status`/`is_active`, auto-confirm, `answer_belief` | — | v0.5.0 |
+| M47.2 | Ретрактция: `retract_edge`, `restore_edge`, `stale_reference`, фильтры | M47.1 | v0.5.0 |
 | M47.3 | Изоляция сессий: `session_id`, `scope`, `for_session` | M47.1 | v0.5.0 |
 | M47.4 | Claim-level Верификатор: verdict'ы, вырезание предложений | M47.1 | v0.5.1 |
 | M47.5 | Арбитр symbolic vs LLM: `fact_coverage`, `SYMBOLIC_FIRST` | M47.4 | v0.5.1 |
@@ -427,6 +447,10 @@ M47.1. Не тащить в релиз то, что не закрылось за
   поэтому существующие тесты на `reason == "hallucination"` не про
   отменённые факты: это мировые отрицания и unsupported-описания.
   M47.2 всё равно прогоняет полный набор и явно разделяет причины.
+  **Проверено перед M47.1:** `pytest -k "hallucination"` — 12 passed
+  (подмена/лишний факт/отрицание, unsupported-описания пингвинов,
+  речевые акты и ingest-summary); ни один из этих тестов не про
+  ретракцию, так что `stale_reference` их не меняет.
 
 ### Гейты
 

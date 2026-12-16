@@ -75,12 +75,21 @@
 
 ## v0.5 — Belief-state, ретракция и Верификатор (M47.1–M47.5, ADR-047)
 
-- **M47.1 — Belief-ядро:** статусы `asserted`/`confirmed`/`negated`/
-  `retracted` в `Edge.metadata` (без миграций), `confirm_edge`,
-  `answer_belief`: «я знаю» vs «ты говоришь» (DEBT-310).
-- **M47.2 — Ретрактция:** «я не обзор» → `retracted`, `stale_reference`
-  вместо галлюцинации; `restore_edge` для `negated`/`retracted`
-  (DEBT-308, DEBT-316).
+- **M47.1 — Belief-ядро (сделано, код + тесты):** статусы
+  `asserted`/`confirmed`/`negated`/`retracted` в `Edge.metadata` (без
+  миграций), `Edge.status`/`is_active`/`is_retracted` (legacy
+  `is_negated`), API графа `set_status`/`get_status`/`is_active` и
+  `confirm_edge`; auto-confirm `asserted → confirmed` в `add_edge` при
+  повторе в другом ходу (`asserted_by`/`asserted_turn`,
+  `confirmed_by`/`confirmed_turn`/`confirmed_session_id`); Верификатор
+  фильтрует белый список по активным статусам и готов к
+  `stale_reference`; новый интент `answer_belief` по статусам.
+  `restore_edge`, явное подтверждение и `scope` — в M47.2/M47.3.
+  15 тестов в `tests/test_m47_1_belief.py`.
+- **M47.2 — Ретрактция:** «я не обзор» → `retracted`,
+  `stale_reference` вместо галлюцинации; `restore_edge` для
+  `negated`/`retracted` (DEBT-308, DEBT-316; `negated` —
+  авто-восстановление не делаем, только явный `restore_edge`).
 - **M47.3 — Изоляция сессий:** `session_id`, scope
   `global`/`user`/`session`; `asserted`-идентичность сессионная,
   `confirmed` — пользовательская (DEBT-309).
