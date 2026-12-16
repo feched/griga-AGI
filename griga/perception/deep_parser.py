@@ -1676,6 +1676,21 @@ class DeepParser(PerceptionParser):
             effect = tree.token(cause.head)
             if effect is None:
                 continue
+            # M47.7 (DEBT-315): «из-за того, что мало отдыхал» — UDPipe
+            # вешает придаточное как acl на «того», а не advcl на глагол.
+            # Причина — глагол в придаточном, а не служебное «то».
+            if normalize_word(cause.lemma or cause.form) == "то":
+                clause = next(
+                    (
+                        child
+                        for child in cause.children
+                        if child.deprel in {"acl", "acl:relcl"}
+                        and self._is_verb(child)
+                    ),
+                    None,
+                )
+                if clause is not None:
+                    cause = clause
             if self._is_verb(effect):
                 return cause, effect
         return None, None
