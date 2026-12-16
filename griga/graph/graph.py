@@ -10,6 +10,7 @@ from griga.graph.edge import (
     INACTIVE_STATUSES,
     STATUS_ASSERTED,
     STATUS_CONFIRMED,
+    STATUS_RETRACTED,
     VALID_STATUSES,
     Edge,
 )
@@ -234,7 +235,21 @@ class KnowledgeGraph:
             edge.source_id, edge.target_id, edge.relation_type
         )
         if existing is not None:
-            self._maybe_auto_confirm(existing, edge)
+            if existing.is_active:
+                self._maybe_auto_confirm(existing, edge)
+            elif edge.is_active:
+                # M47.2 (ADR-047, DEBT-316): положительное утверждение того
+                # же триплета после negated/retracted явно возвращает ребро
+                # в активное состояние. Мир так лечится от «синяя → нет,
+                # зелёная → синяя», пользователь — от «я обзор → я не обзор
+                # → я обзор».
+                self.restore_edge(
+                    existing,
+                    source=edge.metadata.get("source"),
+                    turn=edge.metadata.get("asserted_turn"),
+                    weight=edge.weight,
+                    by=edge.metadata.get("asserted_by"),
+                )
             return existing
 
         edge.id = self.storage.save_edge(edge)
@@ -318,6 +333,128 @@ class KnowledgeGraph:
                 "status": previous_metadata.get("status"),
             },
             after={"weight": target.weight, "status": "negated"},
+            source=source,
+        )
+        return target
+
+    def retract_edge(
+        self,
+        edge: Edge | uuid.UUID | str,
+        *,
+        source: str | None = None,
+        turn: int | None = None,
+    ) -> Edge:
+        """Отменяет собственное утверждение пользователя (M47.2, ADR-047 §4).
+
+        В отличие от ``negate_edge`` («мир устроен иначе»), здесь ставится
+        ``status = "retracted"``: пользователь сказал и берёт назад.
+        Ребро не удаляется, вес уходит в минимум схемы; ``asserted_*``
+        сохраняются для истории, ``retracted_by``/``retracted_turn``
+        фиксируют отмену.
+        """
+        target = self._resolve_edge(edge)
+        if target.status == STATUS_RETRACTED:
+            return target
+        previous_weight = target.weight
+        previous_metadata = dict(target.metadata)
+        metadata = {**previous_metadata, "status": STATUS_RETRACTED}
+        if source:
+            metadata["retracted_by"] = source
+        if turn is not None:
+            metadata["retracted_turn"] = turn
+        target.weight = Edge.MIN_WEIGHT
+        target.metadata = metadata
+        try:
+            self.storage.save_edge(target)
+        except Exception:
+            target.weight = previous_weight
+            target.metadata = previous_metadata
+            raise
+        self._audit(
+            "edge",
+            target.id,
+            "retract",
+            before={
+                "weight": previous_weight,
+                "status": previous_metadata.get("status"),
+            },
+            after={
+                "weight": target.weight,
+                "status": STATUS_RETRACTED,
+                "retracted_turn": metadata.get("retracted_turn"),
+            },
+            source=source,
+        )
+        return target
+
+    def restore_edge(
+        self,
+        edge: Edge | uuid.UUID | str,
+        *,
+        source: str | None = None,
+        turn: int | None = None,
+        weight: float | None = None,
+        by: str | None = None,
+    ) -> Edge:
+        """Возвращает погашенное/отменённое ребро в ``asserted`` (M47.2).
+
+        Чинит оба неактивных статуса — ``negated`` (DEBT-316) и
+        ``retracted``. Активные рёбра не трогает: подтверждение —
+        отдельная операция ``confirm_edge``. Поля ``retracted_*`` и
+        ``negated_by`` очищаются, ``asserted_turn`` обновляется.
+        """
+        target = self._resolve_edge(edge)
+        if target.is_active:
+            return target
+        previous_weight = target.weight
+        previous_metadata = dict(target.metadata)
+        metadata = {
+            key: value
+            for key, value in previous_metadata.items()
+            if key
+            not in {
+                "retracted_by",
+                "retracted_turn",
+                "negated_by",
+                "confirmed_by",
+                "confirmed_turn",
+                "confirmed_session_id",
+            }
+        }
+        metadata["status"] = STATUS_ASSERTED
+        if source:
+            metadata["source"] = source
+        if turn is not None:
+            metadata["asserted_turn"] = turn
+        if by:
+            metadata["asserted_by"] = by
+        new_weight = 0.5 if weight is None else float(weight)
+        if new_weight <= Edge.MIN_WEIGHT:
+            new_weight = 0.5
+        new_weight = round(
+            min(Edge.MAX_WEIGHT, max(Edge.MIN_WEIGHT, new_weight)), 6
+        )
+        target.weight = new_weight
+        target.metadata = metadata
+        try:
+            self.storage.save_edge(target)
+        except Exception:
+            target.weight = previous_weight
+            target.metadata = previous_metadata
+            raise
+        self._audit(
+            "edge",
+            target.id,
+            "restore",
+            before={
+                "weight": previous_weight,
+                "status": previous_metadata.get("status"),
+            },
+            after={
+                "weight": target.weight,
+                "status": STATUS_ASSERTED,
+                "asserted_turn": metadata.get("asserted_turn"),
+            },
             source=source,
         )
         return target
