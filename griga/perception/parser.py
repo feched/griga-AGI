@@ -4364,6 +4364,19 @@ class PerceptionParser:
             return []
 
         user = self._user_mention()
+        if self.morph.is_name_word(profession.form or profession.lemma):
+            return [
+                self._statement(
+                    user,
+                    RelationType.RELATED_TO,
+                    profession,
+                    USER_NAME_LABEL,
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                    retraction=polarity is Polarity.NEGATED,
+                )
+            ]
         statements = [
             self._statement(
                 user,
