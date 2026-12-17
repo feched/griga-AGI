@@ -118,6 +118,33 @@ _SPEECH_PREDICATE_LEMMAS = frozenset(
 # Служебные существительные сводки ingest: «узнал N фактов», «главная
 # тема — X». Это не факты о мире, а отчёт о собственной работе.
 _SUMMARY_NOUNS = frozenset({"факт", "тема", "текст", "слово", "сообщение"})
+
+# M47.2: предложения помощи и модально-оценочные состояния — не факты
+# о мире. «Если есть вопросы или нужна помощь» не должно блокировать
+# ответ LLM как галлюцинация.
+_SERVICE_NOUNS = frozenset({"вопрос", "помощь", "просьба"})
+_SOFT_EVALUATIVE_PREDICATES = frozenset(
+    {
+        "нужный",
+        "нужно",
+        "важный",
+        "важно",
+        "сложный",
+        "сложно",
+        "интересный",
+        "интересно",
+        "простой",
+        "просто",
+        "понятный",
+        "понятно",
+        "должный",
+        "должен",
+        "обязанный",
+        "возможный",
+        "невозможный",
+    }
+)
+
 # Классы, которыми Гриша вправе себя называть. Список — не словарь
 # мира, а страховка для графа без self-узла: подмена на «человека»
 # должна блокироваться и без сида.
@@ -744,6 +771,29 @@ class Verifier:
             return True
         return False
 
+    @staticmethod
+    def _is_service_or_modal_claim(claim: Statement) -> bool:
+        """M47.2: служебная лексика и модальные ``has_property`` — не факт.
+
+        «Если у тебя есть вопросы или нужна помощь» — предложение
+        помощи, а не утверждение о мире. Оценочные и модальные свойства
+        («нужный», «важный», «должный») — состояние/оценка, а не
+        устойчивый факт графа.
+        """
+        subject = _lemma_base(claim.subject.lemma)
+        obj = _lemma_base(claim.object.lemma)
+        if claim.relation is RelationType.HAS_PROPERTY and (
+            claim.metadata.get("modality")
+            or subject in _SERVICE_NOUNS
+            or obj in _SOFT_EVALUATIVE_PREDICATES
+        ):
+            return True
+        return (
+            claim.relation
+            in {RelationType.RELATED_TO, RelationType.HAS_PROPERTY}
+            and (subject in _SERVICE_NOUNS or obj in _SERVICE_NOUNS)
+        )
+
     def _user_name_aliases(self) -> set[str]:
         """M47.2: имена пользователя из графа для кореференции в Верификаторе.
 
@@ -1353,6 +1403,10 @@ class Verifier:
                 continue
             # M45: «понял / прочитал / слушаю» — речевой акт, а не факт.
             if self._is_meta_speech_claim(claim):
+                continue
+            # M47.2: «есть вопросы», «нужна помощь», оценочные
+            # has_property — служебная лексика, а не факт о мире.
+            if self._is_service_or_modal_claim(claim):
                 continue
             matches = self._matching_allowed(
                 claim, allowed_by_key, synonyms, parents
