@@ -33,6 +33,7 @@ coverage.xml
 data/*
 !data/safety_rules.json
 !data/synonyms.json
+!data/azbuka.json
 reports/
 *.log
 *.jsonl
