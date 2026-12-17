@@ -121,7 +121,7 @@ ADR и кодом.
 
 | ID | Вопрос | Где | Приоритет | Статус |
 |---|---|---|---|---|
-| DEBT-308 | Ретракция неполная: «я не обзор» не отменяет более раннее ошибочное `is_a`/свойство о пользователе; отрицание исправляет только текущую реплику | `dialogue.py`, `perception/parser.py` | P2 | open |
+| DEBT-308 | Ретракция неполная: «я не обзор» не отменяла более раннее ошибочное `is_a`/свойство о пользователе. Закрыто в v0.5.0 (M47.2): `retract_edge` и `Statement.retraction`, `apply_parse` ретрактит пользовательскую идентичность, «я не обзор» → `retracted` и «Понял, больше не считаю тебя обзором» | ADR-047 §10, `graph/graph.py`, `perception/materialize.py`, `speech/generator.py`, `tests/test_m47_2_retraction.py` | P2 | closed |
 | DEBT-309 | Имя и личные факты не изолируются внутри одной сессии при смене пользователя; `last_unknown_words` не сбрасывается вместе с профилем | `dialogue.py`, `memory/users.py` | P2 | open |
 | DEBT-310 | Нет belief-state: `CONFIRM_CREATOR` подтверждает сохранённый факт, но Гриша не различает «я знаю» и «ты говоришь»; вопрос «ты веришь?» не получает ответа о вере. M47.1: статусы, auto-confirm и `answer_belief` сделаны; сессионный scope — M47.3 | `speech/intents.py`, `speech/generator.py` | P2 | open (M47.3: scope) |
 | DEBT-311 | «Ты понял?» смотрит только на `last_unknown_words` последнего инжеста, а не на все реплики с момента явного подтверждения | `dialogue.py`, `speech/generator.py` | P3 | open |
@@ -134,7 +134,7 @@ ADR и кодом.
 | DEBT-313 | P1.2: ingested-текст от первого лица и причастные обороты создавали факты о пользователе («пользователь related_to дружба» из «связанный с кем-то дружбой»); фильтр `source="ingest"` вырезает только первое лицо | ADR-046, `perception/parser.py`, `perception/deep_parser.py` | P1 | closed |
 | DEBT-314 | P1.3: падежные/предложные формы в определениях («человеке — другом») дают ложные рёбра. Закрыто в v0.4.7: `amod` при `nmod` с предлогом уже отсекается `_is_adjunct_modifier` (M46.1), добавлены регрессионные тесты `test_m46_source_llm.py`, `test_m46_ingest.py` | ADR-046, `perception/parser.py:1275–1285`, `tests/` | P1 | closed |
 | DEBT-315 | P2.5: `CAUSES` из «из-за того что» — проверить причину на реальном примере и закрыть тестом; маркер уже в DEBT-253, отдельного сценария нет. Закрыто в v0.4.8 (M47.7): «Я устал из-за того, что плохо спал» давало `то --CAUSES--> устать`; `_causal_pair` берёт глагол из acl-придаточного, 4 теста `tests/test_m47_causes.py` | ADR-047, `perception/deep_parser.py`, `tests/test_m47_causes.py` | P2 | closed |
-| DEBT-316 | Повторное утверждение после `negated` не восстанавливает ребро: `graph.add_edge` возвращает погашенное ребро. «Трава синяя» → «Нет, трава зелёная» → «Трава синяя» оставляет `status=negated`; теста на восстановление нет. Закрыть в M47.2 через `restore_edge` | `graph/graph.py:227–231`, `perception/materialize.py` | P2 | open (M47.2) |
+| DEBT-316 | Повторное утверждение после `negated` не восстанавливает ребро: «Трава синяя» → «Нет, трава зелёная» → «Трава синяя» оставляло `status=negated`. Закрыто в v0.5.0 (M47.2): `add_edge` вызывает `restore_edge` для `negated`/`retracted` при активном входящем ребре; тесты `test_restore_edge_negated_to_asserted_debt316`, `test_world_correction_cycle_restores_world_edge` | ADR-047 §10, `graph/graph.py`, `tests/test_m47_2_retraction.py` | P2 | closed |
 
 ## D. Документация
 

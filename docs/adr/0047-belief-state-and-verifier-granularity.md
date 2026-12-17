@@ -1,7 +1,7 @@
 # ADR-047: Belief-state, ретракция и гранулярность Верификатора
 
 **Статус:** accepted (согласовано 16.12.2026; M47.6–M47.7 — v0.4.8,
-M47.1–M47.5 — v0.5.x)
+M47.1 + M47.2 — v0.5.0, M47.3–M47.5 — v0.5.1)
 **Дата:** 15.12.2026
 **Связанные доки:** ADR-045, ADR-046, DEBT-308…316,
 `docs/ROADMAP.md` (v0.5), M47
@@ -110,9 +110,9 @@ def is_retracted(self) -> bool:   # status == "retracted"
 `is_active(edge_id)` и `confirm_edge(edge, turn=, by=, session_id=)`.
 `apply_parse(..., turn_index=, asserted_by=)` штампует `status`,
 `asserted_by`, `asserted_turn`; повтор в другом ходу повышает
-`asserted → confirmed` через `add_edge`, `confirmed`/`negated` не
-повышаются. `restore_edge`, явное подтверждение по маркерам и
-`scope`/`session_id` в M47.1 не входят (M47.2/M47.3).
+`asserted → confirmed` через `add_edge`, `confirmed`/`negated`/`retracted`
+не повышаются. `restore_edge` реализован в M47.2 (§10), явное
+подтверждение и `scope`/`session_id` — в M47.3.
 
 ### 2. Статусы: четыре, без «inferred_by_llm»
 
@@ -175,6 +175,13 @@ def is_retracted(self) -> bool:   # status == "retracted"
 - `negated` (о мире) остаётся как сейчас: утверждение, противоречащее
   известному отрицанию, — `negation`/`hallucination`. Это факт о мире,
   а не отменённое высказывание пользователя.
+
+**Реализовано в M47.2 (v0.5.0):** `Verifier.verify` принимает
+`stale_facts`; отменённые рёбра дают `REASON_STALE_REFERENCE`
+(`stale_reference:<s> <r> <o>`) вместо `hallucination`. Диалог передаёт
+`_stale_facts()`, при `stale_reference` делает один retry с подсказкой
+«Пользователь отменил этот факт…», а при повторном отказе отвечает
+«Я больше не считаю, что ты {X}.» (или «…работаешь в {X}.»).
 
 Belief-интенты (M47.1):
 
@@ -416,6 +423,52 @@ M47.7 — не переписывать, а **закрыть тестом на �
 придаточного (`спать`/`отдыхать`), а не служебное «то»; «потому что» не
 задето. 4 теста в `tests/test_m47_causes.py`, DEBT-315 закрыт.
 
+### 10. M47.2: ретракция идентичности и кореференция (реализовано в v0.5.0)
+
+Ретрактция — только для собственной идентичности пользователя
+(`IS_A`, `WORKS_AS`, `WORKS_IN`, `RELATED_TO` с меткой «имя»/роль);
+негация мира по-прежнему идёт через `negate_edge`.
+
+- **Граф.** `retract_edge` ставит `status="retracted"`, вес
+  `Edge.MIN_WEIGHT`, `retracted_by`/`retracted_turn`, пишет audit
+  `retract` и не удаляет ребро. `restore_edge` возвращает `negated` или
+  `retracted` в `asserted`, чистит `retracted_*`/`negated_by`/
+  `confirmed_*`, обновляет `asserted_turn`/`asserted_by`/`source`,
+  поднимает вес ниже 0.5 до 0.5 и пишет audit `restore`; активные рёбра
+  не трогает. `add_edge` при активном входящем ребре и существующем
+  неактивном вызывает `restore_edge`, `_maybe_auto_confirm` повышает
+  только `asserted`.
+- **Парсер и materialize.** `Statement.retraction` отделяет «я не X» от
+  отрицания мира. `_profession_statements` для negated-существительных
+  (включая не-человеческие вроде «обзор») выпускает `IS_A` с
+  `retraction=True`; имена и роли получают `retraction` по полярности.
+  Узкий `_RETRACTION_CLAUSE_RE` делит «я не обзор, я саша» до разбора и
+  не рвёт «я не рассказывал, …». `materialize.apply_parse` для
+  пользовательской идентичности вызывает `_retract_for_statement`,
+  иначе `_negate_for_statement`. Генератор на ретракцию без активных
+  фактов отвечает конструкцией `ack_retraction` («Понял, больше не
+  считаю тебя {X}.»).
+- **Верификатор.** `_user_name_aliases` собирает активные
+  `RELATED_TO`/метка `имя` от пользователя; `_apply_coreference`
+  резолвит это имя в `пользователь`, а `RELATED_TO` с метками
+  `работать_в`/`работать` — в `WORKS_IN`/`WORKS_AS`. Кореференция
+  применяется к claim'ам, белому списку и `stale_facts`. «Ты обзор» /
+  «Ты всё ещё обзор» разбираются `_stale_restatement_claims`.
+- **Личность и профессия.** `identity_target` для «кто я?» сначала
+  берёт имя, затем `IS_A`/`WORKS_AS`, затем `RELATED_TO`/метка
+  «работать»; `occupation_target` принимает `WORKS_IN` или
+  `RELATED_TO`/метка «работать_в». Все три (`identity_target`,
+  `occupation_target`, `profile_target`) читают только активные рёбра.
+  Служебные/оценочные/модальные `has_property` (`вопрос`, `помощь`,
+  `нужно`, `нужный`, …) Верификатор не считает фактами о мире.
+  Symbolic-fallback `answer_identity`/`occupation` проверяется тестами
+  на активные факты и не выводит профессию из `works_in`.
+- **Гейты.** `pytest` — 741 passed; `pytest -k "hallucination"` — 13
+  passed; `run_eval` — 20/20; `run_multi_turn` — 64/64; replay
+  2026-12-14 — 0/14 блоков и `FINAL == RAW`; replay 2026-12-16 с
+  фактами персистентной сессии — 0/2 блоков и без «преподаватель»;
+  DEBT-308 и DEBT-316 закрыты.
+
 ## Нарезка M47
 
 | Подвеха | Что | Зависит | Релиз |
@@ -424,7 +477,7 @@ M47.7 — не переписывать, а **закрыть тестом на �
 | M47.7 | `CAUSES` из «из-за того что»: тест и точечный фикс | — | v0.4.8 |
 | M47.1 | Belief-ядро: статусы, `confirm_edge`, `set_status`/`get_status`/`is_active`, auto-confirm, `answer_belief` | — | v0.5.0 |
 | M47.2 | Ретрактция: `retract_edge`, `restore_edge`, `stale_reference`, фильтры | M47.1 | v0.5.0 |
-| M47.3 | Изоляция сессий: `session_id`, `scope`, `for_session` | M47.1 | v0.5.0 |
+| M47.3 | Изоляция сессий: `session_id`, `scope`, `for_session` | M47.1 | v0.5.1 |
 | M47.4 | Claim-level Верификатор: verdict'ы, вырезание предложений | M47.1 | v0.5.1 |
 | M47.5 | Арбитр symbolic vs LLM: `fact_coverage`, `SYMBOLIC_FIRST` | M47.4 | v0.5.1 |
 
@@ -465,8 +518,8 @@ M47.1. Не тащить в релиз то, что не закрылось за
 Релиз:
 
 - v0.4.8: M47.6 + M47.7;
-- v0.5.0: M47.1–M47.3;
-- v0.5.1: M47.4–M47.5;
+- v0.5.0: M47.1 + M47.2;
+- v0.5.1: M47.3–M47.5;
 - тег — только после всех гейтов, `main` — fast-forward без squash.
 
 ## Последствия

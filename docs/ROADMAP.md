@@ -75,6 +75,10 @@
 
 ## v0.5 — Belief-state, ретракция и Верификатор (M47.1–M47.5, ADR-047)
 
+**v0.5.0 — M47.1 + M47.2 (сделано):** 741 тест, `run_eval` 20/20,
+`run_multi_turn` 64/64, лог 2026-12-14 — 0/14 блоков, лог 2026-12-16 с
+персистентными фактами — 0/2 блоков и без «преподаватель».
+
 - **M47.1 — Belief-ядро (сделано, код + тесты):** статусы
   `asserted`/`confirmed`/`negated`/`retracted` в `Edge.metadata` (без
   миграций), `Edge.status`/`is_active`/`is_retracted` (legacy
@@ -82,21 +86,25 @@
   `confirm_edge`; auto-confirm `asserted → confirmed` в `add_edge` при
   повторе в другом ходу (`asserted_by`/`asserted_turn`,
   `confirmed_by`/`confirmed_turn`/`confirmed_session_id`); Верификатор
-  фильтрует белый список по активным статусам и готов к
-  `stale_reference`; новый интент `answer_belief` по статусам.
-  `restore_edge`, явное подтверждение и `scope` — в M47.2/M47.3.
-  15 тестов в `tests/test_m47_1_belief.py`.
-- **M47.2 — Ретрактция:** «я не обзор» → `retracted`,
-  `stale_reference` вместо галлюцинации; `restore_edge` для
-  `negated`/`retracted` (DEBT-308, DEBT-316; `negated` —
-  авто-восстановление не делаем, только явный `restore_edge`).
-- **M47.3 — Изоляция сессий:** `session_id`, scope
+  фильтрует белый список по активным статусам; новый интент
+  `answer_belief` по статусам. 15 тестов в `tests/test_m47_1_belief.py`.
+- **M47.2 — Ретрактция (сделано, код + тесты):** «я не обзор» →
+  `retracted` (`retract_edge`/`restore_edge`, DEBT-308 и DEBT-316
+  закрыты); `stale_reference` вместо галлюцинации, один retry и
+  fallback «Я больше не считаю, что ты …»; кореференция имени
+  пользователя и меток `работать`/`работать_в` в Верификаторе;
+  `identity_target`/`occupation_target`/`profile_target` читают только
+  активные рёбра, имя важнее профессии; служебная и модально-оценочная
+  лексика не блокируется; имена в эвристическом парсере —
+  `related_to`/`имя`, не `works_as`. 54 теста в `tests/test_m47_2_*.py`.
+- **M47.3 — Изоляция сессий (v0.5.1):** `session_id`, scope
   `global`/`user`/`session`; `asserted`-идентичность сессионная,
   `confirmed` — пользовательская (DEBT-309).
-- **M47.4 — Гранулярность Верификатора:** claim-level, вырезание
-  предложений, `partial=True`; эмпатия — мягкое содержание, не факт.
-- **M47.5 — Арбитр symbolic vs LLM:** `fact_coverage`, `SYMBOLIC_FIRST`,
-  лог `ARBITER` только через `_trace`.
+- **M47.4 — Гранулярность Верификатора (v0.5.1):** claim-level,
+  вырезание предложений, `partial=True`; эмпатия — мягкое содержание,
+  не факт.
+- **M47.5 — Арбитр symbolic vs LLM (v0.5.1):** `fact_coverage`,
+  `SYMBOLIC_FIRST`, лог `ARBITER` только через `_trace`.
 
 Остаётся в backlog (не входит в v0.5.0/v0.5.1):
 
