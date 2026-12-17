@@ -64,6 +64,7 @@ from griga.speech.language import (
 from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import (
     REASON_LANGUAGE,
+    REASON_STALE_REFERENCE,
     VerificationResult,
     Verifier,
 )
@@ -920,11 +921,16 @@ class Dialogue:
             return generated
 
         allowed, facts = self._llm_context(parse, memory)
+        stale_facts = self._stale_facts()
         unknown_words = self._unknown_words_for_prompt(parse)
         intent_hint = self._intent_hint(generated.intent.value, parse)
-        retry_note = (
+        language_retry_note = (
             f"Твой предыдущий ответ был на другом языке. "
             f"Ответь строго на {language_name(self.language)} языке."
+        )
+        stale_retry_note = (
+            "Пользователь отменил этот факт и больше так не считает. "
+            "Не упоминай отменённое; скажи, что больше так не считаешь."
         )
 
         build_messages = getattr(self.stylist, "build_messages", None)
@@ -993,6 +999,7 @@ class Dialogue:
             intent=generated.intent.value,
             focus=focus,
             mode=self._soft_mode(generated, parse),
+            stale_facts=stale_facts,
         )
         self.last_llm_verification = verification
         self._trace(
@@ -1006,8 +1013,18 @@ class Dialogue:
         )
 
         # M41: языковой провал — не повод сразу откатываться в Fallback.
+        # M47.2: stale_reference — тоже один шанс исправиться с подсказкой.
         # Даём модели один шанс исправиться с явной подсказкой.
-        if not verification.allowed and verification.reason == REASON_LANGUAGE:
+        if (
+            not verification.allowed
+            and verification.reason
+            in {REASON_LANGUAGE, REASON_STALE_REFERENCE}
+        ):
+            retry_note = (
+                language_retry_note
+                if verification.reason == REASON_LANGUAGE
+                else stale_retry_note
+            )
             self._trace(
                 "LLM_RETRY",
                 {
@@ -1026,6 +1043,7 @@ class Dialogue:
                     intent=generated.intent.value,
                     focus=focus,
                     mode=self._soft_mode(generated, parse),
+                    stale_facts=stale_facts,
                 )
                 self.last_llm_verification = verification
                 self._trace(
@@ -1040,11 +1058,13 @@ class Dialogue:
                 )
 
         if not verification.allowed:
+            stale_text = self._stale_fallback(verification, stale_facts)
+            fallback_text = stale_text or generated.text
             self._trace(
                 "LLM_REJECTED",
                 {
                     "reason": verification.reason,
-                    "fallback": generated.text,
+                    "fallback": fallback_text,
                 },
             )
             logger.warning(
@@ -1052,6 +1072,8 @@ class Dialogue:
                 verification.reason,
                 verification.message,
             )
+            if stale_text is not None:
+                return replace(generated, text=stale_text)
             return generated
 
         # M46: филлеры вырезаются только для проверки (verifier.py),
@@ -1062,6 +1084,86 @@ class Dialogue:
             return generated
         self.last_llm_text = clean
         return replace(generated, text=clean)
+
+    def _stale_facts(self) -> list[Statement]:
+        """M47.2 (ADR-047 §3): отменённые пользователем рёбра.
+
+        Передаются Верификатору как ``stale_facts``: если LLM всё же
+        упоминает их, это ``stale_reference``, а не галлюцинация.
+        """
+        stale: list[Statement] = []
+        for edge in self.graph.edges.values():
+            if not edge.is_retracted:
+                continue
+            if self.owner_id is not None and edge.owner_id not in (
+                None,
+                self.owner_id,
+            ):
+                continue
+            source = self.graph.nodes.get(edge.source_id)
+            target = self.graph.nodes.get(edge.target_id)
+            if source is None or target is None:
+                continue
+            metadata = {
+                **dict(edge.metadata),
+                "status": edge.status,
+            }
+            stale.append(
+                Statement(
+                    subject=Mention(
+                        source.name,
+                        source.name,
+                        "NOUN",
+                        source.node_type,
+                    ),
+                    relation=edge.relation_type,
+                    object=Mention(
+                        target.name,
+                        target.name,
+                        "NOUN",
+                        target.node_type,
+                    ),
+                    label=str(
+                        edge.metadata.get("label")
+                        or edge.relation_type.label_ru
+                    ),
+                    confidence=edge.weight,
+                    metadata=metadata,
+                )
+            )
+        return stale
+
+    @staticmethod
+    def _stale_fallback(
+        verification: VerificationResult,
+        stale_facts: list[Statement],
+    ) -> str | None:
+        """Ответ-исправление, если LLM так и не перестала звать отменённый факт."""
+        if verification.reason != REASON_STALE_REFERENCE:
+            return None
+        for violation in verification.violations:
+            prefix = f"{REASON_STALE_REFERENCE}:"
+            if not violation.startswith(prefix):
+                continue
+            parts = violation[len(prefix) :].split()
+            if len(parts) < 3:
+                continue
+            subject, relation = parts[0], parts[1]
+            obj = " ".join(parts[2:])
+            if subject != USER_LEMMA:
+                continue
+            if relation in {
+                RelationType.IS_A.value,
+                RelationType.WORKS_AS.value,
+                RelationType.RELATED_TO.value,
+            }:
+                return f"Я больше не считаю, что ты {obj}."
+            if relation == RelationType.WORKS_IN.value:
+                return f"Я больше не считаю, что ты работаешь в {obj}."
+        if stale_facts:
+            fact = stale_facts[0]
+            return f"Я больше не считаю, что ты {fact.object.lemma}."
+        return "Я больше не считаю это правдой."
 
     def _llm_context(
         self, parse: ParseResult, memory: WorkingMemory

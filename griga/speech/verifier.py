@@ -238,6 +238,16 @@ _DEMONSTRATIVE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# M47.2: «Ты обзор» / «Ты — обзор» / «Ты всё ещё обзор» — парсер не
+# строит именного сказуемого для «ты», но это пересказ отменённого факта.
+_STALE_SECOND_PERSON_RE = re.compile(
+    r"\bты\s+"
+    r"(?:всё\s+ещё\s+|всё\s+еще\s+|по-прежнему\s+)?"
+    r"(?:(?:—|–|-|это|являешься|есть)\s+)?"
+    r"([А-Яа-яЁёA-Za-z-]+)",
+    re.IGNORECASE,
+)
+
 # «Миллион» и «миллион лет» — одна и та же длительность в ответе LLM:
 # граф хранит фразу целиком, а парсер ответа оставляет число (M43).
 _TIME_UNIT_WORDS = frozenset(
@@ -863,6 +873,55 @@ class Verifier:
             )
         return claims
 
+    def _stale_restatement_claims(
+        self,
+        text: str,
+        stale_by_key: dict[tuple[str, str, str], list[Statement]],
+    ) -> list[Statement]:
+        """M47.2: «Ты обзор» как пересказ отменённого факта."""
+        stale_objects: dict[str, Statement] = {}
+        for facts in stale_by_key.values():
+            for fact in facts:
+                if _normalize_text(fact.subject.lemma) != USER_LEMMA:
+                    continue
+                stale_objects.setdefault(
+                    _normalize_text(fact.object.lemma), fact
+                )
+        if not stale_objects:
+            return []
+        morph = getattr(self.parser, "morph", None)
+        claims: list[Statement] = []
+        for match in _STALE_SECOND_PERSON_RE.finditer(text):
+            word = match.group(1)
+            lemma = normalize_word(word)
+            if morph is not None:
+                normalized = morph.normal_form(word)
+                if normalized:
+                    lemma = normalize_word(normalized)
+            lemma = self._canonical_lemma(lemma)
+            fact = stale_objects.get(_normalize_text(lemma))
+            if fact is None:
+                continue
+            claims.append(
+                Statement(
+                    subject=Mention(
+                        lemma=USER_LEMMA,
+                        form=USER_LEMMA,
+                        pos="NOUN",
+                        node_type=NodeType.USER,
+                    ),
+                    relation=fact.relation,
+                    object=Mention(
+                        lemma=lemma,
+                        form=word,
+                        pos="NOUN",
+                        node_type=fact.object.node_type,
+                    ),
+                    label=fact.label,
+                )
+            )
+        return claims
+
     def _is_a_conflict(
         self,
         obj: str,
@@ -1176,6 +1235,10 @@ class Verifier:
         ] = defaultdict(list)
         for fact in allowed:
             allowed_by_key[self._fact_key(fact)].append(fact)
+        if stale_by_key:
+            claims.extend(
+                self._stale_restatement_claims(text, stale_by_key)
+            )
         synonyms = self._synonym_index()
         parents = self._parent_index(allowed)
         allowed_counts = self._allowed_counts(allowed)
@@ -1250,21 +1313,39 @@ class Verifier:
                 )
                 continue
             if stale_by_key:
+                stale_claim = claim
                 stale_matches = self._matching_allowed(
-                    claim, stale_by_key, synonyms, parents
+                    stale_claim, stale_by_key, synonyms, parents
                 )
+                if (
+                    not stale_matches
+                    and claim.subject.node_type is NodeType.SELF
+                ):
+                    # «Ты — обзор» парсер читает как «Гриша — обзор»,
+                    # а отменённый факт — о пользователе.
+                    stale_claim = replace(
+                        claim,
+                        subject=replace(
+                            claim.subject,
+                            lemma=USER_LEMMA,
+                            node_type=NodeType.USER,
+                        ),
+                    )
+                    stale_matches = self._matching_allowed(
+                        stale_claim, stale_by_key, synonyms, parents
+                    )
                 if any(
                     match.polarity is claim.polarity
                     for match in stale_matches
                 ):
                     stale_found = True
-                    key = self._fact_key(claim)
+                    key = self._fact_key(stale_claim)
                     violations.append(
                         f"{REASON_STALE_REFERENCE}:{' '.join(key)}"
                     )
                     messages.append(
                         "Отменённый факт «"
-                        f"{self._describe(claim)}"
+                        f"{self._describe(stale_claim)}"
                         "» больше не в силе."
                     )
                     continue
