@@ -734,6 +734,61 @@ class Verifier:
             return True
         return False
 
+    def _user_name_aliases(self) -> set[str]:
+        """M47.2: имена пользователя из графа для кореференции в Верификаторе.
+
+        «Ты — Саша, который работает в колледже» парсер превращает в
+        факты о «саша», хотя в графе это тот же ``пользователь``.
+        """
+        if self.graph is None:
+            return set()
+        aliases: set[str] = set()
+        for edge in self.graph.edges.values():
+            if (
+                not edge.is_active
+                or edge.relation_type is not RelationType.RELATED_TO
+            ):
+                continue
+            if _normalize_text(str(edge.metadata.get("label") or "")) != "имя":
+                continue
+            source = self.graph.nodes.get(edge.source_id)
+            target = self.graph.nodes.get(edge.target_id)
+            if source is None or target is None:
+                continue
+            if (
+                _normalize_text(source.name) == USER_LEMMA
+                or source.node_type is NodeType.USER
+            ):
+                aliases.add(_normalize_text(target.name))
+        return aliases
+
+    @staticmethod
+    def _apply_coreference(claim: Statement, aliases: set[str]) -> Statement:
+        """Резолвит имя пользователя в ``пользователь`` и чинит метку работы.
+
+        «работает в колледже» парсер отдаёт как ``related_to`` с меткой
+        ``работать_в``, хотя в графе это ``WORKS_IN``; «работает
+        преподавателем» — ``related_to`` + ``работать`` вместо
+        ``WORKS_AS``.
+        """
+        if aliases and _normalize_text(claim.subject.lemma) in aliases:
+            claim = replace(
+                claim,
+                subject=replace(
+                    claim.subject,
+                    lemma=USER_LEMMA,
+                    form=USER_LEMMA,
+                    node_type=NodeType.USER,
+                ),
+            )
+        if claim.relation is RelationType.RELATED_TO:
+            label = _normalize_text(claim.label or "")
+            if label == "работать_в":
+                claim = replace(claim, relation=RelationType.WORKS_IN)
+            elif label == "работать":
+                claim = replace(claim, relation=RelationType.WORKS_AS)
+        return claim
+
     @staticmethod
     def _is_empathy_claim(
         claim: Statement, allowed_facts: list[Statement]
@@ -1079,8 +1134,11 @@ class Verifier:
             # Гипотетический ответ не утверждает факт о мире (M43).
             return VerificationResult(allowed=True)
         parsed = self.parser.parse(text, source="llm")
+        aliases = self._user_name_aliases()
         claims = [
-            self._canonical_statement(statement)
+            self._apply_coreference(
+                self._canonical_statement(statement), aliases
+            )
             for statement in parsed.statements
             if not statement.is_question
         ]
@@ -1098,7 +1156,9 @@ class Verifier:
         # M47.1 (ADR-047): белый список — только активные статусы
         # (asserted/confirmed); retracted/negated в него не попадают.
         allowed = [
-            self._canonical_statement(fact)
+            self._apply_coreference(
+                self._canonical_statement(fact), aliases
+            )
             for fact in allowed_facts
             if str(fact.metadata.get("status") or STATUS_ASSERTED)
             in ACTIVE_STATUSES
@@ -1107,7 +1167,9 @@ class Verifier:
         for fact in stale_facts:
             if str(fact.metadata.get("status") or "") != STATUS_RETRACTED:
                 continue
-            canonical = self._canonical_statement(fact)
+            canonical = self._apply_coreference(
+                self._canonical_statement(fact), aliases
+            )
             stale_by_key[self._fact_key(canonical)].append(canonical)
         allowed_by_key: dict[
             tuple[str, str, str], list[Statement]
