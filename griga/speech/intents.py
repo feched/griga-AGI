@@ -751,10 +751,22 @@ def identity_target(
     kind: str,
     owner_id: uuid.UUID | None = None,
 ) -> tuple[Node | None, Node | None]:
-    """Пользователь и его профессия/категория из графа (M25)."""
+    """Пользователь и его профессия/категория из графа (M25).
+
+    M47.2: «Кто я?» сначала отвечает именем, если оно есть в графе;
+    профессия/категория — запасной вариант. Берутся только активные
+    рёбра (``asserted``/``confirmed``), отменённые и отрицания
+    игнорируются. Профессия из ``related_to`` с меткой «работать»
+    («я работаю преподавателем») учитывается; место работы
+    («работать_в») профессией не считается.
+    """
     user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
     if user is None:
         return None, None
+    if kind == "who":
+        _, name = profile_target(graph, "имя", owner_id)
+        if name is not None:
+            return user, name
     relations = (
         (RelationType.WORKS_AS,)
         if kind == "work"
@@ -762,21 +774,28 @@ def identity_target(
     )
     for relation in relations:
         for edge in graph.get_out_edges(user.id):
-            if edge.relation_type is not relation or edge.is_negated:
+            if edge.relation_type is not relation:
                 continue
-            if edge.weight < 0.5:
+            if not edge.is_active or edge.weight < 0.5:
                 continue
             if owner_id is not None and edge.owner_id not in (None, owner_id):
                 continue
             target = graph.nodes.get(edge.target_id)
             if target is not None:
                 return user, target
-    # M45: имя — тоже личность. «Кто я?» отвечает «ты Саша», если
-    # пользователь назвал имя, но профессии/категории в графе нет.
-    if kind == "who":
-        _, name = profile_target(graph, "имя", owner_id)
-        if name is not None:
-            return user, name
+    for edge in graph.get_out_edges(user.id):
+        if edge.relation_type is not RelationType.RELATED_TO:
+            continue
+        if not edge.is_active or edge.weight < 0.5:
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        stored = str(edge.metadata.get("label") or "").casefold()
+        if stored != "работать":
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is not None:
+            return user, target
     return user, None
 
 
@@ -791,14 +810,25 @@ def occupation_target(
     graph: KnowledgeGraph,
     owner_id: uuid.UUID | None = None,
 ) -> tuple[Node | None, Node | None]:
-    """Пользователь и его место работы ``WORKS_IN`` (M45)."""
+    """Пользователь и его место работы ``WORKS_IN`` (M45).
+
+    M47.2: «я работаю в колледже» парсер пишет как ``related_to`` с
+    меткой «работать_в», а не ``WORKS_IN``; оба варианта — место работы.
+    """
     user = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
     if user is None:
         return None, None
     for edge in graph.get_out_edges(user.id):
-        if edge.relation_type is not RelationType.WORKS_IN:
+        if not (
+            edge.relation_type is RelationType.WORKS_IN
+            or (
+                edge.relation_type is RelationType.RELATED_TO
+                and str(edge.metadata.get("label") or "").casefold()
+                == "работать_в"
+            )
+        ):
             continue
-        if edge.is_negated or edge.weight < 0.5:
+        if not edge.is_active or edge.weight < 0.5:
             continue
         if owner_id is not None and edge.owner_id not in (None, owner_id):
             continue
@@ -835,7 +865,7 @@ def profile_target(
     for edge in graph.get_out_edges(user.id):
         if edge.relation_type is not RelationType.RELATED_TO:
             continue
-        if edge.is_negated or edge.weight < 0.5:
+        if not edge.is_active or edge.weight < 0.5:
             continue
         if owner_id is not None and edge.owner_id not in (None, owner_id):
             continue
