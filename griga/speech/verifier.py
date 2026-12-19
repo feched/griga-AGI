@@ -22,6 +22,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from griga.graph.azbuka import (
+    azbuka_abbreviations,
+    azbuka_service_classes,
+    azbuka_service_words,
+    is_azbuka_meta,
+    is_azbuka_service_term,
+)
 from griga.graph.edge import ACTIVE_STATUSES, STATUS_ASSERTED, STATUS_RETRACTED
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
@@ -794,6 +801,48 @@ class Verifier:
             and (subject in _SERVICE_NOUNS or obj in _SERVICE_NOUNS)
         )
 
+    @staticmethod
+    def _is_meta_or_service_claim(claim: Statement) -> bool:
+        """M48 P0.5: мета-лексика и служебные слова — не факты о мире.
+
+        «Мне известно, что ты Саша», «ПО — сокращение», «по — предлог»
+        описывают язык или источник знания, а не явление мира. Такие
+        тройки не должны блокировать ответ LLM как галлюцинация.
+        """
+        lemmas: set[str] = {
+            normalize_word(claim.subject.lemma),
+            normalize_word(claim.object.lemma),
+        }
+        for token in lemmas:
+            if not token:
+                continue
+            if token == "сообщение":
+                return True
+            if (
+                is_azbuka_meta(token)
+                or is_azbuka_service_term(token)
+                or token in azbuka_abbreviations()
+                or token in azbuka_service_words()
+                or token in azbuka_service_classes()
+            ):
+                return True
+        label = _lemma_base(claim.label)
+        if label and (
+            is_azbuka_meta(label)
+            or label in azbuka_service_classes()
+            or label in azbuka_abbreviations()
+        ):
+            return True
+        for mention in (claim.subject, claim.object):
+            action = str(mention.features.get("action", "")).strip()
+            if action:
+                action_lemma = normalize_word(_lemma_base(action))
+                if is_azbuka_meta(action_lemma) or is_azbuka_service_term(
+                    action_lemma
+                ):
+                    return True
+        return False
+
     def _user_name_aliases(self) -> set[str]:
         """M47.2: имена пользователя из графа для кореференции в Верификаторе.
 
@@ -1262,6 +1311,12 @@ class Verifier:
                     for statement in self._demonstrative_claims(text, focus)
                 )
 
+        # M48 P0.5: мета-речь и служебная лексика — не факты о мире.
+        claims = [
+            claim
+            for claim in claims
+            if not self._is_meta_or_service_claim(claim)
+        ]
         # M47.1 (ADR-047): белый список — только активные статусы
         # (asserted/confirmed); retracted/negated в него не попадают.
         allowed = [
