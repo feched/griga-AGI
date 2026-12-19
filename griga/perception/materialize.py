@@ -398,6 +398,55 @@ def _apply_statement(
     return subject, obj, edge, subject_created or object_created
 
 
+def _find_statement_node(
+    graph: KnowledgeGraph,
+    mention: Mention,
+    owner_id: uuid.UUID | None,
+) -> Node | None:
+    if (
+        mention.node_type is NodeType.USER
+        or normalize_word(mention.lemma) == normalize_word(USER_LEMMA)
+    ):
+        node = graph.find_user_node(owner_id)
+        if node is not None:
+            return node
+    node = graph.find_node(mention.lemma, mention.node_type, owner_id)
+    if node is None and owner_id is not None:
+        node = graph.find_node(mention.lemma, mention.node_type, None)
+    if node is None:
+        node = graph.find_node(mention.lemma, mention.node_type)
+    return node
+
+
+def statement_edge(
+    graph: KnowledgeGraph,
+    statement: Statement,
+    owner_id: uuid.UUID | None = None,
+) -> Edge | None:
+    """Ребро графа, в которое материализовано утверждение (M48)."""
+    subject = _find_statement_node(graph, statement.subject, owner_id)
+    obj = _find_statement_node(graph, statement.object, owner_id)
+    if subject is None or obj is None:
+        return None
+    return graph.find_edge(subject.id, obj.id, statement.relation)
+
+
+def statement_is_active(
+    graph: KnowledgeGraph,
+    statement: Statement,
+    owner_id: uuid.UUID | None = None,
+) -> bool:
+    """False, если ребро утверждения погашено (strange/negated/retracted).
+
+    Если ребра ещё нет в графе, утверждение считается активным: фильтр
+    нужен для уже материализованных фактов, а не для парсера.
+    """
+    edge = statement_edge(graph, statement, owner_id)
+    if edge is None:
+        return True
+    return edge.is_active
+
+
 def _is_user_identity_statement(statement: Statement) -> bool:
     """«Я не X» об идентичности/роли пользователя (M47.2, ADR-047 §4)."""
     is_user = (

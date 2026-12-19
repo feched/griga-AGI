@@ -12,9 +12,11 @@ import uuid
 from dataclasses import dataclass, field, replace
 
 from griga.config import Config, load_config
+from griga.graph.azbuka import AZBUKA_SOURCE
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
+from griga.perception.materialize import statement_is_active
 from griga.perception.models import (
     DESTINATION_PREPOSITIONS,
     EVENT_LABEL,
@@ -1427,14 +1429,109 @@ class Generator:
         )
         return candidates
 
+    def _direct_azbuka_type(self, lemma: str) -> str | None:
+        """Ближайший тип из азбуки: ``обзор → действие`` (M48)."""
+        wanted = normalize_word(lemma)
+        for node in self.graph.nodes.values():
+            if normalize_word(node.name) != wanted:
+                continue
+            for edge in self.graph.get_out_edges(node.id):
+                if (
+                    not edge.is_active
+                    or edge.relation_type is not RelationType.IS_A
+                    or edge.metadata.get("asserted_by") != AZBUKA_SOURCE
+                ):
+                    continue
+                target = self.graph.nodes.get(edge.target_id)
+                if target is not None:
+                    return target.name
+        return None
+
+    def _type_mismatch_candidates(
+        self,
+        statement: Statement,
+        owner_id: uuid.UUID | None,
+    ) -> list[_Candidate]:
+        """Уточнение для факта, погашенного type check как ``strange``."""
+        is_user = (
+            statement.subject.node_type is NodeType.USER
+            or normalize_word(statement.subject.lemma) == USER_LEMMA
+        )
+        if is_user:
+            type_name = self._direct_azbuka_type(statement.object.lemma)
+            if not type_name:
+                return []
+            construction = next(
+                (
+                    item
+                    for item in self.constructions
+                    if item.id == "clarify_type_user"
+                ),
+                None,
+            )
+            if construction is None:
+                return []
+            obj_node = self.graph.find_node(
+                statement.object.lemma, statement.object.node_type
+            )
+            values = {
+                "Y": SlotValue(
+                    lemma=statement.object.lemma,
+                    node_type=statement.object.node_type,
+                    node_id=obj_node.id if obj_node is not None else None,
+                    pos=statement.object.pos,
+                    text=statement.object.form or statement.object.lemma,
+                ),
+                "CLASS": SlotValue(
+                    lemma=type_name,
+                    pos="NOUN",
+                    text=type_name,
+                ),
+            }
+            return [
+                _Candidate(
+                    construction=construction,
+                    values=values,
+                    confidence=1.0,
+                )
+            ]
+        construction = next(
+            (
+                item
+                for item in self.constructions
+                if item.id == "clarify_type_mismatch"
+            ),
+            None,
+        )
+        if construction is None:
+            return []
+        return [
+            _Candidate(
+                construction=construction,
+                confidence=1.0,
+            )
+        ]
+
     def _acknowledge_candidates(
         self,
         result: ParseResult,
         owner_id: uuid.UUID | None,
     ) -> list[_Candidate]:
         candidates: list[_Candidate] = []
+        # M48: strange-рёбра (type check) не должны подтверждаться как факт:
+        # «я обзор» / «я улей» → уточнение, а не «Запомнил: ты — это обзор».
+        active_facts = [
+            statement
+            for statement in result.facts()
+            if statement_is_active(self.graph, statement, owner_id)
+        ]
+        strange = [
+            statement
+            for statement in result.facts()
+            if not statement_is_active(self.graph, statement, owner_id)
+        ]
         facts = sorted(
-            result.facts(), key=lambda item: item.confidence, reverse=True
+            active_facts, key=lambda item: item.confidence, reverse=True
         )
 
         if not facts:
@@ -1464,6 +1561,13 @@ class Generator:
                 ]
                 if specific:
                     return specific
+
+            if strange:
+                mismatch = self._type_mismatch_candidates(
+                    strange[-1], owner_id
+                )
+                if mismatch:
+                    return mismatch
 
             # Отрицание/«наверное» — честно подтверждаем, но в граф не пишем.
             for construction in by_intent(

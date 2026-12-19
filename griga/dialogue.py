@@ -32,7 +32,10 @@ from griga.perception import (
     PerceptionParser,
     apply_parse,
 )
-from griga.perception.materialize import mark_legacy_strange
+from griga.perception.materialize import (
+    mark_legacy_strange,
+    statement_is_active,
+)
 from griga.perception.morphology import normalize_word
 from griga.perception.models import (
     SELF_LEMMA,
@@ -514,6 +517,7 @@ class Dialogue:
             if statement.is_fact
             and statement.subject.node_type is not NodeType.EVENT
             and statement.object.node_type is not NodeType.EVENT
+            and statement_is_active(self.graph, statement, self.owner_id)
         )
         self.recent_facts = self.recent_facts[-6:]
         generated: GeneratedResponse = self.generator.generate(
@@ -701,6 +705,7 @@ class Dialogue:
             if statement.is_fact
             and statement.subject.node_type is not NodeType.EVENT
             and statement.object.node_type is not NodeType.EVENT
+            and statement_is_active(self.graph, statement, None)
         )
         self.recent_facts = self.recent_facts[-6:]
 
@@ -1204,9 +1209,11 @@ class Dialogue:
             statements.append(statement)
 
         for statement in parse.statements:
-            add(statement)
+            if statement_is_active(self.graph, statement, self.owner_id):
+                add(statement)
         for statement in self.recent_facts:
-            add(statement)
+            if statement_is_active(self.graph, statement, self.owner_id):
+                add(statement)
 
         def add_edge(edge: Edge) -> None:
             source = self.graph.nodes.get(edge.source_id)
@@ -1288,7 +1295,16 @@ class Dialogue:
 
 def _fact_line(statement: Statement) -> str:
     """Человеческая строка факта для промпта LLM."""
-    subject = statement.subject.form or statement.subject.lemma
+    subject_mention = statement.subject
+    if (
+        subject_mention.node_type is NodeType.USER
+        or normalize_word(subject_mention.lemma) == normalize_word(USER_LEMMA)
+    ):
+        # М48: «я» в промпте превращалось в «я работаю преподавателем»,
+        # и LLM приписывала факт пользователя Грише.
+        subject = USER_LEMMA
+    else:
+        subject = subject_mention.form or subject_mention.lemma
     obj = statement.object.form or statement.object.lemma
     relation = statement.relation
     if relation is RelationType.IS_A:

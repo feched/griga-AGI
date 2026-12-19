@@ -532,6 +532,25 @@
       "weight": 1.0
     },
     {
+      "id": "clarify_type_user",
+      "intent": "уточнить",
+      "template": "Хм, «{Y}» — это {CLASS}, а ты человек. Так не бывает — уточни, что ты имел в виду?",
+      "graph_pattern": {},
+      "slots": {
+        "Y": {"pos": "noun", "case": "nominative"},
+        "CLASS": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "clarify_type_mismatch",
+      "intent": "уточнить",
+      "template": "Хм, так не бывает: это разные типы. Уточни, что ты имел в виду?",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
       "id": "clarify_word_definition",
       "intent": "уточнить",
       "template": "Похоже, ты объясняешь слово. Я пока понимаю только факты о мире: такое объяснение записать не могу.",

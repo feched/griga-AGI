@@ -19,14 +19,26 @@ def parser():
     return PerceptionParser(Config())
 
 
-def make_dialogue(parser) -> Dialogue:
+def make_dialogue(parser, stylist=None) -> Dialogue:
     return Dialogue(
         KnowledgeGraph(MemoryStorage()),
         Config(memory=MemoryConfig(top_k=8)),
         parser=parser,
         learning=False,
-        use_llm_stylist=False,
+        use_llm_stylist=stylist is not None,
+        stylist=stylist,
     )
+
+
+class RecordingStylist:
+    """Запоминает факты, ушедшие в промпт, и не подменяет ответ."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def generate(self, **kwargs):
+        self.calls.append(kwargs)
+        return None
 
 
 def user_edge(dialogue: Dialogue, obj: str) -> Edge | None:
@@ -191,3 +203,60 @@ def test_legacy_works_as_name_becomes_strange_in_dialogue(parser):
     assert kept_role.id == real_role.id
     assert kept_role.is_active is True
     assert kept_role.status != STATUS_STRANGE
+
+
+@pytest.mark.parametrize(
+    ("text", "noun", "type_name"),
+    [
+        ("я обзор", "обзор", "действие"),
+        ("я улей", "улей", "предмет"),
+    ],
+)
+def test_strange_user_claim_not_in_facts_and_gets_type_clarification(
+    parser, text, noun, type_name
+):
+    stylist = RecordingStylist()
+    dialogue = make_dialogue(parser, stylist=stylist)
+
+    turn = dialogue.turn(text)
+
+    edge = user_edge(dialogue, noun)
+    assert edge is not None
+    assert edge.status == STATUS_STRANGE
+    assert edge.is_active is False
+    assert dialog_recent_facts(dialogue) == []
+
+    assert stylist.calls
+    facts = stylist.calls[-1]["facts"]
+    assert not any(
+        "пользователь" in fact or fact.startswith("я ")
+        for fact in facts
+    ), facts
+    assert "запомнил" not in turn.response.casefold()
+    assert "уля" not in turn.response.casefold()
+    assert type_name in turn.response.casefold()
+    assert "человек" in turn.response.casefold()
+    assert "уточни" in turn.response.casefold()
+
+
+def dialog_recent_facts(dialogue: Dialogue) -> list[str]:
+    return [
+        f"{item.subject.lemma} {item.relation.value} {item.object.lemma}"
+        for item in dialogue.recent_facts
+    ]
+
+
+def test_fact_line_uses_polzovatel_not_ya_for_llm(parser):
+    stylist = RecordingStylist()
+    dialogue = make_dialogue(parser, stylist=stylist)
+    dialogue.turn("я преподаватель")
+
+    dialogue.turn("расскажи о себе")
+
+    facts = stylist.calls[-1]["facts"]
+    assert any(
+        fact.startswith("пользователь")
+        and "преподаватель" in fact
+        for fact in facts
+    ), facts
+    assert not any(fact.startswith("я ") for fact in facts), facts
