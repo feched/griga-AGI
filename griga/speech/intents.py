@@ -493,9 +493,13 @@ def definition_edges(
         in {RelationType.IS_A, RelationType.SYNONYM, RelationType.PART_OF}
     ]
     if definitional:
-        return definitional
+        # M48: пользовательское определение точнее фонового факта азбуки:
+        # «Москва — это город» должно отвечать «город», а не «место».
+        own = [edge for edge in definitional if not edge.metadata.get("azbuka")]
+        return own or definitional
     if out:
-        return out
+        own = [edge for edge in out if not edge.metadata.get("azbuka")]
+        return own or out
     return [
         edge
         for edge in graph.get_in_edges(node.id)
