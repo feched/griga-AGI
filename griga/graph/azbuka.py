@@ -349,6 +349,16 @@ def azbuka_service_words() -> frozenset[str]:
     return _service_index()[0]
 
 
+@lru_cache(maxsize=1)
+def azbuka_type_words() -> frozenset[str]:
+    """Имена типов из азбуки (в нижнем регистре): «человек», «предмет»…"""
+    return frozenset(
+        _fold(str(item.get("name") or ""))
+        for item in _default_data().get("types", [])
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    )
+
+
 def azbuka_case_sensitive_words() -> dict[str, str]:
     """Сокращения и другие регистрозависимые слова: форма → класс."""
     return dict(_service_index()[1])

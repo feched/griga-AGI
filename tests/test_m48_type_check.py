@@ -246,6 +246,49 @@ def dialog_recent_facts(dialogue: Dialogue) -> list[str]:
     ]
 
 
+def test_ya_chelovek_is_a_not_works_as(parser):
+    dialogue = make_dialogue(parser)
+
+    dialogue.turn("я человек")
+
+    edge = user_edge(dialogue, "человек")
+    assert edge is not None
+    assert edge.is_active is True
+    assert edge.status != STATUS_STRANGE
+
+    user = dialogue.graph.find_user_node()
+    human = dialogue.graph.find_node("человек")
+    assert user is not None and human is not None
+    assert dialogue.graph.find_edge(
+        user.id, human.id, RelationType.WORKS_AS
+    ) is None
+
+
+def test_parser_ya_chelovek_is_a(parser):
+    result = parser.parse("я человек")
+    facts = result.facts()
+    assert len(facts) == 1
+    assert facts[0].subject.lemma == "пользователь"
+    assert facts[0].relation is RelationType.IS_A
+    assert facts[0].object.lemma == "человек"
+
+
+def test_ya_prepodavatel_stays_works_as(parser):
+    dialogue = make_dialogue(parser)
+
+    dialogue.turn("я преподаватель")
+
+    user = dialogue.graph.find_user_node()
+    teacher = dialogue.graph.find_node("преподаватель")
+    assert user is not None and teacher is not None
+    edge = dialogue.graph.find_edge(
+        user.id, teacher.id, RelationType.WORKS_AS
+    )
+    assert edge is not None
+    assert edge.is_active is True
+    assert edge.status != STATUS_STRANGE
+
+
 def test_fact_line_uses_polzovatel_not_ya_for_llm(parser):
     stylist = RecordingStylist()
     dialogue = make_dialogue(parser, stylist=stylist)

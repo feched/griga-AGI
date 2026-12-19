@@ -27,6 +27,7 @@ from griga.graph.azbuka import (
     azbuka_service_class,
     azbuka_service_classes,
     azbuka_service_words,
+    azbuka_type_words,
     is_azbuka_meta,
     is_azbuka_service_term,
 )
@@ -3454,6 +3455,23 @@ class PerceptionParser:
                     )
                 continue
 
+            # M48: «я человек» — это тип (is_a), а не профессия (works_as).
+            # Базовые типы берём из азбуки, чтобы не дублировать список.
+            if normalize_word(lemma) in azbuka_type_words():
+                statements.append(
+                    self._statement(
+                        user,
+                        RelationType.IS_A,
+                        profession,
+                        "это",
+                        polarity=polarity,
+                        is_question=is_question,
+                        sentence=sentence,
+                        retraction=polarity is Polarity.NEGATED,
+                    )
+                )
+                continue
+
             if lemma in _ROLE_NOUNS:
                 statements.append(
                     self._statement(
@@ -4491,6 +4509,20 @@ class PerceptionParser:
                     RelationType.RELATED_TO,
                     profession,
                     USER_NAME_LABEL,
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
+                    retraction=polarity is Polarity.NEGATED,
+                )
+            ]
+        # M48: «я человек» — это тип из азбуки → is_a, а не works_as.
+        if normalize_word(profession.lemma) in azbuka_type_words():
+            return [
+                self._statement(
+                    user,
+                    RelationType.IS_A,
+                    profession,
+                    "это",
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
