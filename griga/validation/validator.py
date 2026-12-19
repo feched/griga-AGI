@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
+from griga.graph.azbuka import azbuka_ancestors
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.relations import RelationType
 from griga.perception.models import Statement
@@ -126,6 +127,18 @@ class GraphValidator:
                 continue
             if target.name.strip().casefold() == wanted:
                 continue
+            if edge.relation_type is RelationType.IS_A:
+                # M48: азбука знает иерархию («город — это место»),
+                # поэтому «Москва — это город» не конфликтует с
+                # «Москва — это место».
+                new_ancestors = azbuka_ancestors(
+                    self.graph, statement.object.lemma
+                )
+                if target.name.strip().casefold() in new_ancestors or (
+                    wanted
+                    in azbuka_ancestors(self.graph, target.name)
+                ):
+                    continue
             found.append(
                 Conflict(
                     relation=edge.relation_type,

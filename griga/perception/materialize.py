@@ -10,7 +10,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from griga.graph.edge import Edge
+from griga.graph.azbuka import azbuka_ancestors, azbuka_incompatibilities
+from griga.graph.edge import STATUS_STRANGE, Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
@@ -198,6 +199,70 @@ def _ensure_node(
     return node, True
 
 
+def _type_incompatibility(
+    graph: KnowledgeGraph, statement: Statement
+) -> str | None:
+    """M48 (ADR-048): несовместимость типов для утверждения ``is_a``.
+
+    Проверяем только ``is_a``: «человек — это действие» или мусорное
+    «я — улей / ночь / обзор» не должны становиться фактами о мире.
+    Возвращает описание сработавшего правила или ``None``.
+    """
+    if statement.relation is not RelationType.IS_A:
+        return None
+    if statement.polarity is not Polarity.ASSERTED or not statement.is_fact:
+        return None
+    rules = azbuka_incompatibilities(graph)
+    if not rules:
+        return None
+    subject_types = azbuka_ancestors(graph, statement.subject.lemma)
+    if (
+        statement.subject.node_type is NodeType.USER
+        or normalize_word(statement.subject.lemma) == normalize_word(USER_LEMMA)
+    ):
+        subject_types.add("человек")
+        subject_types |= azbuka_ancestors(graph, "человек")
+    object_types = azbuka_ancestors(graph, statement.object.lemma)
+    for subject_type, relation, object_type in rules:
+        if (
+            relation == RelationType.IS_A.value
+            and subject_type in subject_types
+            and object_type in object_types
+        ):
+            return f"{subject_type} !is_a {object_type}"
+    return None
+
+
+def _mark_strange_edge(graph: KnowledgeGraph, edge: Edge, reason: str) -> None:
+    """Переводит ребро в ``strange``: оно остаётся в графе, но не используется."""
+    edge.metadata["strange_reason"] = reason
+    graph.set_status(edge, STATUS_STRANGE, source="type_check")
+
+
+def mark_legacy_strange(graph: KnowledgeGraph, morph=None) -> int:
+    """M48 P1.1: старый ``works_as`` для имён помечается ``strange``.
+
+    Раньше «я саша» писалось как ``пользователь works_as саша``. Такие
+    рёбра — не профессия, а имя; не удаляем их, а гасим статусом.
+    """
+    marked = 0
+    for edge in list(graph.edges.values()):
+        if not edge.is_active or edge.relation_type is not RelationType.WORKS_AS:
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is None:
+            continue
+        name = target.name.strip()
+        is_name = str(target.metadata.get("pos") or "") == "PROPN"
+        if not is_name and morph is not None:
+            is_name = bool(morph.is_name_word(name))
+        if not is_name:
+            continue
+        _mark_strange_edge(graph, edge, "works_as_name")
+        marked += 1
+    return marked
+
+
 def _statement_metadata(
     statement: Statement,
     metadata_extra: dict | None,
@@ -271,8 +336,15 @@ def _apply_statement(
     if subject is None or obj is None or subject.id == obj.id:
         return subject, obj, None, False
 
+    incompatible = _type_incompatibility(graph, statement)
     existing = graph.find_edge(subject.id, obj.id, statement.relation)
     if existing is not None:
+        if incompatible is not None:
+            # Повтор мусорного утверждения не «подтверждает» его, а
+            # помечает старое ребро как strange (M48).
+            if existing.is_active:
+                _mark_strange_edge(graph, existing, "type_incompatibility")
+            return subject, obj, None, False
         # M40: повторный ingest уточняет существующее ребро числом
         # («сердце — три») и свежей формулировкой, без дубликата.
         count = statement.metadata.get("count")
@@ -316,6 +388,11 @@ def _apply_statement(
     metadata = _statement_metadata(
         statement, metadata_extra, turn_index, asserted_by
     )
+    if incompatible is not None and metadata.get("status") == "asserted":
+        metadata["status"] = STATUS_STRANGE
+        metadata["strange_reason"] = "type_incompatibility"
+        metadata["type_rule"] = incompatible
+        weight = Edge.MIN_WEIGHT
     edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
     graph.add_edge(edge)
     return subject, obj, edge, subject_created or object_created

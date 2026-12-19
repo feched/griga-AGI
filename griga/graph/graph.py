@@ -18,6 +18,13 @@ from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.storage.postgres import PostgresStorage
 
+_AZBUKA_SERVICE_SECTIONS = frozenset({"service_word", "meta_lexicon"})
+
+
+def _is_azbuka_service(node: Node) -> bool:
+    """Служебное слово или мета-лексема азбуки (M48)."""
+    return node.metadata.get("azbuka_section") in _AZBUKA_SERVICE_SECTIONS
+
 
 class KnowledgeGraph:
     """Двухуровневый граф: PostgreSQL — истина, память — быстрый доступ.
@@ -131,10 +138,19 @@ class KnowledgeGraph:
         node_type: NodeType | None = None,
         owner_id: uuid.UUID | None = None,
     ) -> Node | None:
-        """Личный узел, иначе глобальный (ADR-014)."""
+        """Личный узел, иначе глобальный (ADR-014).
+
+        Служебные слова и мета-лексика из азбуки (M48) — не видимые
+        сущности для ответа: «что» в вопросе не должно находиться как
+        объект, а «известно» — как тема.
+        """
         node = self.find_node(name, node_type, owner_id)
+        if node is not None and _is_azbuka_service(node):
+            node = None
         if node is None and owner_id is not None:
             node = self.find_node(name, node_type, None)
+            if node is not None and _is_azbuka_service(node):
+                node = None
         return node
 
     def find_user_node(self, owner_id: uuid.UUID | None = None) -> Node | None:

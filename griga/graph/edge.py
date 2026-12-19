@@ -14,9 +14,14 @@ STATUS_ASSERTED = "asserted"
 STATUS_CONFIRMED = "confirmed"
 STATUS_NEGATED = "negated"
 STATUS_RETRACTED = "retracted"
+# M48 (ADR-048): типовая несовместимость или мусорный старый факт.
+# Ребро не используется в выводе, но остаётся в графе как история.
+STATUS_STRANGE = "strange"
 
 ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
-INACTIVE_STATUSES = frozenset({STATUS_NEGATED, STATUS_RETRACTED})
+INACTIVE_STATUSES = frozenset(
+    {STATUS_NEGATED, STATUS_RETRACTED, STATUS_STRANGE}
+)
 VALID_STATUSES = ACTIVE_STATUSES | INACTIVE_STATUSES
 
 

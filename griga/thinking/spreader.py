@@ -148,15 +148,19 @@ class Spreader:
 
             # Базовые факты о себе — структурные: они не должны
             # «разогревать» посторонние темы в рабочей памяти (M21).
+            # M48: азбука — знание о языке, а не ассоциативная память:
+            # её рёбра не участвуют в волне активации.
             outgoing = [
                 edge
                 for edge in self.graph.get_out_edges(node_id)
                 if edge.metadata.get("seed") != "self_model"
+                and not edge.metadata.get("azbuka")
             ]
             incoming = [
                 edge
                 for edge in self.graph.get_in_edges(node_id)
                 if edge.metadata.get("seed") != "self_model"
+                and not edge.metadata.get("azbuka")
             ]
             fan = self._fan_factor(len(outgoing) + len(incoming))
 
