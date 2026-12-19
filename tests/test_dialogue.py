@@ -53,11 +53,13 @@ def test_dialogue_does_not_store_questions(dialogue):
     dialogue.turn("Что такое трава?")
 
     assert dialogue.graph.find_node("трава") is None
-    # Базовые рёбра Self-Model не считаются фактами из реплики (M21).
+    # Базовые рёбра Self-Model и азбуки (M21/M48) не считаются
+    # фактами из реплики.
     assert not [
         edge
         for edge in dialogue.graph.edges.values()
         if edge.metadata.get("seed") != "self_model"
+        and edge.metadata.get("asserted_by") != "azbuka"
     ]
 
 
@@ -69,6 +71,7 @@ def test_dialogue_does_not_store_negations(dialogue):
         edge
         for edge in dialogue.graph.edges.values()
         if edge.metadata.get("seed") != "self_model"
+        and edge.metadata.get("asserted_by") != "azbuka"
     ]
 
 

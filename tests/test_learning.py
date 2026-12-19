@@ -197,6 +197,7 @@ def test_dialogue_learning_can_be_disabled():
         edge
         for edge in graph.edges.values()
         if edge.metadata.get("seed") != "self_model"
+        and edge.metadata.get("asserted_by") != "azbuka"
     )
     assert edge.weight == pytest.approx(0.55)
 

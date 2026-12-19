@@ -28,7 +28,7 @@ def add_is_a(dialogue: Dialogue, subject: str, obj: str, *, negated=False):
         relation_type=RelationType.IS_A,
         weight=0.9,
     )
-    dialogue.graph.add_edge(edge)
+    edge = dialogue.graph.add_edge(edge)
     if negated:
         edge.metadata["status"] = "negated"
     return source, target

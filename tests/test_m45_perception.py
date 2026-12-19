@@ -72,9 +72,21 @@ def test_self_name_is_related_edge(parser):
 
 
 def test_fragment_identity_is_not_fact(parser):
+    """M48: «я — улей/ночь» разбирается как кандидат is_a.
+
+    Парсер больше не скрывает такие фразы как no_fact: он отдаёт
+    ``is_a пользователь → X``, а type check при записи помечает ребро
+    ``strange`` (см. test_m48_type_check.py).
+    """
     for text in ("я — улей", "я улей", "я — ночь", "я ночь"):
         result = parser.parse(text)
-        assert not result.facts(), (text, facts(result))
+        facts = result.facts()
+        assert facts, text
+        assert all(
+            statement.relation is RelationType.IS_A
+            and statement.subject.lemma == "пользователь"
+            for statement in facts
+        ), (text, facts(result))
 
 
 def test_creator_role_is_fact(parser):

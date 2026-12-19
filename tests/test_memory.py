@@ -170,7 +170,10 @@ def test_dialogue_writes_personal_facts(storage, directory):
 
     for edge in graph.edges.values():
         # Self-Model — общая структурная модель, не личный факт (M21).
+        # Азбука (M48) — тоже общее знание о языке.
         if edge.metadata.get("seed") == "self_model":
+            continue
+        if edge.metadata.get("asserted_by") == "azbuka":
             continue
         assert edge.owner_id == alice.id
     for node in graph.nodes.values():
