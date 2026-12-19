@@ -19,6 +19,17 @@ from datetime import datetime
 from pathlib import Path
 
 from griga.config import Config, load_config
+from griga.graph.azbuka import (
+    azbuka_abbreviations,
+    azbuka_interjections,
+    azbuka_meta_phrases,
+    azbuka_meta_single_words,
+    azbuka_service_class,
+    azbuka_service_classes,
+    azbuka_service_words,
+    is_azbuka_meta,
+    is_azbuka_service_term,
+)
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
 from griga.perception.models import (
@@ -232,8 +243,9 @@ _META_MEANING_SENTENCE_RE = re.compile(
     re.IGNORECASE,
 )
 # Вопросы о мнении/вере — не справка о Грише (M15).
+# M48 P1.3: «чувствуешь себя живым?» — вопрос о самоощущении, а не о вере.
 _BELIEF_LEMMAS = frozenset(
-    {"верить", "думать", "считать", "чувствовать", "полагать", "надеяться"}
+    {"верить", "думать", "считать", "полагать", "надеяться"}
 )
 # «О чём мы говорили?», «Что я рассказывал?» — просьба пересказать
 # контекст диалога, а не вопрос о факте графа (M16).
@@ -312,10 +324,14 @@ _REPEAT_RE = re.compile(
     r"(?i)\b([А-Яа-яЁёA-Za-z]+(?:\s+[А-Яа-яЁёA-Za-z]+)?)(?:\s+\1\b)+"
 )
 # M43: «Прям о себе рассказать?» — вводный заполнитель в начале, не тема.
+# M48: «вообще-то» — цельный заполнитель: дефис не должен обрезаться
+# границей слова и оставлять «-то» в теме.
 _LEADING_FILLER_RE = re.compile(
-    r"(?i)^\s*(?:(?:а|ну|вот|прям|просто|реально|вообще|типа|вощем|"
-    r"воощем|чё|че)\b[\s,]*)+"
+    r"(?i)^\s*(?:(?:а|ну|вот|прям|просто|реально|вообще-то|вообще|"
+    r"типа|вощем|воощем|чё|че)(?![\w-])[\s,]*)+"
 )
+# M48: сокращение — 2+ заглавных буквы (ПО, МГУ, РФ).
+_ABBREVIATION_RE = re.compile(r"[А-ЯЁA-Z]{2,}")
 # M43: «как X, так и Y» — перечисление, а не свойство X у Y.
 _CONJ_FLIP_RE = re.compile(
     r"\bкак\s+[^,;.!?…]+,\s*так\s+и\s+[^,;.!?…]+",
@@ -333,6 +349,22 @@ def _strip_repeated_phrases(text: str) -> str:
 
 def _strip_leading_fillers(text: str) -> str:
     cleaned = _LEADING_FILLER_RE.sub("", text, count=1).strip()
+    return cleaned or text
+
+
+def _strip_meta_phrases(text: str) -> str:
+    """M48: «по сообщению», «по твоему сообщению» — мета-оборот, не факт."""
+    changed = False
+    for phrase in sorted(azbuka_meta_phrases(), key=len, reverse=True):
+        pattern = re.compile(
+            r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])",
+            re.IGNORECASE,
+        )
+        text, count = pattern.subn(" ", text)
+        changed = changed or count > 0
+    if not changed:
+        return text
+    cleaned = " ".join(text.split()).strip(" ,;:—–-")
     return cleaned or text
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 # «…, который передаёт знания» — придаточное определительное (M24).
@@ -947,6 +979,7 @@ class PerceptionParser:
         if not raw:
             return ParseResult(text=text, markers=Markers(speech_act=SpeechAct.UNKNOWN))
         raw = _strip_repeated_phrases(raw)
+        raw = _strip_meta_phrases(raw)
         raw = _strip_leading_fillers(raw)
         raw = _CONJ_FLIP_RE.sub(" ", raw)
 
@@ -1204,8 +1237,19 @@ class PerceptionParser:
             # «мелено» вместо «медленно»: слово известно словарю как редкая
             # форма, но событием быть не может. Отдаём его LLM как
             # непонятое, а не пишем в граф (M36).
+            # M48: известные служебные слова/классы («предлог») не
+            # становятся непонятыми из-за ложной глагольной омонимии.
             unknown_words = tuple(
-                dict.fromkeys((*unknown_words, *rejected_events))
+                dict.fromkeys(
+                    (
+                        *unknown_words,
+                        *(
+                            word
+                            for word in rejected_events
+                            if not self._is_service_lexicon_word(word)
+                        ),
+                    )
+                )
             )
         # «Здарова, <мусор>»: приветствие без явного факта или события
         # не должно тянуть остаток фразы в граф (M25).
@@ -2564,6 +2608,9 @@ class PerceptionParser:
         («Ульяна вредная») или DET («Саша умный»), поэтому проверяем
         морфологию pymorphy2, а не только upos (M27).
         """
+        abbreviation = self._abbreviation_mention(token.form)
+        if abbreviation is not None:
+            return abbreviation
         if not token.is_noun and self.morph.is_proper_word(token.form):
             lemma = self.morph.proper_name_lemma(token.form)
             if not self._is_node_word(lemma):
@@ -3326,14 +3373,6 @@ class PerceptionParser:
             if root.upos == "PROPN":
                 continue
             case = str(root.feats.get("Case") or "").casefold()
-            if case and case not in {"nom", "nominative"}:
-                # M47.2: неодушевлённое «я не обзор» UDPipe помечает
-                # винительным, хотя это именная реплика об отмене роли.
-                if not (
-                    polarity is Polarity.NEGATED
-                    and case in {"acc", "accusative"}
-                ):
-                    continue
             subject = tree.subject_of(root)
             if subject is None or not self._is_first_person(subject):
                 continue
@@ -3365,6 +3404,20 @@ class PerceptionParser:
             is_human = lemma in _HUMAN_NOUNS or lemma.endswith(
                 _HUMAN_SUFFIXES
             )
+            if case and case not in {"nom", "nominative"}:
+                # M47.2: неодушевлённое «я не обзор» UDPipe помечает
+                # винительным, хотя это именная реплика об отмене роли.
+                # M48: «я улей / обзор» UDPipe метит творительным или
+                # винительным; это всё та же именная связка, которую
+                # type check пометит strange.
+                if not (
+                    (
+                        polarity is Polarity.NEGATED
+                        and case in {"acc", "accusative"}
+                    )
+                    or not is_human
+                ):
+                    continue
             if not is_human:
                 # M47.2 (ADR-047): «я не обзор» — это ретракция
                 # собственного утверждения/роли, даже если
@@ -3382,6 +3435,21 @@ class PerceptionParser:
                             is_question=is_question,
                             sentence=sentence,
                             retraction=True,
+                        )
+                    )
+                else:
+                    # M48 (ADR-048): «я — улей / ночь / обзор» разбираем
+                    # как is_a; type check в materialize пометит такое
+                    # ребро strange, и оно не попадёт в вывод.
+                    statements.append(
+                        self._statement(
+                            user,
+                            RelationType.IS_A,
+                            profession,
+                            "это",
+                            polarity=polarity,
+                            is_question=is_question,
+                            sentence=sentence,
                         )
                     )
                 continue
@@ -3769,7 +3837,9 @@ class PerceptionParser:
         if match is None:
             return [], []
 
-        left = self._merge_terms(self._phrase_mentions(match.group("left")))
+        left = self._merge_terms(
+            self._phrase_mentions(match.group("left"), allow_service=True)
+        )
         right_text = match.group("right")
         long_definition = len(_WORD_RE.findall(body)) > 5
         right_mentions = self._phrase_mentions(right_text)
@@ -3780,7 +3850,34 @@ class PerceptionParser:
             if long_definition
             else self._merge_ordinals(right_mentions)
         )
-        subject = next((item for item in left if item.is_concept), None)
+        subject = next(
+            (
+                item
+                for item in left
+                if item.is_concept
+                or item.features.get("abbreviation") == "true"
+            ),
+            None,
+        )
+        if subject is None:
+            # M48: «я — улей / обзор» — тире после первого лица. Это
+            # именная связка, а не оборванный фрагмент: type check затем
+            # пометит несовместимое ребро strange.
+            user = next(
+                (
+                    item
+                    for item in left
+                    if item.node_type is NodeType.USER
+                ),
+                None,
+            )
+            if user is not None and len(left) == 1:
+                subject = user
+        if subject is not None and subject.features.get("service_word"):
+            # «на это ушёл весь вечер» — предлог, а не подлежащее связки.
+            classes = azbuka_service_classes() | _LINGUISTIC_TERMS
+            if not any(item.lemma in classes for item in right):
+                subject = None
         if subject is None or not right:
             syn_mentions, syn_statements = self._synonym_copula(
                 match.group("left"),
@@ -3876,7 +3973,9 @@ class PerceptionParser:
         ):
             return [], []
 
-        left = self._merge_terms(self._phrase_mentions(match.group("left")))
+        left = self._merge_terms(
+            self._phrase_mentions(match.group("left"), allow_service=True)
+        )
         right_text = match.group("right")
         long_definition = (
             len(_WORD_RE.findall(_strip_terminal(sentence))) > 5
@@ -3887,7 +3986,26 @@ class PerceptionParser:
             if long_definition
             else self._merge_ordinals(right_mentions)
         )
-        subjects = [item for item in left if item.is_concept]
+        subjects = [
+            item
+            for item in left
+            if item.is_concept
+            or item.features.get("abbreviation") == "true"
+        ]
+        if (
+            len(subjects) == 1
+            and subjects[0].features.get("service_word")
+        ):
+            classes = azbuka_service_classes() | _LINGUISTIC_TERMS
+            if not any(item.lemma in classes for item in right):
+                service_lemma = subjects[0].lemma
+                left = [
+                    item
+                    for item in left
+                    if item.lemma != service_lemma
+                    or not item.features.get("service_word")
+                ]
+                subjects = []
         if len(subjects) != 1 or not right:
             syn_mentions, syn_statements = self._synonym_copula(
                 match.group("left"),
@@ -4137,6 +4255,8 @@ class PerceptionParser:
             word = words[0]
             pos = self.morph.pos(word)
             mention = self._mention_from_form(word, pos)
+            if mention is None:
+                mention = self._service_word_mention(word)
             if mention is None and pos in _SYNONYM_POS:
                 mention = self._synonym_mention(word, pos)
             return mention
@@ -4375,6 +4495,24 @@ class PerceptionParser:
                     is_question=is_question,
                     sentence=sentence,
                     retraction=polarity is Polarity.NEGATED,
+                )
+            ]
+        # M48: не-человек после «я» — это is_a; type check в materialize
+        # пометит несовместимое («я улей») как strange.
+        if (
+            profession.lemma not in _HUMAN_NOUNS
+            and not profession.lemma.endswith(_HUMAN_SUFFIXES)
+            and polarity is Polarity.ASSERTED
+        ):
+            return [
+                self._statement(
+                    user,
+                    RelationType.IS_A,
+                    profession,
+                    "это",
+                    polarity=polarity,
+                    is_question=is_question,
+                    sentence=sentence,
                 )
             ]
         statements = [
@@ -4838,7 +4976,58 @@ class PerceptionParser:
 
     # --- упоминания ----------------------------------------------------
 
+    def _is_abbreviation_form(self, form: str) -> bool:
+        text = form.strip()
+        if len(text) < 2:
+            return False
+        return text in azbuka_abbreviations() or bool(
+            _ABBREVIATION_RE.fullmatch(text)
+        )
+
+    def _is_service_lexicon_word(self, word: str) -> bool:
+        return self._is_abbreviation_form(word) or is_azbuka_service_term(
+            word
+        )
+
+    def _abbreviation_mention(self, form: str) -> Mention | None:
+        """M48: «ПО», «МГУ» — сокращение, не лемматизируется в «по»."""
+        if not self._is_abbreviation_form(form):
+            return None
+        text = form.strip()
+        return Mention(
+            lemma=text,
+            form=form,
+            pos="PROPN",
+            node_type=NodeType.PROPERTY,
+            features={
+                "abbreviation": "true",
+                "case_sensitive": "true",
+            },
+        )
+
+    def _service_word_mention(self, form: str) -> Mention | None:
+        """M48: служебное слово как термин («по» в «по — предлог»)."""
+        text = form.strip()
+        if not text:
+            return None
+        abbreviation = self._abbreviation_mention(text)
+        if abbreviation is not None:
+            return abbreviation
+        word_class = azbuka_service_class(text)
+        if word_class is None:
+            return None
+        return Mention(
+            lemma=normalize_word(text),
+            form=form,
+            pos=self.morph.pos(text) or "NOUN",
+            node_type=NodeType.CONCEPT,
+            features={"service_word": word_class},
+        )
+
     def _mention(self, token: SyntaxToken) -> Mention | None:
+        abbreviation = self._abbreviation_mention(token.form)
+        if abbreviation is not None:
+            return abbreviation
         if token.is_noun:
             mention = self._concept(token.form, token.upos, token.feats)
             if mention is not None and token.is_proper_noun:
@@ -4859,9 +5048,13 @@ class PerceptionParser:
             return self._property(token.form, token.upos, token.feats)
         return None
 
-    def _phrase_mentions(self, phrase: str) -> list[Mention]:
+    def _phrase_mentions(
+        self, phrase: str, *, allow_service: bool = False
+    ) -> list[Mention]:
         result: list[Mention] = []
-        for word in _WORD_RE.findall(phrase):
+        words = _WORD_RE.findall(phrase)
+        single = len(words) == 1
+        for word in words:
             normalized = normalize_word(word)
             if normalized in _FIRST_PERSON_FORMS:
                 result.append(self._user_mention())
@@ -4869,6 +5062,11 @@ class PerceptionParser:
             if normalized in _SECOND_PERSON_FORMS:
                 result.append(self._self_mention())
                 continue
+            if single and allow_service:
+                service = self._service_word_mention(word)
+                if service is not None:
+                    result.append(service)
+                    continue
             if self.morph.is_ordinal(word):
                 item = self._ordinal_mention(word)
             else:
@@ -5024,10 +5222,11 @@ class PerceptionParser:
             )
         if term is None and len(words) == 1:
             word = words[0]
+            term = self._service_word_mention(word)
             pos = self.morph.pos(word)
-            if pos in _SYNONYM_POS:
+            if term is None and pos in _SYNONYM_POS:
                 term = self._synonym_mention(word, pos)
-            elif pos in {"INFN", "VERB", "PRTF", "PRTS"}:
+            elif term is None and pos in {"INFN", "VERB", "PRTF", "PRTS"}:
                 lemma = self.morph.normal_form(word)
                 if self._is_node_word(lemma):
                     term = Mention(
@@ -5046,6 +5245,9 @@ class PerceptionParser:
     def _mention_from_form(
         self, form: str, pos: str | None = None
     ) -> Mention | None:
+        abbreviation = self._abbreviation_mention(form)
+        if abbreviation is not None:
+            return abbreviation
         pos = pos or self.morph.pos(form)
         if pos == "NOUN":
             return self._concept(form, pos, {})
@@ -5101,6 +5303,15 @@ class PerceptionParser:
         if lemma in _QUESTION_WORDS or lemma in _UNCERTAINTY_WORDS:
             return False
         if lemma in {"это", "этот", "который", "весь", "свой", "мой", "твой"}:
+            return False
+        # M48: служебные слова, междометия и мета-лексика — не сущности мира.
+        folded = normalize_word(lemma)
+        if (
+            is_azbuka_meta(folded)
+            or folded in azbuka_meta_single_words()
+            or folded in azbuka_service_words()
+            or folded in azbuka_interjections()
+        ):
             return False
         return True
 
