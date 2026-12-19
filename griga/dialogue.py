@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 
 from griga.config import Config, load_config
+from griga.graph.azbuka import load_azbuka
 from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
@@ -31,6 +32,7 @@ from griga.perception import (
     PerceptionParser,
     apply_parse,
 )
+from griga.perception.materialize import mark_legacy_strange
 from griga.perception.morphology import normalize_word
 from griga.perception.models import (
     SELF_LEMMA,
@@ -154,7 +156,14 @@ class Dialogue:
         # Верификатор и промпт стилиста читают именно это значение.
         self.language = language or DEFAULT_LANGUAGE
         self._ensure_self_node()
+        # M48 (ADR-048): азбука — доверенные факты о типах и служебных
+        # словах. Загрузчик идемпотентен и не трогает факты пользователя.
+        load_azbuka(self.graph)
         self.parser = parser or PerceptionParser(self.config)
+        # M48 P1.1: старые «пользователь works_as <имя>» гасим как strange.
+        mark_legacy_strange(
+            self.graph, getattr(self.parser, "morph", None)
+        )
         # M32: DeepParser создаётся лениво и переиспользует модель UDPipe
         # обычного парсера, чтобы не загружать её дважды.
         self._deep_parser = deep_parser
@@ -831,6 +840,10 @@ class Dialogue:
         if generated.intent is Intent.ANSWER_WHY:
             return "answer_why"
         if generated.intent is Intent.SMALL_TALK:
+            return "small_talk"
+        # M48 P1.4: реплика не разобралась в факты — не блокируем живой
+        # ответ LLM проверкой по пустому белому списку.
+        if generated.intent is Intent.CLARIFY:
             return "small_talk"
         # «Нарколепсия?» — короткий вопрос об известном узле. Символьный
         # ответ уже точен, а LLM лишь разворачивает его, поэтому мягкая
