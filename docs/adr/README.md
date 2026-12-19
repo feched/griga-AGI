@@ -24,6 +24,7 @@
 | ADR-045 | Честный диалог: речь не становится фактом       | accepted           | [`0045-honest-dialogue.md`](0045-honest-dialogue.md)     |
 | ADR-046 | Source-aware perception: текст знает, кто его произвёл | accepted      | [`0046-source-aware-perception.md`](0046-source-aware-perception.md) |
 | ADR-047 | Belief-state, ретракция и гранулярность Верификатора | accepted      | [`0047-belief-state-and-verifier-granularity.md`](0047-belief-state-and-verifier-granularity.md) |
+| ADR-048 | Азбука: понимание языка через знания | accepted | [`0048-azbuka.md`](0048-azbuka.md) |
 
 ## Ближайшие недостающие решения для v0.1
 

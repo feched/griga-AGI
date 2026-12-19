@@ -136,6 +136,20 @@ ADR и кодом.
 | DEBT-315 | P2.5: `CAUSES` из «из-за того что» — проверить причину на реальном примере и закрыть тестом; маркер уже в DEBT-253, отдельного сценария нет. Закрыто в v0.4.8 (M47.7): «Я устал из-за того, что плохо спал» давало `то --CAUSES--> устать`; `_causal_pair` берёт глагол из acl-придаточного, 4 теста `tests/test_m47_causes.py` | ADR-047, `perception/deep_parser.py`, `tests/test_m47_causes.py` | P2 | closed |
 | DEBT-316 | Повторное утверждение после `negated` не восстанавливает ребро: «Трава синяя» → «Нет, трава зелёная» → «Трава синяя» оставляло `status=negated`. Закрыто в v0.5.0 (M47.2): `add_edge` вызывает `restore_edge` для `negated`/`retracted` при активном входящем ребре; тесты `test_restore_edge_negated_to_asserted_debt316`, `test_world_correction_cycle_restores_world_edge` | ADR-047 §10, `graph/graph.py`, `tests/test_m47_2_retraction.py` | P2 | closed |
 
+### C8. Дыры M48 (Азбука → v0.6.0)
+
+| ID | Вопрос | Где | Приоритет | Статус |
+|---|---|---|---|---|
+| DEBT-317 | P0.1: «вообще-то я обзор» не парсится — дискурсивный маркер съедается до разбора, дефис оставляет «-то» в теме. Закрыто в v0.6.0 (M48): `вообще-то` в `_LEADING_FILLER_RE` с границей `(?![\w-])`, факт `пользователь is_a обзор` далее гасится type check | ADR-048, `perception/parser.py`, `tests/test_m48_parser_fixes.py` | P0 | closed |
+| DEBT-318 | P0.2: «ПО» лемматизируется в «по» и теряет смысл сокращения; «предлог» попадает в `unknown_words`. Закрыто в v0.6.0 (M48): сокращения 2+ заглавных букв — `PROPERTY` с `case_sensitive=True`, «по» — отдельный `CONCEPT`, определения служебных слов из азбуки | ADR-048, `perception/parser.py`, `data/azbuka.json`, `tests/test_m48_service_words.py` | P0 | closed |
+| DEBT-319 | P0.3: мусорные `is_a` («человек — действие», «я — улей/ночь/обзор») пишутся как факты; type check отсутствует. Закрыто в v0.6.0 (M48): `_type_incompatibility` по несовместимостям азбуки, статус `strange` (неактивен, остаётся историей), не-`is_a` не трогаются | ADR-048, `perception/materialize.py`, `graph/edge.py`, `tests/test_m48_type_check.py` | P0 | closed |
+| DEBT-320 | P0.4: междометия «блин», «ой» попадают в `unknown_words` и становятся субъектами-шумом (`блин related_to баги`). Закрыто в v0.6.0 (M48): междометия из `service_words` — известные служебные слова, не узлы и не субъекты | ADR-048, `data/azbuka.json`, `perception/parser.py`, `tests/test_m48_service_words.py` | P0 | closed |
+| DEBT-321 | P0.5: мета-лексика («известно», «по сообщению», «кажется», «наверное», «вероятно», «по-моему», «по-твоему») создаёт claims и блокирует ответы; «известно» становится свойством. Закрыто в v0.6.0 (M48): `_strip_meta_phrases`, `_is_node_word`, `_is_meta_or_service_claim`; однословные модальные сохраняют `markers.modality` | ADR-048, `perception/parser.py`, `speech/verifier.py`, `tests/test_m48_verifier_meta.py` | P0 | closed |
+| DEBT-322 | P1.1: старый `works_as` для имён (`пользователь works_as саша`) остаётся активным фактом. Закрыто в v0.6.0 (M48): `mark_legacy_strange` гасит такие рёбра как `strange`/`works_as_name`, настоящие профессии остаются | ADR-048, `perception/materialize.py`, `dialogue.py`, `tests/test_m48_type_check.py` | P1 | closed |
+| DEBT-323 | P1.2: Saiga здоровается в каждом ответе. Закрыто в v0.6.0 (M48): правило 2 `LLMStylist.build_rich_prompt` — «не начинай каждый ответ с приветствия» | ADR-048, `speech/stylist.py`, `tests/test_m48_dialog_regression.py` | P1 | closed |
+| DEBT-324 | P1.3: «ты чувствуешь себя живым?» даёт шаблон «я не оперирую верой». Закрыто в v0.6.0 (M48): `чувствовать` убрано из `_BELIEF_LEMMAS`, вопрос о самоощущении отвечает `answer_self` | ADR-048, `perception/parser.py`, `tests/test_m48_dialog_regression.py` | P1 | closed |
+| DEBT-325 | P1.4: длинная реплика с одним unknown теряет все факты / блокируется `CLARIFY`. Закрыто в v0.6.0 (M48): rejected_events фильтруются от служебной лексики, `CLARIFY` получает мягкий режим `small_talk`; «мелено» остаётся unknown | ADR-048, `perception/parser.py`, `dialogue.py`, `tests/test_m48_parser_fixes.py` | P1 | closed |
+
 ## D. Документация
 
 | ID | Вопрос | Где | Приоритет | Статус |
