@@ -293,6 +293,9 @@ class Generator:
         if decision.intent is Intent.ANSWER_OCCUPATION:
             return self._occupation_candidates(decision)
 
+        if decision.intent is Intent.ANSWER_AGE:
+            return self._age_candidates(decision)
+
         if decision.intent is Intent.CLARIFY_EVENT:
             return self._clarify_event_candidates(decision)
 
@@ -375,6 +378,25 @@ class Generator:
             candidates = self._simple_candidates(
                 Intent.CLARIFY, values=values
             )
+            if decision.reason == "what did you confuse":
+                order = [
+                    "clarify_confused",
+                    "clarify_rephrase",
+                    "clarify_generic",
+                ]
+                priority = {
+                    name: index for index, name in enumerate(order)
+                }
+                preferred = [
+                    candidate
+                    for candidate in candidates
+                    if candidate.construction.id in priority
+                ]
+                if preferred:
+                    preferred.sort(
+                        key=lambda item: priority[item.construction.id]
+                    )
+                    return preferred
             error = result.error
             if error is not None and error.is_definition_unparsed:
                 preferred = [
@@ -645,6 +667,32 @@ class Generator:
                 Intent.ANSWER_COUNT, values=values
             )
             if candidate.construction.id == construction_id
+        ]
+
+    def _age_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """«Сколько мне лет?» — число из факта «возраст» (M48)."""
+        if decision.age_value:
+            values = {
+                "AGE": SlotValue(
+                    lemma=decision.age_value,
+                    pos="NUM",
+                    text=decision.age_value,
+                )
+            }
+            return [
+                candidate
+                for candidate in self._simple_candidates(
+                    Intent.ANSWER_AGE, values=values
+                )
+                if candidate.construction.id == "answer_age_known"
+            ]
+        return [
+            candidate
+            for candidate in self._simple_candidates(Intent.ANSWER_AGE)
+            if candidate.construction.id == "answer_age_unknown"
         ]
 
     def _counted_item_slot(
@@ -2238,7 +2286,11 @@ class Generator:
         # Для причастий («оплачиваемое») лемма в графе — глагол
         # («оплачивать»). Сохранённая форма точнее для ответа (M24).
         text = None
-        if node.node_type is NodeType.PROPERTY:
+        if node.metadata.get("case_sensitive") or str(
+            node.metadata.get("pos") or ""
+        ) == "NUM":
+            text = node.name
+        elif node.node_type is NodeType.PROPERTY:
             form = node.metadata.get("form")
             pos = str(node.metadata.get("pos") or "")
             # M40: прилагательное должно согласоваться с подлежащим
@@ -2285,6 +2337,13 @@ class Generator:
             proper = str(mention.pos) == "PROPN" or (
                 index == 1 and statement.label == USER_NAME_LABEL
             )
+        # M48: сокращение «ПО» регистрозависимо, а число не склоняется:
+        # не даём рендерингу превратить их в «по» или иную форму.
+        preserve = (
+            mention.features.get("case_sensitive") == "true"
+            or mention.features.get("abbreviation") == "true"
+            or str(mention.pos) == "NUM"
+        )
         return SlotValue(
             lemma=node.name if node is not None else mention.lemma,
             node_type=mention.node_type,
@@ -2292,6 +2351,7 @@ class Generator:
             pos=mention.pos,
             is_user=is_user,
             proper=proper,
+            text=mention.form if preserve and mention.form else None,
         )
 
     def _verb_parts(

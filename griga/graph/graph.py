@@ -22,7 +22,13 @@ _AZBUKA_SERVICE_SECTIONS = frozenset({"service_word", "meta_lexicon"})
 
 
 def _is_azbuka_service(node: Node) -> bool:
-    """Служебное слово или мета-лексема азбуки (M48)."""
+    """Служебное слово или мета-лексема азбуки (M48).
+
+    Сокращения («ПО», «МГУ») лежат в той же секции, но регистрозависимы:
+    это полноценные термины, которые пользователь может определять.
+    """
+    if node.metadata.get("case_sensitive"):
+        return False
     return node.metadata.get("azbuka_section") in _AZBUKA_SERVICE_SECTIONS
 
 

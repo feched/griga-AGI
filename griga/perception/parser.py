@@ -121,7 +121,20 @@ _QUESTION_WORDS = frozenset(
         "откуда",
         "разве",
         "неужели",
+        "чего",
+        "отчего",
     }
+)
+# Вопросительные слова, которые могут открывать вопрос без «?»
+# («чего ты перепутал»). «чего то…» / «чего это…» — не вопросы.
+_BARE_QUESTION_WORDS = frozenset({"чего", "отчего"})
+_BARE_QUESTION_LEAD = frozenset({"а", "и", "ну", "да", "так"})
+# M48: возраст из «мне 21 год» / «в 21 год» (в т.ч. внутри ingested-текста).
+_AGE_RE = re.compile(
+    r"(?<![а-яёa-z])(?:"
+    r"(?:мне|у\s+меня)\s+(?:уже\s+|сейчас\s+)?|в\s+"
+    r")(\d{1,3})\s*(?:год(?:а|ов)?|лет)(?![а-яёa-z])",
+    re.IGNORECASE,
 )
 
 # слово → метка эмоции
@@ -934,6 +947,23 @@ def _has_negation(sentence: str) -> bool:
     return bool(_NEGATION_RE.search(" " + sentence + " "))
 
 
+def _starts_with_bare_question_word(sentence: str) -> bool:
+    """«Чего ты перепутал» — вопрос, даже если забыт «?»."""
+    words = _WORD_RE.findall(normalize_word(sentence))
+    index = 0
+    while index < len(words) and words[index] in _BARE_QUESTION_LEAD:
+        index += 1
+    if index >= len(words) or words[index] not in _BARE_QUESTION_WORDS:
+        return False
+    if (
+        words[index] == "чего"
+        and index + 1 < len(words)
+        and words[index + 1] in {"то", "это"}
+    ):
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class _CausalLink:
     """Связь причины и следствия, найденная в дереве UDPipe (M20)."""
@@ -1023,12 +1053,21 @@ class PerceptionParser:
             )
         # Придаточные «который …» разбираем отдельно: иначе их слова
         # приклеиваются к именной части главного предложения (M24).
-        expanded = _split_relative_clauses(sentences, self.morph)
+        # M48: «Привет, я саша» — приветствие в той же фразе не должно
+        # мешать факту об имени; разбираем остаток после приветствия.
+        parse_sentences = self._strip_greeting_prefix(sentences)
+        if parse_sentences != sentences:
+            first_tree = (
+                self.syntax.parse(parse_sentences[0])
+                if self.syntax is not None and parse_sentences
+                else None
+            )
+        expanded = _split_relative_clauses(parse_sentences, self.morph)
         # Сочинительные части разбираем как отдельные предложения: так
         # «X — это Y, а Y — это Z» даёт два факта, даже если UDPipe
         # пометил связь как parataxis/cc, а не conj (M15).
         clauses = _split_coordinated(expanded)
-        reuse_first_tree = clauses == sentences
+        reuse_first_tree = clauses == parse_sentences
 
         mentions: list[Mention] = []
         statements: list[Statement] = []
@@ -1038,7 +1077,9 @@ class PerceptionParser:
         definition_context = False
 
         for index, sentence in enumerate(clauses):
-            is_question = sentence.rstrip().endswith("?")
+            is_question = sentence.rstrip().endswith("?") or (
+                _starts_with_bare_question_word(sentence)
+            )
             is_definition = self._is_word_definition(sentence)
             is_continuation = definition_context and (
                 self._is_definition_continuation(sentence)
@@ -1226,6 +1267,19 @@ class PerceptionParser:
             deduped_statements = self._filter_ingest_statements(
                 deduped_statements
             )
+        # M48: возраст — личный факт, который нужен и в ingest-ходе
+        # («…у меня появилась квартира, в 21 год…»). Добавляем после
+        # фильтра первого лица, иначе он бы потерялся.
+        if not markers.is_question:
+            age_statements = self._age_statements(normalized)
+            if age_statements:
+                deduped_statements = self._dedupe_statements(
+                    [*deduped_statements, *age_statements]
+                )
+                for age_statement in age_statements:
+                    mentions.extend(
+                        (age_statement.subject, age_statement.object)
+                    )
         (
             events,
             deduped_statements,
@@ -1376,7 +1430,10 @@ class PerceptionParser:
         words = _WORD_RE.findall(lowered)
 
         greeting = self._detect_greeting(sentences)
-        is_question = "?" in text
+        is_question = "?" in text or any(
+            _starts_with_bare_question_word(sentence)
+            for sentence in (sentences or (text,))
+        )
         question_word = next(
             (word for word in words if word in _QUESTION_WORDS), None
         )
@@ -1779,6 +1836,66 @@ class PerceptionParser:
             ):
                 return True
         return False
+
+    def _strip_greeting_prefix(
+        self, sentences: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """«Привет, я саша» → («я саша»,): приветствие не мешает разбору."""
+        if not sentences:
+            return sentences
+        first = sentences[0]
+        greeting = self._detect_greeting((first,))
+        if greeting is None:
+            return sentences
+        match = re.search(
+            rf"(?<![А-Яа-яЁёA-Za-z]){re.escape(greeting)}"
+            r"(?![А-Яа-яЁёA-Za-z])",
+            first,
+            re.IGNORECASE,
+        )
+        if match is None:
+            return sentences
+        prefix_words = _WORD_RE.findall(first[: match.start()])
+        if any(
+            self.morph.pos(word) not in _GREETING_PREFIX_POS
+            for word in prefix_words
+        ):
+            return sentences
+        rest = first[match.end() :].lstrip(" \t,;:—–-!.")
+        if not rest.strip():
+            return sentences
+        return (rest,) + tuple(sentences[1:])
+
+    def _age_statements(self, text: str) -> list[Statement]:
+        """«Мне 21 год» / «в 21 год» → пользователь — возраст — 21 (M48)."""
+        normalized = normalize_word(text)
+        match = _AGE_RE.search(normalized)
+        if match is None:
+            return []
+        age = int(match.group(1))
+        if not 1 <= age <= 120:
+            return []
+        value = str(age)
+        user = self._user_mention()
+        age_mention = Mention(
+            lemma=value,
+            form=value,
+            pos="NUM",
+            node_type=NodeType.CONCEPT,
+            features={"age": "true"},
+        )
+        return [
+            self._statement(
+                user,
+                RelationType.RELATED_TO,
+                age_mention,
+                "возраст",
+                polarity=Polarity.ASSERTED,
+                is_question=False,
+                sentence=text,
+                metadata={"rule": "age", "count": value},
+            )
+        ]
 
     def _detect_attribution(self, sentences: tuple[str, ...]) -> str | None:
         for sentence in sentences:

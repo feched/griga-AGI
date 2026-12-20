@@ -131,6 +131,18 @@ _IDENTITY_WORK_RE = re.compile(r"\bработ\w*\b")
 _OCCUPATION_QUESTION_RE = re.compile(
     r"\bгде\b[^?!.]{0,30}\bработ\w*\b", re.IGNORECASE
 )
+# M48: «Сколько мне лет?», «Какой у меня возраст?» — вопрос о возрасте.
+_AGE_QUESTION_RE = re.compile(
+    r"\bсколько\s+(?:же\s+)?(?:мне|тебе|ему|ей|нам|вам)\s+"
+    r"(?:уже\s+|сейчас\s+)?(?:лет|год(?:а|ов)?)\b"
+    r"|\bкакой\s+у\s+(?:меня|тебя)\s+возраст\b",
+    re.IGNORECASE,
+)
+# M48: «Чего ты перепутал?» — вопрос о непонятном, а не справка о себе.
+# «Чего ты хочешь?» под шаблон не попадает и остаётся вопросом к Грише.
+_CONFUSED_QUESTION_RE = re.compile(
+    r"\bчего\b[^?!.]{0,40}\bперепута\w*", re.IGNORECASE
+)
 _IDENTITY_PRONOUNS = frozenset({"я", "мы", "меня", "мне", "мной"})
 # «Что такое X?» и «Что значит X?» — определение, даже если в вопросе
 # есть «ты/тебя»: «Ты не знаешь, что такое вредная?» (M27).
@@ -251,6 +263,8 @@ class Intent(str, Enum):
     # M45: «Где я работаю?» — место работы (WORKS_IN), отдельно от
     # профессии и личности.
     ANSWER_OCCUPATION = "answer_occupation"
+    # M48: «Сколько мне лет?» — возраст из факта «пользователь — возраст — 21».
+    ANSWER_AGE = "answer_age"
 
 
 @dataclass(frozen=True)
@@ -288,6 +302,8 @@ class IntentDecision:
     # M47.1 (ADR-047): belief-вопрос — вид и статус известного ребра.
     belief_kind: str | None = None
     belief_status: str | None = None
+    # M48: найденный возраст пользователя для «Сколько мне лет?».
+    age_value: str | None = None
 
 
 def question_statements(result: ParseResult):
@@ -808,6 +824,19 @@ def is_occupation_question(result: ParseResult) -> bool:
     if not result.markers.is_question:
         return False
     return bool(_OCCUPATION_QUESTION_RE.search(normalize_word(result.text)))
+
+
+def is_age_question(result: ParseResult) -> bool:
+    """«Сколько мне лет?» / «Какой у меня возраст?» (M48)."""
+    if not result.markers.is_question:
+        return False
+    return bool(_AGE_QUESTION_RE.search(normalize_word(result.text)))
+
+
+def is_user_age_question(result: ParseResult) -> bool:
+    """Вопрос о возрасте пользователя, а не собеседника."""
+    words = set(_WORD_RE.findall(normalize_word(result.text)))
+    return bool(words & {"мне", "меня", "мой", "моя", "мое", "мои"})
 
 
 def occupation_target(
@@ -1707,6 +1736,30 @@ def choose_intent(
                     reason="occupation found",
                 )
 
+        # M48: «Сколько мне лет?» — возраст из личного факта.
+        if is_age_question(result):
+            if is_user_age_question(result):
+                user, age = profile_target(graph, "возраст", owner_id)
+                if age is not None:
+                    return IntentDecision(
+                        Intent.ANSWER_AGE,
+                        confidence=1.0,
+                        topic=user,
+                        age_value=age.name,
+                        reason="age found",
+                    )
+                return IntentDecision(
+                    Intent.ADMIT_IGNORANCE,
+                    confidence=0.0,
+                    topic=user,
+                    reason="age not found",
+                )
+            return IntentDecision(
+                Intent.ADMIT_IGNORANCE,
+                confidence=0.0,
+                reason="age question not about user",
+            )
+
         # «Кто такой Саша?» о своём имени — это ответ о пользователе,
         # а не поиск случайного узла «саша» (M45).
         named = named_identity_target(result, graph, owner_id)
@@ -1915,6 +1968,15 @@ def choose_intent(
                 confidence=0.0,
                 topic=current_known,
                 reason="current reply node without answer",
+            )
+
+        # M48: «Чего ты перепутал» — вопрос о непонятном, а не справка
+        # «Я Гриша…». Ставим до ветки ANSWER_SELF.
+        if _CONFUSED_QUESTION_RE.search(result.text):
+            return IntentDecision(
+                Intent.CLARIFY,
+                confidence=0.8,
+                reason="what did you confuse",
             )
 
         # «Что тебе рассказать?», «что ты хочешь, чтобы я рассказал?» —

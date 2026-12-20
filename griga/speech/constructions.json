@@ -1640,6 +1640,35 @@
       "graph_pattern": {},
       "slots": {},
       "weight": 0.9
+    },
+    {
+      "id": "ack_age",
+      "intent": "запомнить_факт",
+      "template": "Запомнил: тебе {Y}.",
+      "graph_pattern": {"relation": "related_to", "direction": "forward"},
+      "label": "возраст",
+      "slots": {
+        "Y": {"pos": "noun", "case": "dative"}
+      },
+      "weight": 1.2
+    },
+    {
+      "id": "answer_age_known",
+      "intent": "answer_age",
+      "template": "{AGE}",
+      "graph_pattern": {},
+      "slots": {
+        "AGE": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.6
+    },
+    {
+      "id": "answer_age_unknown",
+      "intent": "answer_age",
+      "template": "Я не знаю, сколько тебе лет.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
     }
   ]
 }
