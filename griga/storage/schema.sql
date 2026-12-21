@@ -63,10 +63,16 @@ CREATE TABLE IF NOT EXISTS graph_events (
     before JSONB,
     after JSONB,
     source TEXT,
+    session_id TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- M47.3 (ADR-047 §5): session_id в audit-событиях; миграция для старых БД.
+ALTER TABLE graph_events ADD COLUMN IF NOT EXISTS session_id TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_graph_events_entity
     ON graph_events (entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_graph_events_created
     ON graph_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_graph_events_session
+    ON graph_events (session_id);

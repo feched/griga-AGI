@@ -18,6 +18,11 @@ STATUS_RETRACTED = "retracted"
 # Ребро не используется в выводе, но остаётся в графе как история.
 STATUS_STRANGE = "strange"
 
+# M47.3 (ADR-047 §5): область видимости ребра.
+SCOPE_GLOBAL = "global"
+SCOPE_USER = "user"
+SCOPE_SESSION = "session"
+
 ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
 INACTIVE_STATUSES = frozenset(
     {STATUS_NEGATED, STATUS_RETRACTED, STATUS_STRANGE}

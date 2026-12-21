@@ -120,6 +120,7 @@ class MemoryStorage:
         before: dict[str, Any] | None = None,
         after: dict[str, Any] | None = None,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> int:
         self._events_seq += 1
         self.events.append(
@@ -131,6 +132,7 @@ class MemoryStorage:
                 "before": before,
                 "after": after,
                 "source": source,
+                "session_id": session_id,
                 "created_at": datetime.now(),
             }
         )

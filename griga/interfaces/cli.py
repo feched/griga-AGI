@@ -138,6 +138,7 @@ def _run_chat(
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
     from griga.storage.postgres import PostgresStorage
+    import uuid as uuid_module
 
     load_dotenv()
     try:
@@ -155,6 +156,7 @@ def _run_chat(
             graph,
             cfg,
             owner_id=user.id,
+            session_id=uuid_module.uuid4().hex,
             use_llm_stylist=use_llm_stylist,
             trace=True,
             language=user.language,

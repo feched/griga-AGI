@@ -8,6 +8,9 @@ from typing import Iterable
 
 from griga.graph.edge import (
     INACTIVE_STATUSES,
+    SCOPE_GLOBAL,
+    SCOPE_SESSION,
+    SCOPE_USER,
     STATUS_ASSERTED,
     STATUS_CONFIRMED,
     STATUS_RETRACTED,
@@ -45,12 +48,17 @@ class KnowledgeGraph:
         *,
         owner_id: uuid.UUID | None = None,
         include_global: bool = True,
+        session_id: str | None = None,
     ) -> None:
         self.storage = storage
         self.owner_id = owner_id
         self.include_global = include_global
+        # M47.3 (ADR-047 §5): при заданной сессии session-рёбра чужих
+        # сессий не индексируются. None — старое поведение (тесты/eval).
+        self.session_id = session_id
         self.nodes: dict[uuid.UUID, Node] = {}
         self.edges: dict[uuid.UUID, Edge] = {}
+        self._all_edges: dict[uuid.UUID, Edge] = {}
         self._by_key: dict[tuple[str, NodeType, uuid.UUID | None], Node] = {}
         self._by_name: dict[tuple[str, uuid.UUID | None], list[Node]] = defaultdict(
             list
@@ -77,11 +85,23 @@ class KnowledgeGraph:
 
     def for_owner(self, owner_id: uuid.UUID) -> "KnowledgeGraph":
         """Новое представление графа: общий слой + подграф пользователя."""
-        return KnowledgeGraph(self.storage, owner_id=owner_id)
+        return KnowledgeGraph(
+            self.storage, owner_id=owner_id, session_id=self.session_id
+        )
+
+    def for_session(self, session_id: str | None) -> "KnowledgeGraph":
+        """Новое представление того же графа в контексте другой сессии."""
+        return KnowledgeGraph(
+            self.storage,
+            owner_id=self.owner_id,
+            include_global=self.include_global,
+            session_id=session_id,
+        )
 
     def clear(self) -> None:
         self.nodes.clear()
         self.edges.clear()
+        self._all_edges.clear()
         self._by_key.clear()
         self._by_name.clear()
         self._out_edges.clear()
@@ -98,10 +118,85 @@ class KnowledgeGraph:
         self._by_key[self._key(node.name, node.node_type, node.owner_id)] = node
         self._by_name[(node.name.strip().casefold(), node.owner_id)].append(node)
 
+    def _is_edge_visible(self, edge: Edge) -> bool:
+        """M47.3: session-рёбра видны только своей сессии."""
+        if self.session_id is None:
+            return True
+        if edge.metadata.get("scope") != SCOPE_SESSION:
+            return True
+        return edge.metadata.get("session_id") == self.session_id
+
     def _index_edge(self, edge: Edge) -> None:
+        self._all_edges[edge.id] = edge
+        if not self._is_edge_visible(edge):
+            return
+        self._index_visible_edge(edge)
+
+    def _index_visible_edge(self, edge: Edge) -> None:
         self.edges[edge.id] = edge
         self._out_edges[edge.source_id].append(edge)
         self._in_edges[edge.target_id].append(edge)
+
+    def _unindex_visible_edge(self, edge_id: uuid.UUID) -> None:
+        edge = self.edges.pop(edge_id, None)
+        if edge is None:
+            return
+        out_bucket = self._out_edges.get(edge.source_id)
+        if out_bucket is not None:
+            out_bucket[:] = [item for item in out_bucket if item.id != edge_id]
+        in_bucket = self._in_edges.get(edge.target_id)
+        if in_bucket is not None:
+            in_bucket[:] = [item for item in in_bucket if item.id != edge_id]
+
+    def _refresh_edge_visibility(self, edge: Edge) -> None:
+        """Пересчитывает видимость ребра после смены scope/статуса."""
+        self._all_edges[edge.id] = edge
+        visible = self._is_edge_visible(edge)
+        indexed = edge.id in self.edges
+        if visible and not indexed:
+            self._index_visible_edge(edge)
+        elif not visible and indexed:
+            self._unindex_visible_edge(edge.id)
+
+    def _find_any_edge(
+        self,
+        source_id: uuid.UUID,
+        target_id: uuid.UUID,
+        relation_type: RelationType,
+    ) -> Edge | None:
+        """Ищет ребро и среди скрытых session-рёбер (для подтверждения)."""
+        for edge in self._all_edges.values():
+            if (
+                edge.source_id == source_id
+                and edge.target_id == target_id
+                and edge.relation_type == relation_type
+            ):
+                return edge
+        return None
+
+    @staticmethod
+    def _is_user_identity_edge(edge: Edge, source: Node | None) -> bool:
+        if source is None or source.node_type is not NodeType.USER:
+            return False
+        if edge.relation_type in {
+            RelationType.IS_A,
+            RelationType.WORKS_AS,
+            RelationType.WORKS_IN,
+        }:
+            return True
+        return (
+            edge.relation_type is RelationType.RELATED_TO
+            and str(edge.metadata.get("label") or "").strip().casefold()
+            in {"имя", "работать", "работать_в"}
+        )
+
+    @staticmethod
+    def _is_user_state_edge(edge: Edge, source: Node | None) -> bool:
+        return (
+            source is not None
+            and source.node_type is NodeType.USER
+            and edge.relation_type is RelationType.HAS_PROPERTY
+        )
 
     # --- lookup --------------------------------------------------------
 
@@ -216,7 +311,7 @@ class KnowledgeGraph:
 
     # --- writes --------------------------------------------------------
 
-    def add_node(self, node: Node) -> Node:
+    def add_node(self, node: Node, *, session_id: str | None = None) -> Node:
         """Сохраняет узел в БД и добавляет в память.
 
         Если такой же (имя+тип+владелец) уже есть — возвращает существующий:
@@ -234,10 +329,11 @@ class KnowledgeGraph:
             "create",
             after=node.to_row(),
             source=node.metadata.get("source"),
+            session_id=session_id or self.session_id,
         )
         return node
 
-    def add_edge(self, edge: Edge) -> Edge:
+    def add_edge(self, edge: Edge, *, session_id: str | None = None) -> Edge:
         source = self.nodes.get(edge.source_id)
         target = self.nodes.get(edge.target_id)
         if source is None or target is None:
@@ -256,22 +352,54 @@ class KnowledgeGraph:
         existing = self.find_edge(
             edge.source_id, edge.target_id, edge.relation_type
         )
+        if existing is None and self.session_id is not None:
+            # M47.3: ребро могло быть создано в другой сессии и скрыто
+            # фильтром. Повтор того же триплета — это подтверждение:
+            # identity превращается в user-scope, has_property остаётся
+            # сессионным и переезжает в текущую сессию.
+            candidate = self._find_any_edge(
+                edge.source_id, edge.target_id, edge.relation_type
+            )
+            if candidate is not None and candidate.id not in self.edges:
+                existing = candidate
+
         if existing is not None:
             if existing.is_active:
-                self._maybe_auto_confirm(existing, edge)
+                if edge.is_active:
+                    self._maybe_auto_confirm(existing, edge)
+                    self._maybe_rehome_session_edge(existing, edge)
             elif edge.is_active:
                 # M47.2 (ADR-047, DEBT-316): положительное утверждение того
                 # же триплета после negated/retracted явно возвращает ребро
                 # в активное состояние. Мир так лечится от «синяя → нет,
                 # зелёная → синяя», пользователь — от «я обзор → я не обзор
                 # → я обзор».
-                self.restore_edge(
+                restored = self.restore_edge(
                     existing,
                     source=edge.metadata.get("source"),
                     turn=edge.metadata.get("asserted_turn"),
                     weight=edge.weight,
                     by=edge.metadata.get("asserted_by"),
+                    session_id=session_id
+                    or edge.metadata.get("session_id")
+                    or self.session_id,
                 )
+                # M47.3: восстановление в другой сессии подчиняется scope
+                # нового утверждения (иначе identity осталась бы скрытой
+                # session-scope прошлой сессии).
+                if "scope" in edge.metadata:
+                    previous = dict(restored.metadata)
+                    restored.metadata["scope"] = edge.metadata.get("scope")
+                    restored.metadata["session_id"] = edge.metadata.get(
+                        "session_id"
+                    )
+                    try:
+                        self.storage.save_edge(restored)
+                    except Exception:
+                        restored.metadata = previous
+                        raise
+                self._refresh_edge_visibility(restored)
+                existing = restored
             return existing
 
         edge.id = self.storage.save_edge(edge)
@@ -282,8 +410,37 @@ class KnowledgeGraph:
             "create",
             after=edge.to_row(),
             source=edge.metadata.get("source"),
+            session_id=session_id
+            or edge.metadata.get("session_id")
+            or self.session_id,
         )
         return edge
+
+    def _maybe_rehome_session_edge(self, existing: Edge, incoming: Edge) -> None:
+        """M47.3: session-факт из чужой сессии переезжает в текущую.
+
+        ``has_property`` («я устал») остаётся ``scope="session"`` даже
+        после подтверждения, поэтому при повторе в новой сессии ребро
+        должно принадлежать новой сессии, а не старой.
+        """
+        if existing.metadata.get("scope") != SCOPE_SESSION:
+            return
+        if incoming.metadata.get("scope") != SCOPE_SESSION:
+            return
+        target_session = incoming.metadata.get("session_id")
+        if (
+            not target_session
+            or existing.metadata.get("session_id") == target_session
+        ):
+            return
+        previous = dict(existing.metadata)
+        existing.metadata["session_id"] = target_session
+        try:
+            self.storage.save_edge(existing)
+        except Exception:
+            existing.metadata = previous
+            raise
+        self._refresh_edge_visibility(existing)
 
     def update_edge_weight(
         self,
@@ -324,6 +481,7 @@ class KnowledgeGraph:
         edge: Edge | uuid.UUID | str,
         *,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> Edge:
         """Гасит ребро, не удаляя его (DEBT-209).
 
@@ -356,6 +514,7 @@ class KnowledgeGraph:
             },
             after={"weight": target.weight, "status": "negated"},
             source=source,
+            session_id=session_id or self.session_id,
         )
         return target
 
@@ -365,6 +524,7 @@ class KnowledgeGraph:
         *,
         source: str | None = None,
         turn: int | None = None,
+        session_id: str | None = None,
     ) -> Edge:
         """Отменяет собственное утверждение пользователя (M47.2, ADR-047 §4).
 
@@ -406,6 +566,7 @@ class KnowledgeGraph:
                 "retracted_turn": metadata.get("retracted_turn"),
             },
             source=source,
+            session_id=session_id or self.session_id,
         )
         return target
 
@@ -417,6 +578,7 @@ class KnowledgeGraph:
         turn: int | None = None,
         weight: float | None = None,
         by: str | None = None,
+        session_id: str | None = None,
     ) -> Edge:
         """Возвращает погашенное/отменённое ребро в ``asserted`` (M47.2).
 
@@ -478,6 +640,7 @@ class KnowledgeGraph:
                 "asserted_turn": metadata.get("asserted_turn"),
             },
             source=source,
+            session_id=session_id or self.session_id,
         )
         return target
 
@@ -488,7 +651,9 @@ class KnowledgeGraph:
 
         Повышаем только существующее ``asserted``-ребро: ``confirmed``
         уже подтверждено, ``negated``/``retracted`` требуют restore_edge
-        (M47.2), а не тихого воскрешения.
+        (M47.2), а не тихого воскрешения. M47.3: тот же ход в *другой*
+        сессии тоже считается подтверждением (номера ходов сессий не
+        связаны).
         """
         incoming_turn = incoming.metadata.get("asserted_turn")
         existing_turn = existing.metadata.get("asserted_turn")
@@ -496,14 +661,19 @@ class KnowledgeGraph:
             existing.status != STATUS_ASSERTED
             or incoming_turn is None
             or existing_turn is None
-            or incoming_turn == existing_turn
         ):
+            return
+        same_session = (
+            existing.metadata.get("session_id")
+            == incoming.metadata.get("session_id")
+        )
+        if incoming_turn == existing_turn and same_session:
             return
         self.confirm_edge(
             existing,
             turn=incoming_turn,
             by=str(incoming.metadata.get("asserted_by") or "user"),
-            session_id=incoming.metadata.get("session_id"),
+            session_id=incoming.metadata.get("session_id") or self.session_id,
         )
 
     def confirm_edge(
@@ -514,10 +684,12 @@ class KnowledgeGraph:
         by: str = "user",
         session_id: str | None = None,
     ) -> Edge:
-        """``asserted → confirmed`` с записью в БД (ADR-047 §2).
+        """``asserted → confirmed`` с записью в БД (ADR-047 §2, §5).
 
         Не трогает рёбра в других статусах: подтверждать ``confirmed``
-        или ``negated`` нечего.
+        или ``negated`` нечего. При подтверждении identity пользователя
+        session-scope повышается до пользовательского; ``has_property``
+        («я устал») остаётся сессионным.
         """
         target = self._resolve_edge(edge)
         if target.status != STATUS_ASSERTED:
@@ -533,6 +705,26 @@ class KnowledgeGraph:
         }
         if turn is not None:
             metadata["confirmed_turn"] = turn
+
+        source = self.nodes.get(target.source_id)
+        scope = metadata.get("scope")
+        if self._is_user_state_edge(target, source):
+            # Состояние («я устал») — не профиль; сессионность сохраняется.
+            if scope is None and self.session_id is not None:
+                metadata["scope"] = SCOPE_SESSION
+                metadata["session_id"] = self.session_id
+        elif scope == SCOPE_SESSION and self._is_user_identity_edge(
+            target, source
+        ):
+            # Подтверждённая личность видна всем сессиям владельца.
+            metadata["scope"] = SCOPE_USER
+            metadata["session_id"] = None
+        elif scope in {SCOPE_GLOBAL, SCOPE_USER}:
+            metadata["session_id"] = None
+        elif scope is None and self._is_user_identity_edge(target, source):
+            metadata["scope"] = SCOPE_USER
+            metadata["session_id"] = None
+
         target.metadata = metadata
         try:
             self.storage.save_edge(target)
@@ -540,6 +732,7 @@ class KnowledgeGraph:
             target.weight = previous_weight
             target.metadata = previous_metadata
             raise
+        self._refresh_edge_visibility(target)
         self._audit(
             "edge",
             target.id,
@@ -551,8 +744,12 @@ class KnowledgeGraph:
             after={
                 "status": STATUS_CONFIRMED,
                 "confirmed_turn": metadata.get("confirmed_turn"),
+                "confirmed_session_id": metadata.get("confirmed_session_id"),
+                "scope": metadata.get("scope"),
+                "session_id": metadata.get("session_id"),
             },
             source=metadata.get("source"),
+            session_id=session_id or self.session_id,
         )
         return target
 
@@ -609,14 +806,14 @@ class KnowledgeGraph:
 
     def _resolve_edge(self, edge: Edge | uuid.UUID | str) -> Edge:
         if isinstance(edge, Edge):
-            found = self.edges.get(edge.id)
+            found = self.edges.get(edge.id) or self._all_edges.get(edge.id)
             if found is None:
                 raise KeyError(f"Edge {edge.id} is not in the graph")
             return found
         edge_uuid = (
             edge if isinstance(edge, uuid.UUID) else uuid.UUID(str(edge))
         )
-        found = self.edges.get(edge_uuid)
+        found = self.edges.get(edge_uuid) or self._all_edges.get(edge_uuid)
         if found is None:
             raise KeyError(f"Edge {edge_uuid} is not in the graph")
         return found
@@ -632,19 +829,27 @@ class KnowledgeGraph:
         before: dict | None = None,
         after: dict | None = None,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> None:
         """Пишет событие в audit-log, если хранилище это умеет."""
         logger = getattr(self.storage, "log_event", None)
         if logger is None:
             return
-        logger(
-            entity_type,
-            entity_id,
-            action,
-            before=self._jsonable(before),
-            after=self._jsonable(after),
-            source=source,
+        effective_session = (
+            session_id if session_id is not None else self.session_id
         )
+        kwargs = {
+            "before": self._jsonable(before),
+            "after": self._jsonable(after),
+            "source": source,
+            "session_id": effective_session,
+        }
+        try:
+            logger(entity_type, entity_id, action, **kwargs)
+        except TypeError:
+            # Совместимость с тестовыми хранилищами без session_id.
+            kwargs.pop("session_id", None)
+            logger(entity_type, entity_id, action, **kwargs)
 
     @classmethod
     def _jsonable(cls, value):

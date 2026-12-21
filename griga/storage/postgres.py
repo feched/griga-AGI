@@ -214,6 +214,7 @@ class PostgresStorage:
         before: dict[str, Any] | None = None,
         after: dict[str, Any] | None = None,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> int:
         entity_uuid = (
             entity_id
@@ -224,9 +225,10 @@ class PostgresStorage:
             cur.execute(
                 """
                 INSERT INTO graph_events (
-                    entity_type, entity_id, action, before, after, source
+                    entity_type, entity_id, action, before, after, source,
+                    session_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (
@@ -236,6 +238,7 @@ class PostgresStorage:
                     Json(before) if before is not None else None,
                     Json(after) if after is not None else None,
                     source,
+                    session_id,
                 ),
             )
             return int(cur.fetchone()["id"])

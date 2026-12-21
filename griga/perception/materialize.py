@@ -11,7 +11,14 @@ import uuid
 from dataclasses import dataclass
 
 from griga.graph.azbuka import azbuka_ancestors, azbuka_incompatibilities
-from griga.graph.edge import STATUS_STRANGE, Edge
+from griga.graph.edge import (
+    SCOPE_GLOBAL,
+    SCOPE_SESSION,
+    SCOPE_USER,
+    STATUS_CONFIRMED,
+    STATUS_STRANGE,
+    Edge,
+)
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
@@ -138,6 +145,7 @@ def _ensure_node(
     confidence: float,
     *,
     source: str | None = None,
+    session_id: str | None = None,
 ) -> tuple[Node | None, bool]:
     description = mention.features.get("description")
     if mention.node_type is NodeType.USER:
@@ -195,7 +203,7 @@ def _ensure_node(
         confidence=confidence,
         metadata=metadata,
     )
-    graph.add_node(node)
+    graph.add_node(node, session_id=session_id)
     return node, True
 
 
@@ -263,11 +271,80 @@ def mark_legacy_strange(graph: KnowledgeGraph, morph=None) -> int:
     return marked
 
 
+def _is_user_mention(mention: Mention) -> bool:
+    return (
+        mention.node_type is NodeType.USER
+        or normalize_word(mention.lemma) == normalize_word(USER_LEMMA)
+    )
+
+
+def _is_user_subject(statement: Statement) -> bool:
+    return _is_user_mention(statement.subject)
+
+
+def _is_identity_statement(statement: Statement) -> bool:
+    """Идентичность USER по ADR-047 §5: имя, is_a, works_as, works_in."""
+    if not _is_user_subject(statement):
+        return False
+    if statement.relation in {
+        RelationType.IS_A,
+        RelationType.WORKS_AS,
+        RelationType.WORKS_IN,
+    }:
+        return True
+    return (
+        statement.relation is RelationType.RELATED_TO
+        and str(statement.label or "").strip().casefold()
+        in {"имя", "работать", "работать_в"}
+    )
+
+
+def _apply_scope(
+    metadata: dict,
+    statement: Statement,
+    session_id: str | None,
+) -> None:
+    """M47.3 (ADR-047 §5): вычисляет scope и видимость ребра при записи.
+
+    Без ``session_id`` (старые тесты/eval) метаданные не меняются —
+    поведение прежнее. Мировые факты глобальны; идентичность и состояние
+    пользователя сессионны, пока не подтверждены (состояние — навсегда);
+    остальные личные факты принадлежат пользователю.
+    """
+    if session_id is None:
+        return
+    if not _is_user_subject(statement):
+        if _is_user_mention(statement.object):
+            # «у меня есть кошка» парсер пишет как «кошка есть_у
+            # пользователь»: владение — личный факт, а не мир.
+            metadata["scope"] = SCOPE_USER
+            metadata["session_id"] = None
+        else:
+            metadata["scope"] = SCOPE_GLOBAL
+            metadata["session_id"] = None
+        return
+    if _is_identity_statement(statement):
+        if metadata.get("status") == STATUS_CONFIRMED:
+            metadata["scope"] = SCOPE_USER
+            metadata["session_id"] = None
+        else:
+            metadata["scope"] = SCOPE_SESSION
+            metadata["session_id"] = session_id
+        return
+    if statement.relation is RelationType.HAS_PROPERTY:
+        metadata["scope"] = SCOPE_SESSION
+        metadata["session_id"] = session_id
+        return
+    metadata["scope"] = SCOPE_USER
+    metadata["session_id"] = None
+
+
 def _statement_metadata(
     statement: Statement,
     metadata_extra: dict | None,
     turn_index: int | None,
     asserted_by: str,
+    session_id: str | None = None,
 ) -> dict:
     metadata = {
         "label": statement.label,
@@ -283,6 +360,7 @@ def _statement_metadata(
     metadata.setdefault("asserted_by", asserted_by)
     if turn_index is not None:
         metadata["asserted_turn"] = turn_index
+    _apply_scope(metadata, statement, session_id)
     if metadata_extra:
         metadata.update(metadata_extra)
     return metadata
@@ -318,6 +396,7 @@ def _apply_statement(
     metadata_extra: dict | None = None,
     turn_index: int | None = None,
     asserted_by: str = "user",
+    session_id: str | None = None,
 ) -> tuple[Node | None, Node | None, Edge | None, bool]:
     subject, subject_created = _ensure_node(
         graph,
@@ -325,6 +404,7 @@ def _apply_statement(
         owner_id,
         statement.confidence,
         source=statement.source_text,
+        session_id=session_id,
     )
     obj, object_created = _ensure_node(
         graph,
@@ -332,6 +412,7 @@ def _apply_statement(
         owner_id,
         statement.confidence,
         source=statement.source_text,
+        session_id=session_id,
     )
     if subject is None or obj is None or subject.id == obj.id:
         return subject, obj, None, False
@@ -379,14 +460,18 @@ def _apply_statement(
             owner_id,
             weight,
             _statement_metadata(
-                statement, metadata_extra, turn_index, asserted_by
+                statement,
+                metadata_extra,
+                turn_index,
+                asserted_by,
+                session_id,
             ),
         )
-        graph.add_edge(candidate)
+        graph.add_edge(candidate, session_id=session_id)
         return subject, obj, None, False
 
     metadata = _statement_metadata(
-        statement, metadata_extra, turn_index, asserted_by
+        statement, metadata_extra, turn_index, asserted_by, session_id
     )
     if incompatible is not None and metadata.get("status") == "asserted":
         metadata["status"] = STATUS_STRANGE
@@ -394,7 +479,7 @@ def _apply_statement(
         metadata["type_rule"] = incompatible
         weight = Edge.MIN_WEIGHT
     edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
-    graph.add_edge(edge)
+    graph.add_edge(edge, session_id=session_id)
     return subject, obj, edge, subject_created or object_created
 
 
@@ -493,6 +578,7 @@ def _retract_for_statement(
     *,
     source: str | None = None,
     turn: int | None = None,
+    session_id: str | None = None,
 ) -> list[Edge]:
     """Гасит пользовательскую идентичность статусом ``retracted`` (M47.2)."""
     subject = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
@@ -513,6 +599,7 @@ def _retract_for_statement(
                 edge,
                 source=source or statement.source_text,
                 turn=turn,
+                session_id=session_id,
             )
         )
     return retracted
@@ -522,6 +609,8 @@ def _negate_for_statement(
     graph: KnowledgeGraph,
     statement: Statement,
     owner_id: uuid.UUID | None,
+    *,
+    session_id: str | None = None,
 ) -> list[Edge]:
     """Гасит рёбра, которые опровергает коррекция (DEBT-209, DEBT-216).
 
@@ -576,7 +665,9 @@ def _negate_for_statement(
         if owner_id is not None and edge.owner_id not in (None, owner_id):
             continue
         negated.append(
-            graph.negate_edge(edge, source=statement.source_text)
+            graph.negate_edge(
+                edge, source=statement.source_text, session_id=session_id
+            )
         )
     return negated
 
@@ -591,6 +682,7 @@ def apply_parse(
     validate: bool = True,
     turn_index: int | None = None,
     asserted_by: str = "user",
+    session_id: str | None = None,
 ) -> AppliedParse:
     """Переносит факты из ``ParseResult`` в ``KnowledgeGraph``.
 
@@ -624,6 +716,7 @@ def apply_parse(
                 owner_id,
                 confidence=0.5,
                 source=result.text,
+                session_id=session_id,
             )
             if created:
                 remember(node)
@@ -651,11 +744,17 @@ def apply_parse(
                         owner_id,
                         source=statement.source_text,
                         turn=turn_index,
+                        session_id=session_id,
                     )
                 )
             else:
                 negated_edges.extend(
-                    _negate_for_statement(graph, statement, owner_id)
+                    _negate_for_statement(
+                        graph,
+                        statement,
+                        owner_id,
+                        session_id=session_id,
+                    )
                 )
             if not statement.is_fact:
                 skipped += 1
@@ -689,6 +788,7 @@ def apply_parse(
             metadata_extra=metadata_extra,
             turn_index=turn_index,
             asserted_by=asserted_by,
+            session_id=session_id,
         )
         if edge is None:
             duplicates += 1

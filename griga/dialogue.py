@@ -140,6 +140,7 @@ class Dialogue:
         config: Config | None = None,
         *,
         owner_id: uuid.UUID | None = None,
+        session_id: str | None = None,
         parser: PerceptionParser | None = None,
         generator: Generator | None = None,
         learning: bool = True,
@@ -152,6 +153,19 @@ class Dialogue:
         deep_parser: DeepParser | None = None,
         language: str = DEFAULT_LANGUAGE,
     ) -> None:
+        # M47.3 (ADR-047 §5): сессия — один Dialogue/запуск CLI.
+        # Явный session_id включает фильтрацию session-рёбер графа;
+        # без него (тесты/eval) граф видит всё, как раньше.
+        resolved_session = (
+            session_id if session_id is not None else graph.session_id
+        )
+        self.session_id = resolved_session or uuid.uuid4().hex
+        if resolved_session is not None and graph.session_id != resolved_session:
+            if graph.session_id is None:
+                graph.session_id = resolved_session
+                graph.reload()
+            else:
+                graph = graph.for_session(resolved_session)
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
@@ -460,6 +474,7 @@ class Dialogue:
             self.graph,
             owner_id=self.owner_id,
             turn_index=self.turn_index,
+            session_id=self.session_id,
         )
         self._remember_last_object(parse)
         self._trace(
@@ -664,6 +679,7 @@ class Dialogue:
             owner_id=None,
             turn_index=self.turn_index,
             asserted_by="ingest",
+            session_id=self.session_id,
         )
         self._trace(
             "GRAPH_APPLIED",
