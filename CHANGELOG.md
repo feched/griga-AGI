@@ -5,6 +5,62 @@
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-21
+
+### Добавлено
+
+- **M47.3 — изоляция сессий (ADR-047 §5, DEBT-309/DEBT-310 закрыты):**
+  - `Dialogue(..., session_id=None)` — по умолчанию `uuid4().hex`;
+    явный `session_id` (в том числе в CLI) включает фильтрацию
+    session-рёбер графа. `apply_parse`/`Dialogue.ingest` штампуют
+    `scope` и `session_id` в `Edge.metadata`: мировые факты —
+    `global`, идентичность USER (`имя`, `is_a`, `works_as`,
+    `works_in`) при `asserted` — `session`, при `confirmed` — `user`,
+    `has_property` («я устал») — всегда `session`, остальные личные
+    факты и владение — `user`.
+  - `KnowledgeGraph(..., session_id=None)` и `for_session(session_id)`:
+    `reload()`/`add_edge` индексируют только видимые рёбра; скрытые
+    session-рёбра сохраняются в `_all_edges` для подтверждения и
+    повтора. Без `session_id` (`for_session(None)`) фильтра нет —
+    поведение тестов/eval прежнее.
+  - `confirm_edge`/auto-confirm из другой сессии повышают
+    asserted-идентичность до `scope="user"` с `session_id=None` и
+    `confirmed_session_id`; `has_property` остаётся сессионным и при
+    повторе в новой сессии переезжает в неё. `restore_edge` в новой
+    сессии наследует scope нового утверждения.
+  - Audit: `graph_events.session_id` (миграция `ALTER TABLE ... ADD
+    COLUMN IF NOT EXISTS` в `schema.sql`), `MemoryStorage.log_event` и
+    `PostgresStorage.log_event` принимают `session_id`; событие
+    `confirm` пишет `confirmed_session_id` и итоговый `scope`.
+- **Тесты:** `tests/test_m47_3_session.py` (14 тестов). `pytest` — 829
+  passed, 0 failed, 0 skipped; `-k "hallucination"` — 13 passed;
+  `run_eval` — 20/20; `run_multi_turn` — 64/64, инварианты 2/2; replay
+  2026-12-19 — целевые фиксы подтверждены, BAD-строки отсутствуют.
+
+### Документация
+
+- ADR-047: статус и нарезка M47.3–M47.5 перенесены на v0.7.0/v0.7.1,
+  добавлена запись о реализации M47.3; `docs/ROADMAP.md` — v0.6.1/v0.6.2
+  и v0.7.0/v0.7.1; `docs/DEBT.md` — DEBT-309 и DEBT-310 закрыты.
+
+## [0.6.2] — 2026-12-20
+
+### Исправлено
+
+- **M48 по логу 2026-12-19:** «чего ты перепутал» — вопрос и `CLARIFY`,
+  а не факт/утверждение; «сколько мне лет?» отвечает по извлечённому
+  возрасту (`answer_age`, парсер «в 21 год» → возраст 21); «Привет, я
+  саша» и приветствует, и записывает имя; символические ответы
+  сохраняют регистр сокращений («ПО»); replay 2026-12-19 не даёт «Уля»
+  на «я улей». 13 тестов в `tests/test_m48_v062_fixes.py`.
+
+## [0.6.1] — 2026-12-19
+
+### Добавлено
+
+- **M48:** типы азбуки из узлов-типов парсятся как `is_a`
+  (`azbuka.py`/`parser.py`), тесты `tests/test_m48_type_check.py`.
+
 ## [0.6.0] — 2026-12-19
 
 ### Добавлено

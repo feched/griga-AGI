@@ -1,7 +1,7 @@
 # ADR-047: Belief-state, ретракция и гранулярность Верификатора
 
 **Статус:** accepted (согласовано 16.12.2026; M47.6–M47.7 — v0.4.8,
-M47.1 + M47.2 — v0.5.0, M47.3–M47.5 — v0.6.1)
+M47.1 + M47.2 — v0.5.0, M47.3 — v0.7.0, M47.4–M47.5 — v0.7.1)
 **Дата:** 15.12.2026
 **Связанные доки:** ADR-045, ADR-046, DEBT-308…316,
 `docs/ROADMAP.md` (v0.5), M47
@@ -280,6 +280,37 @@ Dialogue(..., session_id: str | None = None)  # по умолчанию uuid4().
 - В audit-события добавляется `session_id`, чтобы ретракцию и
   подтверждение можно было размотать по сессиям.
 
+**Реализовано в M47.3 (v0.7.0):**
+
+- `graph/edge.py` — константы `SCOPE_GLOBAL`/`SCOPE_USER`/`SCOPE_SESSION`;
+  `scope` и `session_id` живут в `Edge.metadata` (без миграций таблицы
+  `edges`).
+- `Dialogue(..., session_id=None)` — по умолчанию `uuid4().hex`; явный
+  `session_id` (включая CLI) включает фильтрацию сессии в графе.
+  `apply_parse(..., session_id=...)` и `Dialogue.ingest` штампуют ребро,
+  `_apply_scope` в `materialize.py` вычисляет `scope` по таблице выше.
+- `KnowledgeGraph(..., session_id=None)`/`for_session(session_id)`;
+  `reload()` и `add_edge` индексируют только видимые рёбра, скрытые
+  session-рёбра хранятся в `_all_edges` для подтверждения/повтора.
+  `for_session(None)` возвращает legacy-режим без фильтра.
+- `confirm_edge`, auto-confirm из другой сессии и `restore_edge`:
+  подтверждённая идентичность повышается до `scope="user"` с
+  `session_id=None` и `confirmed_session_id`; `has_property` остаётся
+  `scope="session"` и при повторе в новой сессии переезжает в неё;
+  мировые и остальные личные факты видны всем сессиям владельца.
+- Audit: `graph_events.session_id` (миграция `ALTER TABLE ... ADD COLUMN
+  IF NOT EXISTS` в `schema.sql`), событие `confirm` пишет
+  `confirmed_session_id` и итоговый `scope`; `MemoryStorage.log_event` и
+  `PostgresStorage.log_event` принимают `session_id`.
+- Тесты: `tests/test_m47_3_session.py` (14 тестов: asserted/confirmed
+  идентичность, изоляция состояния, глобальные и пользовательские факты,
+  legacy-режим, audit, ретракция).
+- Гейты на финальном SHA: `pytest` — 829 passed, 0 failed, 0 skipped;
+  `pytest -k "hallucination"` — 13 passed; `run_eval` — 20/20;
+  `run_multi_turn` — 64/64 (инварианты графа 2/2); replay 2026-12-19 —
+  целевые фиксы подтверждены, BAD-строки отсутствуют (3 прежних
+  LLM-блока hallucination остаются).
+
 ### 6. Гранулярность Верификатора: claim-level, но на уровне предложений
 
 Цель: одно ложное утверждение не убивает весь ответ. Вырезать
@@ -477,9 +508,9 @@ M47.7 — не переписывать, а **закрыть тестом на �
 | M47.7 | `CAUSES` из «из-за того что»: тест и точечный фикс | — | v0.4.8 |
 | M47.1 | Belief-ядро: статусы, `confirm_edge`, `set_status`/`get_status`/`is_active`, auto-confirm, `answer_belief` | — | v0.5.0 |
 | M47.2 | Ретрактция: `retract_edge`, `restore_edge`, `stale_reference`, фильтры | M47.1 | v0.5.0 |
-| M47.3 | Изоляция сессий: `session_id`, `scope`, `for_session` | M47.1 | v0.5.1 |
-| M47.4 | Claim-level Верификатор: verdict'ы, вырезание предложений | M47.1 | v0.6.1 |
-| M47.5 | Арбитр symbolic vs LLM: `fact_coverage`, `SYMBOLIC_FIRST` | M47.4 | v0.5.1 |
+| M47.3 | Изоляция сессий: `session_id`, `scope`, `for_session` | M47.1 | v0.7.0 |
+| M47.4 | Claim-level Верификатор: verdict'ы, вырезание предложений | M47.1 | v0.7.1 |
+| M47.5 | Арбитр symbolic vs LLM: `fact_coverage`, `SYMBOLIC_FIRST` | M47.4 | v0.7.1 |
 
 Порядок работ: **M47.6 → M47.7 → M47.1 → M47.2 → M47.3 → M47.4 →
 M47.5**. Quick wins первыми, чтобы закрыть DEBT-315 и не тащить их
@@ -519,7 +550,8 @@ M47.1. Не тащить в релиз то, что не закрылось за
 
 - v0.4.8: M47.6 + M47.7;
 - v0.5.0: M47.1 + M47.2;
-- v0.6.1: M47.3–M47.5 (перенесены после M48/v0.6.0);
+- v0.7.0: M47.3 (изоляция сессий);
+- v0.7.1: M47.4 + M47.5 (гранулярность Верификатора и арбитр);
 - тег — только после всех гейтов, `main` — fast-forward без squash.
 
 ## Последствия
