@@ -5,6 +5,54 @@
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-22
+
+### Добавлено
+
+- **M47.4 — claim-level Верификатор (ADR-047 §6):**
+  - `ClaimVerdict` и поля `VerificationResult`: `claims`, `text`,
+    `dropped_sentences`, `partial`; вердикты
+    `supported | contradicted | unsupported | stale | soft`.
+    Claim'ы группируются по предложениям исходного ответа
+    (`source_text` + fallback `_SENTENCE_SPLIT_RE`), числа привязаны к
+    своему предложению.
+  - `contradicted` и `stale` вырезают предложение; `unsupported`
+    вырезается в строгом режиме и остаётся в `SOFT_MODES`; если текст
+    остался — `allowed=True`, `partial=True`, `reason="partial_drop"`,
+    `text` — склеенные уцелевшие предложения; если ничего не осталось —
+    `allowed=False` с причиной первого hard-нарушения. Safety и язык
+    по-прежнему проверяются по всему тексту и остаются hard.
+  - `Dialogue._stylize` показывает `verification.text` при `partial` и
+    пишет `VERIFIER_DROP` в trace; `last_llm_verification` сохраняет
+    полный список вердиктов.
+- **M47.5 — арбитр symbolic vs LLM (ADR-047 §7):**
+  - `SYMBOLIC_FIRST = {confirm_relation, confirm_creator,
+    answer_identity, answer_belief}`, `_choose_response` и
+    `fact_coverage(text, allowed)` — число различных троек `allowed`,
+    у которых леммы субъекта и объекта встречаются в нормализованном
+    тексте.
+  - Жёсткие случаи: `verification.allowed is False`, пустой LLM, интент
+    из `SYMBOLIC_FIRST`, `partial` с
+    `fact_coverage(llm) < fact_coverage(symbolic)` → symbolic. Иначе
+    побеждает большее покрытие; при равенстве LLM побеждает только с
+    новой эмоциональной меткой из `_EMOTION_LEXICON`, которой нет в
+    symbolic; иначе symbolic.
+  - `ARBITER` (`winner`, `coverage_symbolic`, `coverage_llm`, `reason`)
+    пишется только через `_trace`, без stdout и `logger.info`.
+- **Тесты:** `tests/test_m47_4_claim_verifier.py` (15 тестов) и
+  `tests/test_m47_5_arbiter.py` (15 тестов). `pytest` — 859 passed,
+  0 failed, 0 skipped; `-k "hallucination"` — 13 passed; `run_eval` —
+  20/20; `run_multi_turn` — 64/64, инварианты графа 2/2; replay
+  2026-12-19 — целевые фиксы подтверждены, BAD-строки отсутствуют,
+  прежние LLM-блоки сократились до 1 (ход 15) благодаря partial.
+
+### Изменено
+
+- Тесты, ожидавшие безусловный показ LLM-ответа при равном покрытии или
+  блокировку всего многосоставного ответа, обновлены под M47.4/M47.5:
+  ошибочное предложение вырезается (`partial`), а при равном покрытии
+  без новой эмоции побеждает symbolic.
+
 ## [0.7.0] — 2026-12-21
 
 ### Добавлено

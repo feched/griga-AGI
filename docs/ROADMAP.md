@@ -175,10 +175,18 @@ confirmed-идентичность — `user`, мировые и остальн�
 (миграция `graph_events.session_id`). DEBT-309 и DEBT-310 закрыты.
 14 тестов в `tests/test_m47_3_session.py`.
 
-**v0.7.1 — M47.4 + M47.5 (план):** claim-level Верификатор
-(`VerificationResult.claims`, `dropped_sentences`, `partial`) и арбитр
-symbolic vs LLM (`_choose_response`, `fact_coverage`, `SYMBOLIC_FIRST`):
-конкретный symbolic-ответ не проигрывает размытому LLM.
+**v0.7.1 — M47.4 + M47.5: claim-level Верификатор и арбитр (сделано):**
+`ClaimVerdict` и поля `VerificationResult.claims`, `text`,
+`dropped_sentences`, `partial`; вердикты
+`supported | contradicted | unsupported | stale | soft`; предложения с
+`contradicted`/`stale` (и `unsupported` в строгом режиме) вырезаются,
+остаток отдаётся как `partial=True` / `reason="partial_drop"`;
+`VERIFIER_DROP` и `ARBITER` пишутся только в trace. Арбитр
+`_choose_response` сравнивает symbolic и LLM по `fact_coverage`,
+`SYMBOLIC_FIRST = {confirm_relation, confirm_creator, answer_identity,
+answer_belief}`, tie-break — новая эмоция LLM из `_EMOTION_LEXICON`,
+иначе symbolic. 30 тестов в `tests/test_m47_4_claim_verifier.py` и
+`tests/test_m47_5_arbiter.py`.
 
 ## v0.8 — M49: Мультиязычность
 

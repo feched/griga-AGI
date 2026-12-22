@@ -311,6 +311,42 @@ Dialogue(..., session_id: str | None = None)  # по умолчанию uuid4().
   целевые фиксы подтверждены, BAD-строки отсутствуют (3 прежних
   LLM-блока hallucination остаются).
 
+**Реализовано в M47.4 + M47.5 (v0.7.1):**
+
+- `speech/verifier.py`: `ClaimVerdict` и расширенный
+  `VerificationResult` (`claims`, `text`, `dropped_sentences`,
+  `partial`); константы вердиктов и `REASON_PARTIAL_DROP`. Разбор
+  `verify_facts` собирает вердикты по claim'ам, группирует их по
+  предложениям (`source_text` + fallback `_SENTENCE_SPLIT_RE`, для
+  чисел — привязка к предложению по позиции совпадения), вырезает
+  `contradicted`/`stale`, а `unsupported` — только в строгом режиме.
+  Если текст остался, результат `allowed=True`, `partial=True`,
+  `reason="partial_drop"`, `text` — склеенные оставшиеся предложения;
+  если ничего не осталось — `allowed=False` с причиной первого
+  hard-нарушения. Safety и язык проверяются до фактов по всему тексту
+  и остаются hard. Stale-проверка вынесена в `_stale_judgment` и
+  работает и в мягких режимах; `last_llm_verification` сохраняет полный
+  список вердиктов.
+- `dialogue.py`: `SYMBOLIC_FIRST`, `fact_coverage` (различные тройки
+  `allowed` с леммами субъекта и объекта в нормализованном тексте),
+  `_emotion_markers` по `_EMOTION_LEXICON` и `_choose_response` с
+  жёсткими случаями (отказ Верификатора, пустой LLM,
+  `SYMBOLIC_FIRST`, `partial` с меньшим покрытием LLM), сравнением
+  покрытия и tie-break по новой эмоции LLM; иначе symbolic. `_stylize`
+  при `partial` показывает `verification.text` и пишет
+  `VERIFIER_DROP`; `ARBITER` (`winner`, `coverage_symbolic`,
+  `coverage_llm`, `reason`) идёт только через `_trace`, без stdout и
+  `logger.info`.
+- Тесты: `tests/test_m47_4_claim_verifier.py` (15) и
+  `tests/test_m47_5_arbiter.py` (15); существующие тесты, ожидавшие
+  блокировку всего многосоставного ответа или безусловный показ LLM,
+  обновлены под partial и арбитра.
+- Гейты на финальном SHA: `pytest` — 859 passed, 0 failed, 0 skipped;
+  `pytest -k "hallucination"` — 13 passed; `run_eval` — 20/20;
+  `run_multi_turn` — 64/64 (инварианты графа 2/2); replay 2026-12-19 —
+  целевые фиксы подтверждены, BAD-строки отсутствуют, прежние
+  LLM-блоки сократились до 1 (ход 15).
+
 ### 6. Гранулярность Верификатора: claim-level, но на уровне предложений
 
 Цель: одно ложное утверждение не убивает весь ответ. Вырезать
