@@ -133,13 +133,13 @@ def test_stylist_returns_none_when_ollama_is_down(monkeypatch):
 
 
 def test_dialogue_uses_verified_llm_text(parser):
-    stylist = FakeStylist("Привет!")
+    stylist = FakeStylist("Привет! Рад тебя видеть!")
     dialogue, _ = make_dialogue(parser, stylist=stylist)
 
     turn = dialogue.turn("Привет")
 
-    assert turn.response == "Привет!"
-    assert dialogue.last_llm_text == "Привет!"
+    assert turn.response == "Привет! Рад тебя видеть!"
+    assert dialogue.last_llm_text == "Привет! Рад тебя видеть!"
     assert dialogue.last_llm_verification is not None
     assert dialogue.last_llm_verification.allowed is True
     assert stylist.calls, "стилист должен получить запрос"

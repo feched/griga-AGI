@@ -173,12 +173,12 @@ def test_dialogue_unknown_words_skip_adjectives(parser):
 
 
 def test_dialogue_passes_unknown_words_and_markers_to_stylist(parser):
-    stylist = RecordingStylist("Привет! Что значит «фырпыж»?")
+    stylist = RecordingStylist("Привет! Рад тебя видеть. Что значит «фырпыж»?")
     dialogue, _ = make_dialogue(parser, stylist=stylist)
 
     turn = dialogue.turn("Привет, фырпыж")
 
-    assert turn.response == "Привет! Что значит «фырпыж»?"
+    assert turn.response == "Привет! Рад тебя видеть. Что значит «фырпыж»?"
     call = stylist.calls[0]
     assert "фырпыж" in call["unknown_words"]
     assert "поздоровался" in call["intent"]

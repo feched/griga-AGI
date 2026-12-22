@@ -8,7 +8,7 @@ from griga.config import Config
 from griga.graph.azbuka import load_azbuka
 from griga.graph.graph import KnowledgeGraph
 from griga.perception import PerceptionParser
-from griga.speech.verifier import Verifier
+from griga.speech.verifier import REASON_PARTIAL_DROP, Verifier
 from griga.storage.memory import MemoryStorage
 
 
@@ -88,8 +88,12 @@ def test_preposition_definition_is_allowed(verifier):
 def test_real_unresolved_fact_is_still_blocked_with_meta(verifier):
     result = verifier.verify("ПО — это сокращение. Кошка — это город.", [])
 
-    assert not result.allowed
-    assert result.reason == "hallucination"
+    # M47.4: предложение с выдумкой вырезано, первое осталось.
+    assert result.allowed is True
+    assert result.partial is True
+    assert result.reason == REASON_PARTIAL_DROP
+    assert result.text == "ПО — это сокращение."
+    assert result.dropped_sentences == ("Кошка — это город.",)
     assert any(
         "кошка is_a город" in item for item in result.violations
     )

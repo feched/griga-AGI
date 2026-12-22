@@ -168,7 +168,7 @@ def test_dialogue_retries_once_then_stale_fallback(parser):
 
 def test_dialogue_stale_retry_can_succeed(parser):
     dialogue, stylist = make_dialogue(
-        ["Ты работаешь преподавателем.", "Не знаю."]
+        ["Ты работаешь преподавателем.", "Не знаю, спасибо за вопрос."]
     )
     dialogue.use_llm_stylist = False
     dialogue.turn("я преподаватель")
@@ -178,7 +178,7 @@ def test_dialogue_stale_retry_can_succeed(parser):
     turn = dialogue.turn("кто я?")
 
     assert len(stylist.calls) == 2
-    assert turn.response == "Не знаю."
+    assert turn.response == "Не знаю, спасибо за вопрос."
     assert dialogue.last_llm_verification.allowed is True
 
 

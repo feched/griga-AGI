@@ -199,7 +199,7 @@ def test_dialogue_passes_language_to_verifier():
 
 
 def test_dialogue_retries_once_on_language_failure():
-    stylist = FakeStylist(["火山 — это гора", "Я не знаю ответа."])
+    stylist = FakeStylist(["火山 — это гора", "Я не знаю ответа, спасибо за вопрос."])
     dialogue = make_dialogue(language="ru", stylist=stylist)
 
     turn = dialogue.turn("Что такое вулкан?")
@@ -208,7 +208,7 @@ def test_dialogue_retries_once_on_language_failure():
     assert stylist.notes[0] is None
     assert stylist.notes[1] is not None
     assert "русском" in stylist.notes[1]
-    assert turn.response == "Я не знаю ответа."
+    assert turn.response == "Я не знаю ответа, спасибо за вопрос."
     assert "火山" not in turn.response
 
 

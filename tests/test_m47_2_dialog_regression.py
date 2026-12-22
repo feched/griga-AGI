@@ -109,7 +109,8 @@ def test_replay_2026_12_16_with_persisted_facts_has_zero_blocks():
             blocked.append((index, verification.reason))
 
     assert blocked == []
-    assert responses[1] == turns[1]["LLM_RAW_OUTPUT"]
+    # M47.5 (ADR-047 §7): answer_identity в SYMBOLIC_FIRST — symbolic точнее.
+    assert responses[1] == "Ты — Саша."
     assert "преподаватель" not in responses[1].lower()
 
 
@@ -164,8 +165,22 @@ def test_replay_2026_12_14_14_turns_zero_blocks_and_raw_kept():
         stylist=FakeStylist(outputs),
     )
 
+    last_choice: dict[str, str] = {}
+    original_choose = dialogue._choose_response
+
+    def choose(*args, **kwargs):
+        chosen = original_choose(*args, **kwargs)
+        last_choice.clear()
+        last_choice["symbolic"] = args[0].strip()
+        last_choice["llm"] = args[1].strip()
+        last_choice["chosen"] = chosen.strip()
+        return chosen
+
+    dialogue._choose_response = choose
+
     blocked: list[tuple[int, str | None]] = []
     for index, turn in enumerate(turns, start=1):
+        last_choice.clear()
         result = dialogue.turn(turn["user"])
         verification = dialogue.last_llm_verification
         if verification is None:
@@ -175,6 +190,11 @@ def test_replay_2026_12_14_14_turns_zero_blocks_and_raw_kept():
             continue
         raw = (turn.get("LLM_RAW_OUTPUT") or "").strip()
         if raw:
-            assert result.response.strip() == raw, index
+            assert result.response.strip() == last_choice.get("chosen"), index
+            if last_choice.get("chosen") == last_choice.get("llm"):
+                expected = (
+                    verification.text.strip() if verification.partial else raw
+                )
+                assert result.response.strip() == expected, index
 
     assert blocked == []

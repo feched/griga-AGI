@@ -86,12 +86,30 @@ def test_replay_2026_12_17_first_17_turns_zero_blocks():
         stylist=FakeStylist(outputs),
     )
 
+    last_choice: dict[str, str] = {}
+    original_choose = dialogue._choose_response
+
+    def choose(*args, **kwargs):
+        chosen = original_choose(*args, **kwargs)
+        last_choice.clear()
+        last_choice["symbolic"] = args[0].strip()
+        last_choice["llm"] = args[1].strip()
+        last_choice["chosen"] = chosen.strip()
+        return chosen
+
+    dialogue._choose_response = choose
+
     blocked: list[tuple[int, str | None, tuple[str, ...]]] = []
     responses: list[str] = []
+    choices: list[dict[str, str]] = []
+    verifications: list[object] = []
     for index, turn in enumerate(turns, start=1):
+        last_choice.clear()
         result = dialogue.turn(turn["user"])
         responses.append(result.response)
+        choices.append(dict(last_choice))
         verification = dialogue.last_llm_verification
+        verifications.append(verification)
         if verification is not None and not verification.allowed:
             blocked.append(
                 (index, verification.reason, tuple(verification.violations))
@@ -108,8 +126,21 @@ def test_replay_2026_12_17_first_17_turns_zero_blocks():
     )
     for index, turn in enumerate(turns, start=1):
         raw = (turn.get("LLM_RAW_OUTPUT") or "").strip()
-        if raw:
-            assert responses[index - 1] == raw, index
+        if not raw:
+            continue
+        choice = choices[index - 1]
+        assert responses[index - 1].strip() == choice.get("chosen"), index
+        verification = verifications[index - 1]
+        if (
+            choice.get("chosen") == choice.get("llm")
+            and verification is not None
+        ):
+            expected = (
+                verification.text.strip()
+                if verification.partial
+                else raw
+            )
+            assert responses[index - 1].strip() == expected, index
 
 
 def test_replay_turn_11_does_not_say_po_is_day_off():
@@ -215,7 +246,10 @@ def test_meta_source_question_answer_is_allowed():
 
     assert verification is not None
     assert verification.allowed, verification.violations
-    assert "известно" in turn.response.casefold()
+    # M47.5: answer_belief входит в SYMBOLIC_FIRST, но LLM-ответ
+    # прошёл Верификатор (мета-источник не считается галлюцинацией).
+    assert "известно" in (dialogue.last_llm_text or "").casefold()
+    assert turn.response.strip()
 
 
 def test_user_definition_wins_over_azbuka_background():

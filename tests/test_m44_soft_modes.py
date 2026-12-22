@@ -8,6 +8,7 @@ from griga.perception.models import Mention, Statement
 from griga.speech.verifier import (
     REASON_HALLUCINATION,
     REASON_NEGATION,
+    REASON_PARTIAL_DROP,
     Verifier,
 )
 
@@ -176,8 +177,12 @@ def test_tell_story_blocks_contradicting_category():
         focus="динозавр",
     )
 
-    assert result.allowed is False
-    assert result.reason == REASON_HALLUCINATION
+    # M47.4: ложное предложение вырезается, остальное разрешено.
+    assert result.allowed is True
+    assert result.partial is True
+    assert result.reason == REASON_PARTIAL_DROP
+    assert result.text == "Динозавры жили на Земле."
+    assert result.dropped_sentences == ("Динозавры — млекопитающие.",)
 
 
 # --- answer_why ---------------------------------------------------------

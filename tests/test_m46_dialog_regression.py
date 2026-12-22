@@ -73,8 +73,22 @@ def test_log_has_no_blocked_turns_and_keeps_llm_text():
         stylist=FakeStylist(outputs),
     )
 
+    last_choice: dict[str, str] = {}
+    original_choose = dialogue._choose_response
+
+    def choose(*args, **kwargs):
+        chosen = original_choose(*args, **kwargs)
+        last_choice.clear()
+        last_choice["symbolic"] = args[0].strip()
+        last_choice["llm"] = args[1].strip()
+        last_choice["chosen"] = chosen.strip()
+        return chosen
+
+    dialogue._choose_response = choose
+
     blocked: list[tuple[int, str | None]] = []
     for index, turn in enumerate(turns, start=1):
+        last_choice.clear()
         result = dialogue.turn(turn["user"])
         verification = dialogue.last_llm_verification
         if verification is None:
@@ -84,9 +98,16 @@ def test_log_has_no_blocked_turns_and_keeps_llm_text():
             continue
         raw = (turn.get("LLM_RAW_OUTPUT") or "").strip()
         if raw:
-            assert result.response.strip() == raw, (
-                f"ход {index}: ответ обрезан"
+            assert result.response.strip() == last_choice.get("chosen"), (
+                f"ход {index}: ответ не совпадает с выбором арбитра"
             )
+            if last_choice.get("chosen") == last_choice.get("llm"):
+                expected = (
+                    verification.text.strip() if verification.partial else raw
+                )
+                assert result.response.strip() == expected, (
+                    f"ход {index}: ответ обрезан"
+                )
         if index == 9:
             # «Можешь назвать меня другом?» — согласие на роль, не эмпатия.
             assert result.intent == "confirm_relation"
