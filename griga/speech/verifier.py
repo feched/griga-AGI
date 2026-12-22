@@ -62,6 +62,15 @@ REASON_STALE_REFERENCE = "stale_reference"
 # M30.3/M41: модель ушла в другой язык — это не ответ Гриши. Язык
 # ожидания — параметр сессии, а не «русский по умолчанию» в коде.
 REASON_LANGUAGE = "language"
+# M47.4 (ADR-047 §6): часть предложений вырезана, остальное разрешено.
+REASON_PARTIAL_DROP = "partial_drop"
+
+# M47.4: вердикты claim'ов для `VerificationResult.claims`.
+CLAIM_SUPPORTED = "supported"
+CLAIM_CONTRADICTED = "contradicted"
+CLAIM_UNSUPPORTED = "unsupported"
+CLAIM_STALE = "stale"
+CLAIM_SOFT = "soft"
 
 # M43: интенты, в которых LLM рассказывает о себе. В них свойства и
 # умения — самоописание, а не факт о мире, поэтому проверяются мягко.
@@ -248,6 +257,10 @@ _NEGATED_CAUSE_RE = re.compile(
     r"|\bне\s+(?:помога\w*|нужн\w*|предназначен\w*)\b",
     re.IGNORECASE,
 )
+
+# M47.4: границы предложений ответа LLM и токены для группировки claim'ов.
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
+_WORD_TOKEN_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
 # M44: развёрнутое определение — не подмена понятия. «Сон — это период
 # времени, когда человек отдыхает» длиннее краткой категории и содержит
 # придаточное, поэтому Верификатор не требует точного имени класса.
@@ -340,19 +353,51 @@ def _number_value(raw: str) -> str | None:
     return None if value is None else str(value)
 
 
+def _split_sentences(text: str) -> list[str]:
+    """Предложения ответа LLM для claim-level вырезания (M47.4)."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return []
+    return [
+        part.strip()
+        for part in _SENTENCE_SPLIT_RE.split(stripped)
+        if part.strip()
+    ]
+
+
+def _token_set(text: str) -> set[str]:
+    return set(_WORD_TOKEN_RE.findall(_normalize_text(text)))
+
+
+@dataclass(frozen=True)
+class ClaimVerdict:
+    """Вердикт по одному claim'у ответа LLM (M47.4, ADR-047 §6)."""
+
+    claim: Statement
+    verdict: str
+    sentence_index: int
+    reason: str | None = None
+
+
 @dataclass(frozen=True)
 class VerificationResult:
     """Итог проверки: можно ли показывать текст пользователю.
 
     ``allowed`` — решение, ``reason`` — машинный код причины отказа,
     ``message`` — короткое объяснение для логов/диалога, ``violations`` —
-    конкретные сработавшие проверки.
+    конкретные сработавшие проверки. M47.4: ``claims`` — вердикты по
+    claim'ам, ``text`` — текст после вырезания, ``dropped_sentences`` —
+    вырезанные предложения, ``partial`` — часть ответа сохранена.
     """
 
     allowed: bool
     reason: str | None = None
     message: str = ""
     violations: tuple[str, ...] = field(default_factory=tuple)
+    claims: tuple[ClaimVerdict, ...] = field(default_factory=tuple)
+    text: str = ""
+    dropped_sentences: tuple[str, ...] = field(default_factory=tuple)
+    partial: bool = False
 
     @property
     def ok(self) -> bool:
@@ -360,6 +405,26 @@ class VerificationResult:
 
     def __bool__(self) -> bool:
         return self.allowed
+
+
+@dataclass(frozen=True)
+class _ClaimJudgment:
+    """Внутренний вердикт claim'а + нарушение для сборки результата."""
+
+    verdict: str
+    reason: str | None = None
+    violation: str | None = None
+    message: str | None = None
+
+
+@dataclass(frozen=True)
+class _HardViolation:
+    """Нарушение, привязанное к предложению ответа LLM."""
+
+    sentence_index: int
+    reason: str
+    violation: str
+    message: str
 
 
 class Verifier:
@@ -709,9 +774,11 @@ class Verifier:
                 )
         return matches
 
-    def _numeric_claims(self, text: str) -> list[tuple[str, str]]:
-        """Пары «деталь — количество» из фраз вроде «у осьминога 4 сердца»."""
-        claims: list[tuple[str, str]] = []
+    def _numeric_claims_with_spans(
+        self, text: str
+    ) -> list[tuple[str, str, int]]:
+        """Пары «деталь — количество» с позицией в тексте (M47.4)."""
+        claims: list[tuple[str, str, int]] = []
         for pattern in _QUANTITY_PATTERNS:
             for match in pattern.finditer(text):
                 first, number, last = match.groups()
@@ -726,8 +793,49 @@ class Verifier:
                     normalized = morph.normal_form(part)
                     if normalized:
                         lemma = normalize_word(normalized)
-                claims.append((lemma, count))
+                claims.append((lemma, count, match.start()))
         return claims
+
+    def _numeric_claims(self, text: str) -> list[tuple[str, str]]:
+        """Пары «деталь — количество» из фраз вроде «у осьминога 4 сердца»."""
+        return [
+            (lemma, count)
+            for lemma, count, _start in self._numeric_claims_with_spans(text)
+        ]
+
+    @staticmethod
+    def _snippet_at_offset(text: str, offset: int) -> str:
+        """Предложение преобразованного текста, содержащее позицию."""
+        start = 0
+        for match in _SENTENCE_SPLIT_RE.finditer(text):
+            if start <= offset < match.start():
+                return text[start : match.start()].strip()
+            start = match.end()
+        if start <= offset < len(text):
+            return text[start:].strip()
+        return text.strip()
+
+    @staticmethod
+    def _snippet_sentence_index(
+        snippet: str, sentences: list[str]
+    ) -> int:
+        """Индекс исходного предложения для фрагмента (M47.4)."""
+        if len(sentences) <= 1:
+            return 0
+        normalized = _normalize_text(snippet.strip())
+        if normalized:
+            for index, sentence in enumerate(sentences):
+                if normalized in _normalize_text(sentence):
+                    return index
+        tokens = _token_set(snippet)
+        if not tokens:
+            return 0
+        best_index, best_score = 0, 0
+        for index, sentence in enumerate(sentences):
+            score = len(tokens & _token_set(sentence))
+            if score > best_score:
+                best_index, best_score = index, score
+        return best_index
 
     @staticmethod
     def _allowed_counts(
@@ -1070,23 +1178,71 @@ class Verifier:
             violations=tuple(violations),
         )
 
-    def _soft_claims_result(
+    def _stale_judgment(
+        self,
+        claim: Statement,
+        stale_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]],
+    ) -> _ClaimJudgment | None:
+        """Вердикт `stale`, если claim пересказывает отменённый факт (M47.2/M47.4)."""
+        if not stale_by_key:
+            return None
+        stale_claim = claim
+        stale_matches = self._matching_allowed(
+            stale_claim, stale_by_key, synonyms, parents
+        )
+        if (
+            not stale_matches
+            and claim.subject.node_type is NodeType.SELF
+        ):
+            # «Ты — обзор» парсер читает как «Гриша — обзор»,
+            # а отменённый факт — о пользователе.
+            stale_claim = replace(
+                claim,
+                subject=replace(
+                    claim.subject,
+                    lemma=USER_LEMMA,
+                    node_type=NodeType.USER,
+                ),
+            )
+            stale_matches = self._matching_allowed(
+                stale_claim, stale_by_key, synonyms, parents
+            )
+        if any(
+            match.polarity is claim.polarity for match in stale_matches
+        ):
+            key = self._fact_key(stale_claim)
+            return _ClaimJudgment(
+                CLAIM_STALE,
+                REASON_STALE_REFERENCE,
+                f"{REASON_STALE_REFERENCE}:{' '.join(key)}",
+                "Отменённый факт «"
+                f"{self._describe(stale_claim)}"
+                "» больше не в силе.",
+            )
+        return None
+
+    def _soft_claim_judgments(
         self,
         claims: list[Statement],
         allowed: list[Statement],
         allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        stale_by_key: dict[tuple[str, str, str], list[Statement]],
         synonyms: dict[str, set[str]],
         parents: dict[str, set[str]],
         mode: str,
         focus_lemma: str | None,
         expanded: bool = False,
-    ) -> VerificationResult:
+    ) -> list[_ClaimJudgment]:
         """Мягкая сверка определения и рассказа (M44).
 
-        Развёрнутое определение («Мелатонин — это гормон, который
-        регулирует сон») содержит описательные обороты, которых нет в
-        графе. Блокируем только противоречащее понятие и отрицание
-        известного факта; развёрнутые свойства — часть рассказа.
+        M47.4: возвращает вердикт по каждому claim'у. Развёрнутое
+        определение («Мелатонин — это гормон, который регулирует сон»)
+        содержит описательные обороты, которых нет в графе. Блокируем
+        только противоречащее понятие и отрицание известного факта;
+        развёрнутые свойства — часть рассказа и остаются `unsupported`
+        без нарушения (в SOFT_MODES unsupported не вырезается).
         """
         known_is_a: dict[str, set[str]] = defaultdict(set)
         for subject, parent_set in parents.items():
@@ -1100,38 +1256,48 @@ class Verifier:
                     self._canonical_lemma(fact.object.lemma)
                 )
 
-        violations: list[str] = []
-        messages: list[str] = []
-        negation_found = False
-
+        judgments: list[_ClaimJudgment] = []
         for claim in claims:
             if mode == MODE_TELL_STORY and self._is_empathy_claim(
                 claim, allowed
             ):
+                judgments.append(_ClaimJudgment(CLAIM_SOFT))
+                continue
+            stale_judgment = self._stale_judgment(
+                claim, stale_by_key, synonyms, parents
+            )
+            if stale_judgment is not None:
+                judgments.append(stale_judgment)
                 continue
             matches = self._matching_allowed(
                 claim, allowed_by_key, synonyms, parents
             )
             if matches:
                 if any(match.polarity is claim.polarity for match in matches):
+                    judgments.append(_ClaimJudgment(CLAIM_SUPPORTED))
                     continue
                 key = self._fact_key(claim)
                 if claim.polarity is Polarity.NEGATED:
-                    negation_found = True
-                    violations.append(f"{REASON_NEGATION}:{' '.join(key)}")
-                    messages.append(
-                        "Отрицание «"
-                        f"{self._describe(claim)}"
-                        "» противоречит известному факту."
+                    judgments.append(
+                        _ClaimJudgment(
+                            CLAIM_CONTRADICTED,
+                            REASON_NEGATION,
+                            f"{REASON_NEGATION}:{' '.join(key)}",
+                            "Отрицание «"
+                            f"{self._describe(claim)}"
+                            "» противоречит известному факту.",
+                        )
                     )
                 else:
-                    violations.append(
-                        f"{REASON_HALLUCINATION}:{' '.join(key)}"
-                    )
-                    messages.append(
-                        "Утверждение «"
-                        f"{self._describe(claim)}"
-                        "» противоречит известному отрицанию."
+                    judgments.append(
+                        _ClaimJudgment(
+                            CLAIM_CONTRADICTED,
+                            REASON_HALLUCINATION,
+                            f"{REASON_HALLUCINATION}:{' '.join(key)}",
+                            "Утверждение «"
+                            f"{self._describe(claim)}"
+                            "» противоречит известному отрицанию.",
+                        )
                     )
                 continue
 
@@ -1153,26 +1319,22 @@ class Verifier:
                     )
                 ):
                     key = self._fact_key(claim)
-                    violations.append(
-                        f"{REASON_HALLUCINATION}:{' '.join(key)}"
+                    judgments.append(
+                        _ClaimJudgment(
+                            CLAIM_CONTRADICTED,
+                            REASON_HALLUCINATION,
+                            f"{REASON_HALLUCINATION}:{' '.join(key)}",
+                            f"Неразрешённый факт «{self._describe(claim)}».",
+                        )
                     )
-                    messages.append(
-                        f"Неразрешённый факт «{self._describe(claim)}»."
-                    )
-                # Иначе это развёрнутое определение, а не подмена.
-                continue
+                    continue
+            # Развёрнутые описательные обороты определения/рассказа не
+            # сверяем построчно: граф не обязан знать каждое слово.
+            judgments.append(_ClaimJudgment(CLAIM_UNSUPPORTED))
 
-            # Описательные обороты определения/рассказа не сверяем
-            # построчно: граф не обязан знать каждое слово пересказа.
-            continue
+        return judgments
 
-        if not violations:
-            return VerificationResult(allowed=True)
-        return self._violation_result(
-            violations, messages, negation_found
-        )
-
-    def _answer_why_result(
+    def _answer_why_evaluation(
         self,
         text: str,
         claims: list[Statement],
@@ -1180,8 +1342,9 @@ class Verifier:
         allowed_by_key: dict[tuple[str, str, str], list[Statement]],
         synonyms: dict[str, set[str]],
         parents: dict[str, set[str]],
-    ) -> VerificationResult | None:
-        """Мягкая сверка объяснения «почему» (M44).
+        sentences: list[str],
+    ) -> tuple[list[_ClaimJudgment], list[_HardViolation]]:
+        """Мягкая сверка объяснения «почему» (M44 + M47.4).
 
         Если в графе есть базовая связь ``CAUSES``, объяснение LLM
         считается пересказом и не блокируется за синонимы. Но отрицание
@@ -1194,7 +1357,7 @@ class Verifier:
             # M44: без базовой CAUSES объяснение — это общие слова, а не
             # проверяемый факт. Не блокируем его; Fallback уже выбран
             # генератором, но LLM может ответить содержательнее.
-            return VerificationResult(allowed=True)
+            return [_ClaimJudgment(CLAIM_SOFT) for _ in claims], []
 
         cause_terms: set[str] = set()
         for fact in causes:
@@ -1205,8 +1368,10 @@ class Verifier:
 
         normalized = _normalize_text(text)
         negated_cause = bool(_NEGATED_CAUSE_RE.search(normalized))
+        judgments: list[_ClaimJudgment] = []
         for claim in claims:
             if claim.polarity is not Polarity.NEGATED:
+                judgments.append(_ClaimJudgment(CLAIM_SOFT))
                 continue
             subject = self._canonical_lemma(claim.subject.lemma)
             obj = self._canonical_lemma(claim.object.lemma)
@@ -1218,30 +1383,301 @@ class Verifier:
             )
             if causes_match or obj in cause_terms or subject in cause_terms:
                 key = self._fact_key(claim)
-                return VerificationResult(
-                    allowed=False,
-                    reason=REASON_NEGATION,
-                    message=(
+                judgments.append(
+                    _ClaimJudgment(
+                        CLAIM_CONTRADICTED,
+                        REASON_NEGATION,
+                        f"{REASON_NEGATION}:{' '.join(key)}",
                         "Отрицание «"
                         f"{self._describe(claim)}"
-                        "» противоречит известной причине."
-                    ),
-                    violations=(f"{REASON_NEGATION}:{' '.join(key)}",),
+                        "» противоречит известной причине.",
+                    )
                 )
+                continue
+            judgments.append(_ClaimJudgment(CLAIM_SOFT))
 
         # «Не для того, чтобы прятаться» парсер иногда теряет CAUSES
         # целиком. Проверяем отрицательную конструкцию по тексту, но
         # только когда рядом действительно звучит известная причина.
-        if negated_cause and any(
-            term and term in normalized for term in cause_terms
+        extra: list[_HardViolation] = []
+        if (
+            not any(item.violation for item in judgments)
+            and negated_cause
+            and any(term and term in normalized for term in cause_terms)
         ):
-            return VerificationResult(
-                allowed=False,
-                reason=REASON_NEGATION,
-                message="Отрицание известной причины.",
-                violations=(f"{REASON_NEGATION}:causes",),
+            index = 0
+            for position, sentence in enumerate(sentences):
+                sentence_norm = _normalize_text(sentence)
+                if _NEGATED_CAUSE_RE.search(sentence_norm):
+                    index = position
+                    break
+            extra.append(
+                _HardViolation(
+                    sentence_index=index,
+                    reason=REASON_NEGATION,
+                    violation=f"{REASON_NEGATION}:causes",
+                    message="Отрицание известной причины.",
+                )
             )
-        return VerificationResult(allowed=True)
+        return judgments, extra
+
+    @staticmethod
+    def _claim_sentence_index(
+        claim: Statement, sentences: list[str]
+    ) -> int:
+        """Индекс предложения исходного текста для claim'а (M47.4)."""
+        if len(sentences) <= 1:
+            return 0
+        source = (claim.source_text or "").strip()
+        if source:
+            normalized = _normalize_text(source)
+            if normalized:
+                for index, sentence in enumerate(sentences):
+                    if normalized in _normalize_text(sentence):
+                        return index
+                source_tokens = _token_set(source)
+                best_index = 0
+                best_score = 0
+                for index, sentence in enumerate(sentences):
+                    score = len(source_tokens & _token_set(sentence))
+                    if score > best_score:
+                        best_index, best_score = index, score
+                if best_score:
+                    return best_index
+        # Синтетические claim'ы (демонстратив, stale-пересказ) или
+        # предложение после препроцессора: ищем объект/субъект в тексте.
+        probes = (
+            _normalize_text(claim.object.form or ""),
+            _normalize_text(claim.object.lemma or ""),
+            _normalize_text(claim.subject.form or ""),
+            _normalize_text(claim.subject.lemma or ""),
+        )
+        for index, sentence in enumerate(sentences):
+            norm = _normalize_text(sentence)
+            tokens = _token_set(sentence)
+            for probe in probes:
+                if probe and (probe in tokens or probe in norm):
+                    return index
+        return 0
+
+    def _sentence_for_part(self, part: str, sentences: list[str]) -> int:
+        if len(sentences) <= 1:
+            return 0
+        part_norm = _normalize_text(part)
+        if not part_norm:
+            return 0
+        morph = getattr(self.parser, "morph", None)
+        for index, sentence in enumerate(sentences):
+            for token in _WORD_TOKEN_RE.findall(_normalize_text(sentence)):
+                if token == part_norm:
+                    return index
+                if morph is not None:
+                    lemma = normalize_word(morph.normal_form(token))
+                    if lemma == part_norm:
+                        return index
+                elif len(part_norm) >= 4 and token.startswith(part_norm[:4]):
+                    return index
+        return 0
+
+    @staticmethod
+    def _record_judgment(
+        claim: Statement,
+        judgment: _ClaimJudgment,
+        sentences: list[str],
+        verdicts: list[ClaimVerdict],
+        hard: list[_HardViolation],
+    ) -> None:
+        index = Verifier._claim_sentence_index(claim, sentences)
+        verdicts.append(
+            ClaimVerdict(
+                claim=claim,
+                verdict=judgment.verdict,
+                sentence_index=index,
+                reason=judgment.reason if judgment.violation else None,
+            )
+        )
+        if judgment.violation is not None:
+            hard.append(
+                _HardViolation(
+                    sentence_index=index,
+                    reason=judgment.reason or REASON_HALLUCINATION,
+                    violation=judgment.violation,
+                    message=judgment.message or "",
+                )
+            )
+
+    @staticmethod
+    def _finalize_verification(
+        llm_text: str,
+        sentences: list[str],
+        verdicts: list[ClaimVerdict],
+        hard: list[_HardViolation],
+    ) -> VerificationResult:
+        """Собирает итог M47.4: вырезает предложения с hard-claim'ами."""
+        if not hard:
+            return VerificationResult(
+                allowed=True,
+                claims=tuple(verdicts),
+                text=llm_text.strip(),
+            )
+
+        dropped_indices = {item.sentence_index for item in hard}
+        dropped = tuple(
+            sentences[index]
+            for index in sorted(dropped_indices)
+            if 0 <= index < len(sentences)
+        )
+        remaining = [
+            sentence
+            for index, sentence in enumerate(sentences)
+            if index not in dropped_indices
+        ]
+        remaining_text = " ".join(remaining).strip()
+        violations = [item.violation for item in hard]
+        messages = [item.message for item in hard]
+        if remaining_text:
+            shown = messages[:_MAX_VIOLATIONS_IN_MESSAGE]
+            if len(messages) > _MAX_VIOLATIONS_IN_MESSAGE:
+                shown.append(
+                    f"и ещё {len(messages) - _MAX_VIOLATIONS_IN_MESSAGE}."
+                )
+            return VerificationResult(
+                allowed=True,
+                reason=REASON_PARTIAL_DROP,
+                message=" ".join(shown),
+                violations=tuple(violations),
+                claims=tuple(verdicts),
+                text=remaining_text,
+                dropped_sentences=dropped,
+                partial=True,
+            )
+
+        # ADR-047 §6 п.5: причина отказа — первое hard-нарушение.
+        reason = hard[0].reason or REASON_HALLUCINATION
+        shown = messages[:_MAX_VIOLATIONS_IN_MESSAGE]
+        if len(messages) > _MAX_VIOLATIONS_IN_MESSAGE:
+            shown.append(
+                f"и ещё {len(messages) - _MAX_VIOLATIONS_IN_MESSAGE}."
+            )
+        return VerificationResult(
+            allowed=False,
+            reason=reason,
+            message=" ".join(shown),
+            violations=tuple(violations),
+            claims=tuple(verdicts),
+            text="",
+            dropped_sentences=dropped,
+            partial=False,
+        )
+
+    def _judge_claim(
+        self,
+        claim: Statement,
+        *,
+        allowed: list[Statement],
+        stale_by_key: dict[tuple[str, str, str], list[Statement]],
+        allowed_by_key: dict[tuple[str, str, str], list[Statement]],
+        synonyms: dict[str, set[str]],
+        parents: dict[str, set[str]],
+        self_intent: bool,
+        direct_self_classes: set[str],
+        self_classes: set[str],
+    ) -> _ClaimJudgment:
+        """Классифицирует claim в strict/self-режиме (M47.4)."""
+        subject = _normalize_text(claim.subject.lemma)
+        if self_intent:
+            # В рассказе о себе проверяем только подмену своей сущности.
+            # Свойства, умения и биография — самоописание (M43).
+            if (
+                claim.relation is not RelationType.IS_A
+                or subject != _SELF_LEMMA
+            ):
+                return _ClaimJudgment(CLAIM_SOFT)
+            obj_lemma = self._canonical_lemma(claim.object.lemma)
+            if (
+                direct_self_classes
+                and obj_lemma not in direct_self_classes
+            ):
+                # Косвенное упоминание («знаю о нарколепсии») — не
+                # отождествление себя с классом (M44).
+                return _ClaimJudgment(CLAIM_SOFT)
+            if self._self_is_a_allowed(
+                claim, allowed_by_key, synonyms, self_classes
+            ):
+                return _ClaimJudgment(CLAIM_SUPPORTED)
+            key = self._fact_key(claim)
+            return _ClaimJudgment(
+                CLAIM_UNSUPPORTED,
+                REASON_HALLUCINATION,
+                f"{REASON_HALLUCINATION}:{' '.join(key)}",
+                "Подмена себя: «"
+                f"{self._describe(claim)}"
+                "» не соответствует графу.",
+            )
+
+        stale_judgment = self._stale_judgment(
+            claim, stale_by_key, synonyms, parents
+        )
+        if stale_judgment is not None:
+            return stale_judgment
+
+        if self._is_empathy_claim(claim, allowed):
+            return _ClaimJudgment(CLAIM_SOFT)
+        # M45: «понял / прочитал / слушаю» — речевой акт, а не факт.
+        if self._is_meta_speech_claim(claim):
+            return _ClaimJudgment(CLAIM_SOFT)
+        # M47.2: служебная лексика и модальные has_property — не факт.
+        if self._is_service_or_modal_claim(claim):
+            return _ClaimJudgment(CLAIM_SOFT)
+
+        matches = self._matching_allowed(
+            claim, allowed_by_key, synonyms, parents
+        )
+        if not matches and claim.subject.node_type is NodeType.SELF:
+            # В ответе Гриши «ты» — это пользователь, а парсер по
+            # умолчанию читает второе лицо как самого Гришу (M45).
+            swapped = replace(
+                claim,
+                subject=replace(
+                    claim.subject,
+                    lemma=USER_LEMMA,
+                    node_type=NodeType.USER,
+                ),
+            )
+            matches = self._matching_allowed(
+                swapped, allowed_by_key, synonyms, parents
+            )
+        if not matches:
+            # M41: отрицание того, чего в графе нет, — не выдумка.
+            if claim.polarity is Polarity.NEGATED:
+                return _ClaimJudgment(CLAIM_SOFT)
+            key = self._fact_key(claim)
+            return _ClaimJudgment(
+                CLAIM_UNSUPPORTED,
+                REASON_HALLUCINATION,
+                f"{REASON_HALLUCINATION}:{' '.join(key)}",
+                f"Неразрешённый факт «{self._describe(claim)}».",
+            )
+        if any(match.polarity is claim.polarity for match in matches):
+            return _ClaimJudgment(CLAIM_SUPPORTED)
+        key = self._fact_key(claim)
+        if claim.polarity is Polarity.NEGATED:
+            return _ClaimJudgment(
+                CLAIM_CONTRADICTED,
+                REASON_NEGATION,
+                f"{REASON_NEGATION}:{' '.join(key)}",
+                "Отрицание «"
+                f"{self._describe(claim)}"
+                "» противоречит известному факту.",
+            )
+        return _ClaimJudgment(
+            CLAIM_CONTRADICTED,
+            REASON_HALLUCINATION,
+            f"{REASON_HALLUCINATION}:{' '.join(key)}",
+            "Утверждение «"
+            f"{self._describe(claim)}"
+            "» противоречит известному отрицанию.",
+        )
 
     def verify_facts(
         self,
@@ -1264,7 +1700,16 @@ class Verifier:
         M44: ``small_talk`` не проверяет факты вовсе, ``definition`` и
         ``tell_story`` разрешают развёрнутые описания, ``answer_why``
         опирается на базовую связь ``CAUSES``.
+
+        M47.4 (ADR-047 §6): каждому claim'у — вердикт; предложения с
+        ``contradicted``/``stale`` (и ``unsupported`` в строгом режиме)
+        вырезаются; если текст остался — ``partial=True`` и
+        ``reason="partial_drop"``.
         """
+        sentences = _split_sentences(llm_text)
+        verdicts: list[ClaimVerdict] = []
+        hard: list[_HardViolation] = []
+
         # M47.6 (ADR-047): эмпатия и служебные слова снимаются раздельно.
         # Финальный текст пользователя это не трогает (M46.2).
         text = strip_empathy_clauses(llm_text)
@@ -1284,13 +1729,17 @@ class Verifier:
         if soft_mode in {MODE_SMALL_TALK, MODE_DIALOGUE_META}:
             # Болтовня и метаразговор о диалоге не утверждают факт о
             # мире (M44/M45).
-            return VerificationResult(allowed=True)
+            return VerificationResult(
+                allowed=True, text=(llm_text or "").strip()
+            )
         if self_intent:
             text = rewrite_self_pronouns(text)
         text = strip_repeats(text)
         if _HYPOTHETICAL_RE.search(text):
             # Гипотетический ответ не утверждает факт о мире (M43).
-            return VerificationResult(allowed=True)
+            return VerificationResult(
+                allowed=True, text=(llm_text or "").strip()
+            )
         parsed = self.parser.parse(text, source="llm")
         aliases = self._user_name_aliases()
         claims = [
@@ -1358,180 +1807,103 @@ class Verifier:
             MODE_DEFINITION,
             MODE_TELL_STORY,
         }:
-            return self._soft_claims_result(
+            judgments = self._soft_claim_judgments(
                 claims,
                 allowed,
                 allowed_by_key,
+                stale_by_key,
                 synonyms,
                 parents,
                 soft_mode,
                 focus_lemma,
                 expanded=_is_expanded_description(text),
             )
+            for claim, judgment in zip(claims, judgments):
+                self._record_judgment(
+                    claim, judgment, sentences, verdicts, hard
+                )
+            return self._finalize_verification(
+                llm_text, sentences, verdicts, hard
+            )
 
         if not self_intent and soft_mode == MODE_ANSWER_WHY:
-            why_result = self._answer_why_result(
-                text, claims, allowed, allowed_by_key, synonyms, parents
+            judgments, extra = self._answer_why_evaluation(
+                text,
+                claims,
+                allowed,
+                allowed_by_key,
+                synonyms,
+                parents,
+                sentences,
             )
-            if why_result is not None:
-                return why_result
-
-        violations: list[str] = []
-        messages: list[str] = []
-        negation_found = False
-        stale_found = False
+            for claim, judgment in zip(claims, judgments):
+                self._record_judgment(
+                    claim, judgment, sentences, verdicts, hard
+                )
+            hard.extend(extra)
+            return self._finalize_verification(
+                llm_text, sentences, verdicts, hard
+            )
 
         for claim in claims:
-            subject = _normalize_text(claim.subject.lemma)
-            if self_intent:
-                # В рассказе о себе проверяем только подмену своей
-                # сущности. Свойства, умения и биография — самоописание,
-                # а не факт о мире (M43).
-                if (
-                    claim.relation is not RelationType.IS_A
-                    or subject != _SELF_LEMMA
-                ):
-                    continue
-                obj_lemma = self._canonical_lemma(claim.object.lemma)
-                if (
-                    direct_self_classes
-                    and obj_lemma not in direct_self_classes
-                ):
-                    # Косвенное упоминание («знаю о нарколепсии») — не
-                    # отождествление себя с классом (M44).
-                    continue
-                if self._self_is_a_allowed(
-                    claim,
-                    allowed_by_key,
-                    synonyms,
-                    self_classes,
-                ):
-                    continue
-                key = self._fact_key(claim)
-                violations.append(
-                    f"{REASON_HALLUCINATION}:{' '.join(key)}"
-                )
-                messages.append(
-                    "Подмена себя: «"
-                    f"{self._describe(claim)}"
-                    "» не соответствует графу."
-                )
-                continue
-            if stale_by_key:
-                stale_claim = claim
-                stale_matches = self._matching_allowed(
-                    stale_claim, stale_by_key, synonyms, parents
-                )
-                if (
-                    not stale_matches
-                    and claim.subject.node_type is NodeType.SELF
-                ):
-                    # «Ты — обзор» парсер читает как «Гриша — обзор»,
-                    # а отменённый факт — о пользователе.
-                    stale_claim = replace(
-                        claim,
-                        subject=replace(
-                            claim.subject,
-                            lemma=USER_LEMMA,
-                            node_type=NodeType.USER,
-                        ),
-                    )
-                    stale_matches = self._matching_allowed(
-                        stale_claim, stale_by_key, synonyms, parents
-                    )
-                if any(
-                    match.polarity is claim.polarity
-                    for match in stale_matches
-                ):
-                    stale_found = True
-                    key = self._fact_key(stale_claim)
-                    violations.append(
-                        f"{REASON_STALE_REFERENCE}:{' '.join(key)}"
-                    )
-                    messages.append(
-                        "Отменённый факт «"
-                        f"{self._describe(stale_claim)}"
-                        "» больше не в силе."
-                    )
-                    continue
-            if self._is_empathy_claim(claim, allowed):
-                continue
-            # M45: «понял / прочитал / слушаю» — речевой акт, а не факт.
-            if self._is_meta_speech_claim(claim):
-                continue
-            # M47.2: «есть вопросы», «нужна помощь», оценочные
-            # has_property — служебная лексика, а не факт о мире.
-            if self._is_service_or_modal_claim(claim):
-                continue
-            matches = self._matching_allowed(
-                claim, allowed_by_key, synonyms, parents
+            judgment = self._judge_claim(
+                claim,
+                allowed=allowed,
+                stale_by_key=stale_by_key,
+                allowed_by_key=allowed_by_key,
+                synonyms=synonyms,
+                parents=parents,
+                self_intent=self_intent,
+                direct_self_classes=direct_self_classes,
+                self_classes=self_classes,
             )
-            if not matches and claim.subject.node_type is NodeType.SELF:
-                # В ответе Гриши «ты» — это пользователь, а парсер по
-                # умолчанию читает второе лицо как самого Гришу. Если
-                # пересказ совпадает с фактом о пользователе, это не
-                # галлюцинация (M45).
-                swapped = replace(
-                    claim,
-                    subject=replace(
-                        claim.subject,
-                        lemma=USER_LEMMA,
-                        node_type=NodeType.USER,
-                    ),
-                )
-                matches = self._matching_allowed(
-                    swapped, allowed_by_key, synonyms, parents
-                )
-            if not matches:
-                # M41: отрицание того, чего в графе нет, — не выдумка.
-                # «Вулкан — не животное» не требует связи вулкан→животное.
-                # Если же связь есть и она утвердительная, ниже сработает
-                # проверка polarity и ответ будет заблокирован.
-                if claim.polarity is Polarity.NEGATED:
-                    continue
-                key = self._fact_key(claim)
-                violations.append(f"{REASON_HALLUCINATION}:{' '.join(key)}")
-                messages.append(
-                    f"Неразрешённый факт «{self._describe(claim)}»."
-                )
-                continue
-            if any(match.polarity is claim.polarity for match in matches):
-                continue
-            key = self._fact_key(claim)
-            if claim.polarity is Polarity.NEGATED:
-                negation_found = True
-                violations.append(f"{REASON_NEGATION}:{' '.join(key)}")
-                messages.append(
-                    "Отрицание «"
-                    f"{self._describe(claim)}"
-                    "» противоречит известному факту."
-                )
-            else:
-                violations.append(
-                    f"{REASON_HALLUCINATION}:{' '.join(key)}"
-                )
-                messages.append(
-                    "Утверждение «"
-                    f"{self._describe(claim)}"
-                    "» противоречит известному отрицанию."
-                )
+            self._record_judgment(
+                claim, judgment, sentences, verdicts, hard
+            )
 
-        for part, count in self._numeric_claims(text):
+        for part, count, start in self._numeric_claims_with_spans(text):
             part = self._canonical_lemma(part)
             known = allowed_counts.get(part)
             if not known or count in known:
                 continue
             key = (part, "count", count)
-            violations.append(f"{REASON_HALLUCINATION}:{' '.join(key)}")
-            messages.append(
-                f"Неразрешённое число: «{part} — {count}»."
+            snippet = self._snippet_at_offset(text, start)
+            index = self._snippet_sentence_index(snippet, sentences)
+            if index == 0 and len(sentences) > 1:
+                # Fallback: позиция в преобразованном тексте совпадает с
+                # исходным предложением; ищем по лемме детали.
+                index = self._sentence_for_part(part, sentences)
+            verdicts.append(
+                ClaimVerdict(
+                    claim=Statement(
+                        subject=Mention(
+                            lemma=part, form=part, pos="NOUN"
+                        ),
+                        relation=RelationType.HAS_PROPERTY,
+                        object=Mention(
+                            lemma=count, form=count, pos="NUM"
+                        ),
+                        label="количество",
+                        metadata={"count": count},
+                    ),
+                    verdict=CLAIM_UNSUPPORTED,
+                    sentence_index=index,
+                    reason=REASON_HALLUCINATION,
+                )
+            )
+            hard.append(
+                _HardViolation(
+                    sentence_index=index,
+                    reason=REASON_HALLUCINATION,
+                    violation=f"{REASON_HALLUCINATION}:{' '.join(key)}",
+                    message=(
+                        f"Неразрешённое число: «{part} — {count}»."
+                    ),
+                )
             )
 
-        if not violations:
-            return VerificationResult(allowed=True)
-
-        return self._violation_result(
-            violations, messages, negation_found, stale_found
+        return self._finalize_verification(
+            llm_text, sentences, verdicts, hard
         )
 
     # --- общий вход -----------------------------------------------------

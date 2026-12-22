@@ -17,6 +17,8 @@ import re
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
+from typing import Iterable
 
 from griga.config import Config, load_config
 from griga.graph.azbuka import load_azbuka
@@ -36,7 +38,8 @@ from griga.perception.materialize import (
     mark_legacy_strange,
     statement_is_active,
 )
-from griga.perception.morphology import normalize_word
+from griga.perception.morphology import Morphology, normalize_word
+from griga.perception.parser import _EMOTION_LEXICON
 from griga.perception.models import (
     SELF_LEMMA,
     SELF_NAME,
@@ -106,6 +109,93 @@ def _call_optional(func, **kwargs):
         name: value for name, value in kwargs.items() if name in parameters
     }
     return func(**supported)
+
+
+# M47.5 (ADR-047 §7): интенты, где короткий symbolic-ответ точнее LLM.
+SYMBOLIC_FIRST = frozenset(
+    {
+        "confirm_relation",
+        "confirm_creator",
+        "answer_identity",
+        "answer_belief",
+    }
+)
+
+_COVERAGE_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
+
+
+@lru_cache(maxsize=1)
+def _coverage_morphology() -> Morphology:
+    """Общий лемматизатор для fact_coverage (ленивый, один на процесс)."""
+    return Morphology()
+
+
+def _coverage_words(text: str) -> set[str]:
+    normalized = " ".join((text or "").casefold().replace("ё", "е").split())
+    words: set[str] = set()
+    morph = _coverage_morphology()
+    for token in _COVERAGE_WORD_RE.findall(normalized):
+        words.add(token)
+        lemma = normalize_word(morph.normal_form(token))
+        if lemma:
+            words.add(lemma)
+            words.update(part for part in lemma.split() if part)
+        for part in re.split(r"[-_]", token):
+            if part:
+                words.add(part)
+                part_lemma = normalize_word(morph.normal_form(part))
+                if part_lemma:
+                    words.add(part_lemma)
+    return words
+
+
+def _lemma_in_text(lemma: str, words: set[str]) -> bool:
+    lemma = normalize_word(lemma)
+    if not lemma:
+        return False
+    if lemma in words:
+        return True
+    parts = [part for part in re.split(r"[\s_-]+", lemma) if part]
+    if len(parts) > 1 and all(part in words for part in parts):
+        return True
+    return False
+
+
+def fact_coverage(text: str, allowed_facts: Iterable[Statement]) -> int:
+    """M47.5: число различных троек allowed, чьи субъект и объект есть в тексте.
+
+    Метрика проверяемая и не зависит от длины ответа: леммы слов ответа
+    сравниваются с леммами субъекта и объекта разрешённых фактов.
+    """
+    words = _coverage_words(text)
+    if not words:
+        return 0
+    triples: set[tuple[str, str, str]] = set()
+    for fact in allowed_facts:
+        subject = normalize_word(fact.subject.lemma)
+        obj = normalize_word(fact.object.lemma)
+        if not subject or not obj:
+            continue
+        if not _lemma_in_text(subject, words):
+            continue
+        if not _lemma_in_text(obj, words):
+            continue
+        triples.add((subject, fact.relation.value, obj))
+    return len(triples)
+
+
+def _emotion_markers(text: str) -> set[str]:
+    """M47.5: метки эмоций из текста по лексикону парсера."""
+    normalized = (text or "").casefold().replace("ё", "е")
+    markers: set[str] = set()
+    for word in re.findall(r"[а-яa-z]+", normalized):
+        label = _EMOTION_LEXICON.get(word)
+        if label is None and len(word) > 2:
+            lemma = normalize_word(_coverage_morphology().normal_form(word))
+            label = _EMOTION_LEXICON.get(lemma)
+        if label is not None:
+            markers.add(label)
+    return markers
 
 
 @dataclass(frozen=True)
@@ -1116,8 +1206,100 @@ class Dialogue:
         if not clean:
             # Пустой ответ показывать нельзя — отвечаем шаблоном.
             return generated
+        # M47.4 (ADR-047 §6): при partial показываем только уцелевшие
+        # предложения и пишем, что именно вырезано.
+        if verification.partial:
+            self._trace(
+                "VERIFIER_DROP",
+                {
+                    "dropped_sentences": list(verification.dropped_sentences),
+                    "text": verification.text,
+                    "claims": [
+                        {
+                            "verdict": item.verdict,
+                            "sentence_index": item.sentence_index,
+                            "reason": item.reason,
+                        }
+                        for item in verification.claims
+                    ],
+                },
+            )
+            clean = verification.text.strip()
+            if not clean:
+                return generated
+        # M47.5 (ADR-047 §7): symbolic vs LLM по покрытию фактов.
+        self._arbiter_allowed_facts = list(allowed)
+        chosen = self._choose_response(
+            generated.text,
+            clean,
+            verification,
+            generated,
+            parse,
+            allowed=allowed,
+        )
         self.last_llm_text = clean
-        return replace(generated, text=clean)
+        return replace(generated, text=chosen)
+
+    def _choose_response(
+        self,
+        symbolic: str,
+        llm: str,
+        verification: VerificationResult,
+        generated: GeneratedResponse,
+        parse: ParseResult,
+        allowed: list[Statement] | None = None,
+        *,
+        allowed_facts: list[Statement] | None = None,
+    ) -> str:
+        """M47.5 (ADR-047 §7): арбитр symbolic vs LLM.
+
+        Жёсткие случаи: отказ Верификатора, пустой LLM, интенты
+        ``SYMBOLIC_FIRST``, partial с меньшим покрытием. Иначе — большее
+        покрытие фактов; при равенстве LLM побеждает только с новой
+        эмоциональной меткой. Всё пишется в ``ARBITER`` через ``_trace``.
+        """
+        symbolic_text = (symbolic or "").strip()
+        llm_text = (llm or "").strip()
+        if allowed is None:
+            allowed = allowed_facts
+        if allowed is None:
+            allowed = getattr(self, "_arbiter_allowed_facts", ())
+        facts = list(allowed or ())
+        coverage_symbolic = fact_coverage(symbolic_text, facts)
+        coverage_llm = fact_coverage(llm_text, facts)
+        intent = getattr(generated, "intent", None)
+        intent_value = getattr(intent, "value", intent) or ""
+
+        if not verification.allowed:
+            winner, reason = "symbolic", "not_allowed"
+        elif not llm_text:
+            winner, reason = "symbolic", "empty_llm"
+        elif intent_value in SYMBOLIC_FIRST:
+            winner, reason = "symbolic", "symbolic_first"
+        elif (
+            verification.partial
+            and coverage_llm < coverage_symbolic
+        ):
+            winner, reason = "symbolic", "partial_low_coverage"
+        elif coverage_llm > coverage_symbolic:
+            winner, reason = "llm", "higher_coverage"
+        elif coverage_llm < coverage_symbolic:
+            winner, reason = "symbolic", "lower_coverage"
+        elif _emotion_markers(llm_text) - _emotion_markers(symbolic_text):
+            winner, reason = "llm", "emotion_tiebreak"
+        else:
+            winner, reason = "symbolic", "tie"
+
+        self._trace(
+            "ARBITER",
+            {
+                "winner": winner,
+                "coverage_symbolic": coverage_symbolic,
+                "coverage_llm": coverage_llm,
+                "reason": reason,
+            },
+        )
+        return llm_text if winner == "llm" else symbolic_text
 
     def _stale_facts(self) -> list[Statement]:
         """M47.2 (ADR-047 §3): отменённые пользователем рёбра.
