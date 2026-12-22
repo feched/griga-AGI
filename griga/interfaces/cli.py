@@ -94,6 +94,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--language",
+        default=None,
+        metavar="ru|en|zh",
+        help=(
+            "язык профиля для chat/agent: ru, en или zh "
+            "(обновляет профиль пользователя)"
+        ),
+    )
+    parser.add_argument(
         "--file",
         default=None,
         help="текстовый файл для команды ingest (UTF-8)",
@@ -109,14 +118,22 @@ def build_parser() -> argparse.ArgumentParser:
             "users",
             "history",
             "safety",
+            "language",
         ],
         default="status",
         help=(
             "chat — диалог, ingest — прочитать текст в граф, "
             "visualize — граф в браузере, users — пользователи, "
             "history — аудит изменений, safety — политика безопасности, "
+            "language — сменить язык профиля (ru|en|zh), "
             "status — состояние"
         ),
+    )
+    parser.add_argument(
+        "value",
+        nargs="?",
+        default=None,
+        help="код языка для команды language: ru, en или zh",
     )
     return parser
 
@@ -133,10 +150,12 @@ def _run_chat(
     once_text: str | None = None,
     user_name: str | None = None,
     use_llm_stylist: bool | None = None,
+    language: str | None = None,
 ) -> int:
     from griga.dialogue import Dialogue
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
+    from griga.memory import UserDirectory
     from griga.storage.postgres import PostgresStorage
     import uuid as uuid_module
 
@@ -151,6 +170,12 @@ def _run_chat(
 
     with storage:
         user = _resolve_user(storage, user_name)
+        if language is not None:
+            try:
+                user = UserDirectory(storage).set_language(user, language)
+            except ValueError as exc:
+                print(f"Не удалось сменить язык: {exc}")
+                return 2
         graph = KnowledgeGraph(storage, owner_id=user.id)
         dialogue = Dialogue(
             graph,
@@ -323,8 +348,48 @@ def _run_users(cfg) -> int:
             print("Пользователей пока нет. Первый появится после `griga chat`.")
             return 0
         for user in users:
-            print(f"{user.id}  {user.name}")
+            print(f"{user.id}  {user.name}  [{user.language}]")
 
+    return 0
+
+
+def _run_language(user_name: str | None, code: str | None) -> int:
+    """M49: меняет язык профиля пользователя и печатает результат."""
+    from griga.env import load_dotenv
+    from griga.memory import UserDirectory
+    from griga.speech.language import language_name, normalize_language
+    from griga.storage.postgres import PostgresStorage
+
+    if not code:
+        print("Укажи язык: griga language ru|en|zh --user <имя>")
+        return 2
+    try:
+        normalize_language(code)
+    except ValueError as exc:
+        print(f"Не удалось сменить язык: {exc}")
+        return 2
+
+    load_dotenv()
+    try:
+        storage = PostgresStorage()
+        storage.init_schema()
+    except Exception as exc:  # noqa: BLE001 - CLI должен объяснить сбой
+        print(f"Не удалось подключиться к PostgreSQL: {exc}")
+        print("Проверь .env и запусти .\\.venv\\Scripts\\python.exe -m scripts.init_db")
+        return 1
+
+    with storage:
+        directory = UserDirectory(storage)
+        try:
+            user = _resolve_user(storage, user_name)
+            user = directory.set_language(user, code)
+        except ValueError as exc:
+            print(f"Не удалось сменить язык: {exc}")
+            return 2
+        print(
+            f"Язык пользователя {user.name}: "
+            f"{user.language} ({language_name(user.language)})"
+        )
     return 0
 
 
@@ -392,6 +457,7 @@ def main(argv: list[str] | None = None) -> int:
             args.text,
             args.user,
             use_llm_stylist=args.llm_stylist,
+            language=args.language,
         )
 
     if args.command == "ingest":
@@ -408,6 +474,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "safety":
         return _run_safety(cfg)
+
+    if args.command == "language":
+        return _run_language(args.user, args.value or args.language)
 
     print(f"Griga AGI v{__version__} — каркас проекта.")
     print(f"storage: {cfg.storage.backend} ({cfg.storage.database_url_env})")

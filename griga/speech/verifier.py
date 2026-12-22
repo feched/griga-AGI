@@ -40,7 +40,11 @@ from griga.perception.models import (
 )
 from griga.perception.morphology import normalize_word
 from griga.perception.parser import PerceptionParser
-from griga.speech.language import DEFAULT_LANGUAGE, detect_language
+from griga.speech.language import (
+    DEFAULT_LANGUAGE,
+    coerce_language,
+    detect_language,
+)
 from griga.speech.preprocessor import (
     rewrite_self_pronouns,
     strip_conj_flip,
@@ -440,8 +444,8 @@ class Verifier:
     ) -> None:
         self.parser = parser or PerceptionParser()
         self.graph = graph
-        # M41: ожидаемый язык ответа. У каждого пользователя свой.
-        self.language = language or DEFAULT_LANGUAGE
+        # M41/M49: ожидаемый язык ответа. У каждого пользователя свой.
+        self.language = coerce_language(language)
         self.rules_path = Path(rules_path or DEFAULT_SAFETY_RULES_PATH)
         self.safety_patterns = self._load_safety_rules(self.rules_path)
 

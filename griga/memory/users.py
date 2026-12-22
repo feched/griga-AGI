@@ -13,7 +13,11 @@ from dataclasses import dataclass
 from griga.graph.edge import Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
-from griga.speech.language import DEFAULT_LANGUAGE
+from griga.speech.language import (
+    DEFAULT_LANGUAGE,
+    coerce_language,
+    normalize_language,
+)
 from griga.storage.postgres import PostgresStorage
 
 
@@ -42,7 +46,7 @@ def _as_user(row: dict) -> User:
         id=row["id"],
         name=row["name"],
         metadata=metadata,
-        language=str(metadata.get("language") or DEFAULT_LANGUAGE),
+        language=coerce_language(metadata.get("language")),
     )
 
 
@@ -75,8 +79,12 @@ class UserDirectory:
                 return user
         return None
 
-    def ensure(self, name: str) -> User:
-        """Возвращает пользователя, создавая его при первом обращении."""
+    def ensure(self, name: str, *, language: str | None = None) -> User:
+        """Возвращает пользователя, создавая его при первом обращении.
+
+        ``language`` задаёт язык только при создании профиля; у
+        существующего пользователя язык меняется через ``set_language``.
+        """
         clean = name.strip()
         if not clean:
             raise ValueError("User name must be non-empty")
@@ -86,14 +94,37 @@ class UserDirectory:
             self._repair_user_node(existing)
             return existing
 
+        chosen_language = coerce_language(language)
         user = User(
             id=uuid.uuid4(),
             name=clean,
-            metadata={"role": "owner", "language": DEFAULT_LANGUAGE},
+            metadata={"role": "owner", "language": chosen_language},
+            language=chosen_language,
         )
         self.storage.save_user(user.id, user.name, user.metadata)
         self._ensure_user_node(user)
         return user
+
+    def set_language(self, user_or_name: User | str, language: str) -> User:
+        """M49: меняет язык профиля и сохраняет его в ``metadata``."""
+        if not isinstance(language, str) or not language.strip():
+            raise ValueError("Укажи язык: ru, en или zh")
+        code = normalize_language(language)
+        if isinstance(user_or_name, User):
+            user = user_or_name
+        else:
+            user = self.find(str(user_or_name))
+            if user is None:
+                raise ValueError(f"Пользователь не найден: {user_or_name}")
+        metadata = dict(user.metadata)
+        metadata["language"] = code
+        self.storage.save_user(user.id, user.name, metadata)
+        return User(
+            id=user.id,
+            name=user.name,
+            metadata=metadata,
+            language=code,
+        )
 
     def _repair_user_node(self, user: User) -> None:
         """Чинит старое имя и убирает дубли USER-узлов (M12 фаза 5, M13)."""

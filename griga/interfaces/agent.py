@@ -32,6 +32,7 @@ HELP_LINES = (
     ("/graph", "открыть живой D3-визуализатор (не блокирует чат)"),
     ("/export [путь]", "сохранить снимок графа в JSON"),
     ("/user <имя>", "переключиться на личный подграф пользователя"),
+    ("/language [код]", "показать или сменить язык профиля (ru, en, zh)"),
     ("/verbose on|off", "показывать трассировку ответа"),
     ("/clear", "очистить экран"),
     ("/quit", "выйти"),
@@ -59,10 +60,13 @@ def format_banner(
     edge_count: int,
     *,
     version: str = __version__,
+    language: str | None = None,
 ) -> str:
     title = f"Гриша v{version}"
     subtitle = "граф знаний · активация · конструкции"
     stats = f"пользователь: {user_name} · узлов: {node_count} · рёбер: {edge_count}"
+    if language:
+        stats += f" · язык: {language}"
     width = max(len(title), len(subtitle), len(stats)) + 2
     line = "─" * width
     return "\n".join(
@@ -87,6 +91,7 @@ def format_status(
     learning: bool,
     conflicts: int = 0,
     anomalies: int = 0,
+    language: str | None = None,
 ) -> str:
     lines = [
         f"пользователь:      {user_name}",
@@ -96,6 +101,8 @@ def format_status(
         f"обучение:          {'вкл' if learning else 'выкл'}",
         f"конфликты / аномалии: {conflicts} / {anomalies}",
     ]
+    if language:
+        lines.insert(1, f"язык:              {language}")
     return "\n".join(lines)
 
 
@@ -231,6 +238,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--user", default=None, help="имя пользователя")
     parser.add_argument(
+        "--language",
+        default=None,
+        metavar="ru|en|zh",
+        help="язык профиля (обновляет профиль пользователя)",
+    )
+    parser.add_argument(
         "--no-learning",
         action="store_true",
         help="отключить Хебба и забывание в этой сессии",
@@ -269,7 +282,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     with storage:
-        user = UserDirectory(storage).ensure(_resolve_user_name(args.user))
+        directory = UserDirectory(storage)
+        user = directory.ensure(_resolve_user_name(args.user))
+        if args.language:
+            try:
+                user = directory.set_language(user, args.language)
+            except ValueError as exc:
+                print(f"Не удалось сменить язык: {exc}")
+                return 2
         graph = KnowledgeGraph(storage, owner_id=user.id)
         cfg = load_config()
         use_llm = (
@@ -292,7 +312,14 @@ def main(argv: list[str] | None = None) -> int:
         anomalies = 0
         last_intent: str | None = None
 
-        print(format_banner(user.name, graph.node_count, graph.edge_count))
+        print(
+            format_banner(
+                user.name,
+                graph.node_count,
+                graph.edge_count,
+                language=user.language,
+            )
+        )
         if dialogue.logger is not None:
             print(f"Трассировка: {dialogue.logger.filepath}")
         while True:
@@ -335,6 +362,7 @@ def main(argv: list[str] | None = None) -> int:
                         learning=dialogue.learning_enabled,
                         conflicts=conflicts,
                         anomalies=anomalies,
+                        language=user.language,
                     )
                 )
                 continue
@@ -357,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not command.argument:
                     print("Укажи имя: /user Алиса")
                     continue
-                user = UserDirectory(storage).ensure(command.argument)
+                user = directory.ensure(command.argument)
                 graph = KnowledgeGraph(storage, owner_id=user.id)
                 dialogue = Dialogue(
                     graph,
@@ -377,6 +405,22 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if dialogue.logger is not None:
                     print(f"Трассировка: {dialogue.logger.filepath}")
+                continue
+            if name == "/language":
+                if not command.argument:
+                    print(
+                        f"Язык пользователя {user.name}: {user.language}"
+                    )
+                    continue
+                try:
+                    user = directory.set_language(user, command.argument)
+                except ValueError as exc:
+                    print(f"Не удалось сменить язык: {exc}")
+                    continue
+                dialogue.language = user.language
+                print(
+                    f"Язык пользователя {user.name}: {user.language}"
+                )
                 continue
             if name == "/verbose":
                 value = command.argument.casefold()

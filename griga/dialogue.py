@@ -67,6 +67,8 @@ from griga.speech.intents import (
 )
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
+    coerce_language,
+    detect_language,
     language_name,
 )
 from griga.speech.stylist import LLMStylist
@@ -259,9 +261,9 @@ class Dialogue:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
-        # M41: язык сессии. Пользователь может говорить на другом языке;
+        # M41/M49: язык сессии. Пользователь может говорить на другом языке;
         # Верификатор и промпт стилиста читают именно это значение.
-        self.language = language or DEFAULT_LANGUAGE
+        self._language = coerce_language(language)
         self._ensure_self_node()
         # M48 (ADR-048): азбука — доверенные факты о типах и служебных
         # словах. Загрузчик идемпотентен и не трогает факты пользователя.
@@ -702,6 +704,17 @@ class Dialogue:
                 "nodes_activated": len(memory.items),
             },
         )
+
+    @property
+    def language(self) -> str:
+        return self._language
+
+    @language.setter
+    def language(self, value: str) -> None:
+        """M49: смена языка сессии сразу обновляет и Верификатор."""
+        self._language = coerce_language(value)
+        if getattr(self, "verifier", None) is not None:
+            self.verifier.language = self._language
 
     def _trace(self, step: str, data: object) -> None:
         if self.logger is not None:
@@ -1274,6 +1287,14 @@ class Dialogue:
             winner, reason = "symbolic", "not_allowed"
         elif not llm_text:
             winner, reason = "symbolic", "empty_llm"
+        elif (
+            self.language != "ru"
+            and detect_language(symbolic_text) not in (self.language, "unknown")
+            and detect_language(llm_text) in (self.language, "unknown")
+        ):
+            # M49: symbolic-шаблоны пока русскоязычные; если сессия на
+            # другом языке, разрешённый LLM-ответ на её языке важнее.
+            winner, reason = "llm", "language"
         elif intent_value in SYMBOLIC_FIRST:
             winner, reason = "symbolic", "symbolic_first"
         elif (

@@ -13,12 +13,29 @@ from __future__ import annotations
 import re
 
 DEFAULT_LANGUAGE = "ru"
+SUPPORTED_LANGUAGES = ("ru", "en", "zh")
 
 # Названия для промпта стилиста: «Отвечай на русском языке».
 _LANGUAGE_NAMES = {
     "ru": "русском",
     "en": "английском",
     "zh": "китайском",
+}
+
+_LANGUAGE_ALIASES = {
+    "russian": "ru",
+    "русский": "ru",
+    "рус": "ru",
+    "ru-ru": "ru",
+    "english": "en",
+    "английский": "en",
+    "en-us": "en",
+    "en-gb": "en",
+    "chinese": "zh",
+    "китайский": "zh",
+    "zh-cn": "zh",
+    "zh-hans": "zh",
+    "zh-hant": "zh",
 }
 
 _CJK_RE = re.compile(
@@ -48,6 +65,43 @@ def detect_language(text: str) -> str:
     if _LATIN_RE.search(text):
         return "en"
     return "unknown"
+
+
+def normalize_language(value: str | None) -> str:
+    """Приводит код языка профиля к ``ru`` / ``en`` / ``zh``.
+
+    Понимает регистр, BCP-47-подобные формы (``en-US``, ``zh_CN``) и
+    человеческие названия (``English``, ``китайский``). Пустое значение
+    означает язык по умолчанию; неподдерживаемый код — ``ValueError``.
+    """
+    raw = (value or "").strip().casefold().replace("_", "-")
+    if not raw:
+        return DEFAULT_LANGUAGE
+    if raw in SUPPORTED_LANGUAGES:
+        return raw
+    if raw in _LANGUAGE_ALIASES:
+        return _LANGUAGE_ALIASES[raw]
+    base = raw.split("-", 1)[0]
+    if base in SUPPORTED_LANGUAGES:
+        return base
+    supported = ", ".join(SUPPORTED_LANGUAGES)
+    raise ValueError(
+        f"Язык {value!r} не поддерживается; доступны: {supported}"
+    )
+
+
+def coerce_language(
+    value: str | None, *, default: str = DEFAULT_LANGUAGE
+) -> str:
+    """Мягкий вариант ``normalize_language`` для чтения старых профилей.
+
+    Нужен, чтобы подпорченное или устаревшее значение в метаданных не
+    роняло диалог: оно откатывается к языку по умолчанию.
+    """
+    try:
+        return normalize_language(value)
+    except ValueError:
+        return default
 
 
 def language_name(code: str) -> str:
