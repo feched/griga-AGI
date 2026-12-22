@@ -1,6 +1,6 @@
 # ADR-041: Язык — параметр сессии, а не свойство системы
 
-**Статус:** accepted
+**Статус:** accepted, реализовано в M41 + M49 (v0.8.0)
 **Дата:** 11.12.2026
 **Связанные доки:** ROADMAP.md, ARCHITECTURE.md, ADR-015
 
@@ -50,3 +50,29 @@
   и тесты не меняются.
 - Качество ответа на новом языке зависит от модели и промпта; M41
   гарантирует только корректную маршрутизацию и языковую сверку.
+
+**Реализовано в M49 (v0.8.0):**
+
+- `speech/language.py`: `SUPPORTED_LANGUAGES = ("ru", "en", "zh")`,
+  `normalize_language` (регистр, BCP-47-подобные `en-US`/`zh_CN`,
+  названия вроде `English`/`китайский`) и мягкий `coerce_language` для
+  чтения старых профилей.
+- `memory/users.py`: `UserDirectory.ensure(..., language=...)` и
+  `set_language(user_or_name, code)` сохраняют язык в
+  `metadata["language"]`, не теряя остальные поля профиля; `_as_user`
+  нормализует язык и откатывается к `ru` при повреждённом значении.
+- `interfaces/cli.py`: команда `griga language ru|en|zh --user <имя>` и
+  флаг `--language` у `chat` (обновляет профиль перед сессией), язык
+  показывается в `griga users`; неверный код завершается с кодом 2.
+- `interfaces/agent.py`: флаг `--language`, команда `/language [код]`,
+  язык в баннере и `/status`; `/language` сразу переключает
+  `Dialogue.language` без перезапуска.
+- `Dialogue.language` — свойство: смена языка обновляет
+  `Verifier.language`; `Dialogue`/`Verifier` нормализуют код.
+- `dialogue.py` (арбитр M47.5): в не-русской сессии разрешённый
+  LLM-ответ на языке сессии побеждает русскоязычный symbolic с
+  `ARBITER.reason="language"` (даже для `SYMBOLIC_FIRST`); поведение
+  русских сессий не меняется.
+- Тесты: `tests/test_m49_language_profile.py` (25). Ограничение:
+  UDPipe-модель, парсер и символические шаблоны остаются
+  русскоязычными — `DEBT-328` partial.
