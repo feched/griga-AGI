@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import sys
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -263,8 +264,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _new_dialogue(
+    graph,
+    cfg,
+    user,
+    *,
+    learning: bool,
+    use_llm_stylist: bool | None,
+):
+    """M47.3: каждая сессия agent CLI получает явный ``session_id``.
+
+    Без него ``KnowledgeGraph`` остаётся в legacy-режиме без фильтрации
+    session-рёбер, и asserted-идентичность («я саша») протекает в
+    следующую сессию или после ``/user``.
+    """
     from griga.dialogue import Dialogue
+
+    return Dialogue(
+        graph,
+        cfg,
+        owner_id=user.id,
+        session_id=uuid.uuid4().hex,
+        learning=learning,
+        use_llm_stylist=use_llm_stylist,
+        trace=True,
+        language=user.language,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
     from griga.memory import UserDirectory
@@ -297,14 +325,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.llm_stylist is None
             else args.llm_stylist == "on"
         )
-        dialogue = Dialogue(
+        dialogue = _new_dialogue(
             graph,
             cfg,
-            owner_id=user.id,
+            user,
             learning=not args.no_learning,
             use_llm_stylist=use_llm,
-            trace=True,
-            language=user.language,
         )
 
         verbose = True
@@ -387,14 +413,12 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 user = directory.ensure(command.argument)
                 graph = KnowledgeGraph(storage, owner_id=user.id)
-                dialogue = Dialogue(
+                dialogue = _new_dialogue(
                     graph,
                     cfg,
-                    owner_id=user.id,
+                    user,
                     learning=not args.no_learning,
                     use_llm_stylist=use_llm,
-                    trace=True,
-                    language=user.language,
                 )
                 conflicts = 0
                 anomalies = 0

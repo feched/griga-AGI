@@ -102,7 +102,7 @@
   активные рёбра, имя важнее профессии; служебная и модально-оценочная
   лексика не блокируется; имена в эвристическом парсере —
   `related_to`/`имя`, не `works_as`. 54 теста в `tests/test_m47_2_*.py`.
-- **M47.3 — Изоляция сессий (v0.6.1):** `session_id`, scope
+- **M47.3 — Изоляция сессий (v0.7.0):** `session_id`, scope
   `global`/`user`/`session`; `asserted`-идентичность сессионная,
   `confirmed` — пользовательская (DEBT-309).
 - **M47.4 — Гранулярность Верификатора (v0.7.1):** claim-level,
@@ -178,7 +178,9 @@ confirmed-идентичность — `user`, мировые и остальн�
 всем сессиям владельца. Подтверждение из другой сессии повышает scope и
 пишет `confirmed_session_id`; audit-события получают `session_id`
 (миграция `graph_events.session_id`). DEBT-309 и DEBT-310 закрыты.
-14 тестов в `tests/test_m47_3_session.py`.
+15 тестов в `tests/test_m47_3_session.py`; в v0.8.x добавлен явный
+`session_id` для `agent` CLI (раньше его не было, и asserted-имя могло
+протекать между запусками `agent`).
 
 **v0.7.1 — M47.4 + M47.5: claim-level Верификатор и арбитр (сделано):**
 `ClaimVerdict` и поля `VerificationResult.claims`, `text`,

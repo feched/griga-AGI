@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Исправлено
+
+- **M47.3, пропуск в `agent` CLI:** `griga/interfaces/agent.py` создаёт
+  `Dialogue` через `_new_dialogue` с явным `session_id=uuid4().hex` (как
+  `chat` в CLI), поэтому asserted-идентичность («я саша») не протекает
+  между запусками `agent` и после `/user`. Регрессия —
+  `test_agent_cli_dialogues_are_isolated_sessions` в
+  `tests/test_m47_3_session.py`.
+
 ### Документация
 
 - `docs/ROADMAP.md`: явно зафиксированы вехи — M49 «языки» закрыта в
