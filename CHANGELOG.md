@@ -5,6 +5,68 @@
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-23
+
+### Добавлено
+
+- **M50 — контекст и остаточная активация (ADR-050):**
+  - **M50.1:** `ActivationConfig` и `config.toml` получили
+    `lingering_decay = 0.5`, `lingering_threshold = 0.02`,
+    `lingering_max_depth = 8` (валидация диапазонов в `load_config`).
+    `Spreader.step(...)` считает один ход с остаточной активацией:
+    `prior_state` затухает, свежие узлы реплики добавляются с `clamp`
+    и только они запускают волну, узлы ниже порога вытесняются;
+    состояние и память доступны как `last_activation`/`last_memory`.
+    `Dialogue.activation_state` хранит состояние между ходами.
+  - **M50.2:** взвешенная волна по `edge.weight` с порогом
+    (`lingering_threshold`) и предохранителем
+    `lingering_max_depth`; `RelationType.INCLUDES` («включает») и
+    `RelationType.EXCLUDES` («исключает»); секция `context` в
+    `data/azbuka.json` (ЕГЭ включает профильную математику и базу,
+    исключает высшую; всего фактов азбуки 100, 3 контекстных ребра с
+    метаданными `azbuka`/`label`/`context_relation`). `Spreader`
+    пропускает из азбуки только `INCLUDES`, `EXCLUDES` не
+    распространяется никогда. Парсер строит типизированные факты
+    контекстных глаголов без лишних `has_property`; конструкции
+    `ack_includes`/`ack_excludes`.
+  - **M50.3:** `TurnSnapshot` и `Dialogue.session_history` (снимки
+    каждого содержательного хода, включая ingest: активные узлы top-k,
+    активация, символический и финальный ответы). «Все те же» /
+    «Всё те же» / «Те же» (`restore_context`) возвращают последний
+    не-restore снимок: ответ, активные узлы и активацию, без вызова
+    стилиста; `_restore_activation` клампит уровни и даёт fallback для
+    активных узлов без уровня.
+  - **M50.4:** персональный подграф активного события/действия:
+    `ANSWER_PERSONAL_SUBGRAPH` / `answer_personal_subgraph` для
+    «Кто?» / «Какие?» / «Кто такие?» / «Кто сдает ЕГЭ?»;
+    `personal_subgraph_targets` и `is_human_node` учитывают активные
+    видимые рёбра области `user`/`session`/`shared`, пропускают
+    азбуку, self-model, отрицания и общие типы («человек», «люди»,
+    «пользователь», «Гриша»); сортировка по вкладу и top-5.
+    `SCOPE_SHARED = "shared"` — заготовка (`DEBT-331`); `Spreader` и
+    подграф фильтруют `scope=user` по `user_id`/`owner_id` и
+    `scope=session` по `session_id`. `topic_node` не подставляет
+    отсутствующий явный концепт, поэтому уточнение события M25 после
+    остаточной памяти сохранено.
+  - **M50.5:** хук `Spreader.on_activate(node, context)` (no-op по
+    умолчанию); в контексте `node_id`, `turn_index`, `activation`,
+    `source` (`fresh`/`lingering`/`spread`), `user_id`, `session_id`,
+    пользовательские поля; хук не меняет активацию.
+  - Тесты: 7 файлов `tests/test_m50_activation.py`,
+    `tests/test_m50_weighted_spread.py`,
+    `tests/test_m50_context_edges.py`, `tests/test_m50_history.py`,
+    `tests/test_m50_personal_subgraph.py`,
+    `tests/test_m50_shared_scope.py`, `tests/test_m50_dialog_regression.py`
+    (90 тестов).
+  - Ограничение: полная логика общего доступа и выводы/транзитивность
+    вынесены в M51 «выводы» (`DEBT-331`); associative memory/Hebb/
+    co-occurrence/контекстные подузлы в M50 не входят.
+- Гейты v0.9.0: `pytest` — 975 passed, 0 failed, 0 skipped;
+  `pytest -k "hallucination"` — 13 passed; `run_eval` — 20/20;
+  `run_multi_turn` — 64/64 (инварианты графа 2/2); replay 2026-12-19 —
+  без новых регрессий и BAD-строк, прежний LLM-блок один (ход 15,
+  `DEBT-330`).
+
 ### Исправлено
 
 - **M47.3, пропуск в `agent` CLI:** `griga/interfaces/agent.py` создаёт
@@ -16,13 +78,14 @@
 
 ### Документация
 
-- `docs/ROADMAP.md`: явно зафиксированы вехи — M49 «языки» закрыта в
-  v0.8.0, M50 «ассоциативная память» запланирована следующей (planned,
-  scope TBD); старые разделы M42–M44 помечены как ранее реализованные,
-  чтобы не путать номера версий.
-- `docs/DEBT.md`: `DEBT-328` уточнён до практического поведения `en`/`zh`
-  (факты не извлекаются, symbolic без LLM русскоязычный); добавлен
-  `DEBT-330` о неполном графе в replay 2026-12-19 на ходе 15.
+- `docs/adr/0050-context-and-lingering-activation.md` — ADR-050 принят
+  (accepted); обновлены `docs/adr/README.md`, `docs/Home.md`.
+- `docs/ROADMAP.md`: M50 «контекст и остаточная активация» закрыта в
+  v0.9.0; M51 «выводы» запланирована следующей; убрана прежняя
+  формулировка M50 «ассоциативная память».
+- `docs/DEBT.md`: ревизия v0.9.0, заведён `DEBT-331` (`scope=shared` —
+  заготовка, полный общий доступ в M51); `DEBT-330` остаётся open.
+- `README.md`: версия v0.9.0, описание M50 и 975 тестов.
 
 ## [0.8.0] — 2026-12-22
 

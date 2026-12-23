@@ -4,7 +4,7 @@
 копируется: и человек, и агент редактируют одни и те же Markdown-файлы в
 репозитории. Obsidian только показывает их с графом ссылок.
 
-> Статус проекта: **v0.8.0** (22.12.2026).
+> Статус проекта: **v0.9.0** (23.12.2026).
 
 ## С чего начать
 
@@ -13,7 +13,7 @@
 - [[GLOSSARY]] — термины.
 - [[USAGE]] — подробное руководство по запуску и демо.
 - [[DEBT]] — все нерешённые архитектурные вопросы и инженерные долги.
-- [[ROADMAP]] — план релизов и место мультиязычности (M41/M49, v0.8.0).
+- [[ROADMAP]] — план релизов: M49 «языки» (v0.8.0), M50 «контекст и остаточная активация» (v0.9.0), M51 «выводы» (planned).
 - [[adr/README|Индекс ADR]] — журнал решений.
 
 ## Карта решений
@@ -36,6 +36,10 @@
 | [[adr/0043-smart-verifier\|ADR-043 Умный Верификатор]] | accepted |
 | [[adr/0044-language-aware-verifier\|ADR-044 Верификатор понимает язык]] | accepted |
 | [[adr/0045-honest-dialogue\|ADR-045 Честный диалог]] | accepted |
+| [[adr/0046-source-aware-perception\|ADR-046 Source-aware perception]] | accepted |
+| [[adr/0047-belief-state-and-verifier-granularity\|ADR-047 Belief-state и Верификатор]] | accepted |
+| [[adr/0048-azbuka\|ADR-048 Азбука]] | accepted |
+| [[adr/0050-context-and-lingering-activation\|ADR-050 Контекст и остаточная активация]] | accepted |
 | ADR-011 Лицензия | TBD → [[DEBT#A. Архитектурные решения (ADR)\|DEBT-001]] |
 | ADR-012 Один агент с ролями | TBD → DEBT-002 |
 | ADR-013 Причинность | TBD → DEBT-003 |
