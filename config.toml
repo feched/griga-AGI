@@ -11,6 +11,10 @@ max_depth = 3
 clamp = 1.0
 # Деление передачи на max(2, log(1 + степень узла)).
 fan_effect = true
+# M50 (ADR-050): остаточная активация между ходами.
+lingering_decay = 0.5
+lingering_threshold = 0.02
+lingering_max_depth = 8
 
 [learning]
 # ADR-003: delta_w = eta * A_A * A_B; только для существующих рёбер.

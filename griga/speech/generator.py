@@ -296,6 +296,12 @@ class Generator:
         if decision.intent is Intent.ANSWER_AGE:
             return self._age_candidates(decision)
 
+        if decision.intent is Intent.ANSWER_PERSONAL_SUBGRAPH:
+            return self._personal_subgraph_candidates(decision)
+
+        if decision.intent is Intent.RESTORE_CONTEXT:
+            return self._simple_candidates(Intent.RESTORE_CONTEXT)
+
         if decision.intent is Intent.CLARIFY_EVENT:
             return self._clarify_event_candidates(decision)
 
@@ -667,6 +673,42 @@ class Generator:
                 Intent.ANSWER_COUNT, values=values
             )
             if candidate.construction.id == construction_id
+        ]
+
+    def _personal_subgraph_candidates(
+        self,
+        decision: IntentDecision,
+    ) -> list[_Candidate]:
+        """M50.4: люди активного события/действия из личного подграфа."""
+        targets = list(decision.subgraph_targets)
+        if not targets and decision.topic is not None:
+            targets = [decision.topic]
+        if not targets:
+            return []
+        names = [self._instance_name(node) for node in targets[:5]]
+        text = (
+            names[0]
+            if len(names) == 1
+            else ", ".join(names[:-1]) + " и " + names[-1]
+        )
+        values = {
+            "X": SlotValue(
+                lemma=text,
+                node_type=NodeType.CONCEPT,
+                node_id=targets[0].id,
+                text=text,
+            )
+        }
+        return [
+            _Candidate(
+                construction=construction,
+                values=values,
+                confidence=1.0,
+            )
+            for construction in by_intent(
+                self.constructions, Intent.ANSWER_PERSONAL_SUBGRAPH
+            )
+            if construction.slot_names.issubset(values)
         ]
 
     def _age_candidates(

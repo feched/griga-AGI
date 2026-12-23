@@ -25,6 +25,10 @@ class ActivationConfig:
     max_depth: int = 3
     clamp: float = 1.0
     fan_effect: bool = True
+    # M50 (ADR-050): затухание и порог остаточной активации между ходами.
+    lingering_decay: float = 0.5
+    lingering_threshold: float = 0.02
+    lingering_max_depth: int = 8
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,15 @@ def load_config(path: str | Path | None = None) -> Config:
             max_depth=_integer(activation, "max_depth", 3),
             clamp=_number(activation, "clamp", 1.0),
             fan_effect=bool(activation.get("fan_effect", True)),
+            lingering_decay=_number(
+                activation, "lingering_decay", 0.5
+            ),
+            lingering_threshold=_number(
+                activation, "lingering_threshold", 0.02
+            ),
+            lingering_max_depth=_integer(
+                activation, "lingering_max_depth", 8
+            ),
         ),
         learning=LearningConfig(
             eta=_number(learning, "eta", 0.05),
@@ -209,6 +222,14 @@ def _validate(cfg: Config) -> None:
         raise ValueError("activation.threshold must be > 0")
     if cfg.activation.max_depth < 1:
         raise ValueError("activation.max_depth must be >= 1")
+    if not 0.0 < cfg.activation.lingering_decay <= 1.0:
+        raise ValueError(
+            "activation.lingering_decay must be in (0, 1]"
+        )
+    if cfg.activation.lingering_threshold <= 0.0:
+        raise ValueError("activation.lingering_threshold must be > 0")
+    if cfg.activation.lingering_max_depth < 1:
+        raise ValueError("activation.lingering_max_depth must be >= 1")
     if cfg.learning.eta <= 0.0:
         raise ValueError("learning.eta must be > 0")
     if not 0.0 <= cfg.learning.min_weight < cfg.learning.max_weight:

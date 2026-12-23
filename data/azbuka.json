@@ -100,6 +100,11 @@
     {"word": "ООО", "class": "сокращение", "case_sensitive": true},
     {"word": "ИП", "class": "сокращение", "case_sensitive": true}
   ],
+  "context": [
+    {"subject": "ЕГЭ", "subject_type": "property", "relation": "includes", "object": "профильный математика"},
+    {"subject": "ЕГЭ", "subject_type": "property", "relation": "includes", "object": "база"},
+    {"subject": "ЕГЭ", "subject_type": "property", "relation": "excludes", "object": "высокий математика"}
+  ],
   "meta_lexicon": [
     "известно",
     "кажется",

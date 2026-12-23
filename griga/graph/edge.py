@@ -22,6 +22,8 @@ STATUS_STRANGE = "strange"
 SCOPE_GLOBAL = "global"
 SCOPE_USER = "user"
 SCOPE_SESSION = "session"
+# M50 (ADR-050): общий слой, видимый всем пользователям и сессиям.
+SCOPE_SHARED = "shared"
 
 ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
 INACTIVE_STATUSES = frozenset(

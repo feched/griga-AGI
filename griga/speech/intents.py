@@ -18,6 +18,12 @@ import uuid
 from dataclasses import dataclass
 from enum import Enum
 
+from griga.graph.azbuka import azbuka_ancestors
+from griga.graph.edge import (
+    SCOPE_SESSION,
+    SCOPE_SHARED,
+    SCOPE_USER,
+)
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
@@ -72,6 +78,13 @@ _META_QUESTION_WORDS = frozenset({"зачем", "почему", "как"})
 _META_QUESTION_PRONOUNS = frozenset({"ты", "тебя", "тебе", "тобой"})
 _META_SPEECH_PREFIXES = ("говор", "называ")
 _WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+")
+# M50: «Все те же», «Всё те же», «Те же» — восстановление контекста.
+_RESTORE_RE = re.compile(
+    r"^\s*(?:а\s+|ну\s+|и\s+)?(?:вс[её]\s+)?те\s+же"
+    r"(?:\s+самые)?\s*[.!?…]*\s*$",
+    re.IGNORECASE,
+)
+_HUMAN_LEMMA = "человек"
 # «Расскажи о себе» / «о себе рассказать» — самопрезентация (M25/M43).
 _SELF_DISCLOSURE_RE = re.compile(
     r"(?:\bрасскажи(?:те)?\s+(?:мне\s+)?(?:о|про)\s+себ[ея]\b"
@@ -265,6 +278,10 @@ class Intent(str, Enum):
     ANSWER_OCCUPATION = "answer_occupation"
     # M48: «Сколько мне лет?» — возраст из факта «пользователь — возраст — 21».
     ANSWER_AGE = "answer_age"
+    # M50 (ADR-050): персональный подграф активного события/действия и
+    # восстановление предыдущих активных узлов/ответа («все те же»).
+    ANSWER_PERSONAL_SUBGRAPH = "answer_personal_subgraph"
+    RESTORE_CONTEXT = "restore_context"
 
 
 @dataclass(frozen=True)
@@ -304,6 +321,8 @@ class IntentDecision:
     belief_status: str | None = None
     # M48: найденный возраст пользователя для «Сколько мне лет?».
     age_value: str | None = None
+    # M50: человеческие узлы персонального подграфа (ADR-050).
+    subgraph_targets: tuple[Node, ...] = ()
 
 
 def question_statements(result: ParseResult):
@@ -389,7 +408,11 @@ def topic_node(
             if node is not None:
                 return node
 
-    if definition and topical_concepts(result):
+    # Если в реплике назван явный концепт, но его нет в графе, нельзя
+    # подменять тему случайно активным концептом из прошлой памяти:
+    # «Какая пара?» после «Я пошел в колледж» должно уточнять событие,
+    # а не отвечать про колледж (M25 + M50.1).
+    if topical_concepts(result):
         return None
 
     for item in memory:
@@ -417,6 +440,199 @@ def visible_edges(
         for edge in edges
         if edge.owner_id is None or edge.owner_id == owner_id
     ]
+
+
+def is_restore_request(text: str) -> bool:
+    """M50: «Все те же» / «Всё те же» / «Те же»."""
+    return bool(_RESTORE_RE.match(text or ""))
+
+
+def _subgraph_edge_visible(
+    edge,
+    graph: KnowledgeGraph,
+    owner_id: uuid.UUID | None,
+) -> bool:
+    """M50.4: ребро персонального подграфа в области user/session."""
+    if not edge.is_active or edge.is_negated:
+        return False
+    metadata = edge.metadata or {}
+    if metadata.get("seed") == "self_model":
+        return False
+    scope = metadata.get("scope")
+    if scope == SCOPE_SHARED:
+        return True
+    if scope == SCOPE_USER:
+        effective_user = (
+            owner_id if owner_id is not None else getattr(graph, "owner_id", None)
+        )
+        if effective_user is None:
+            return True
+        meta_user = metadata.get("user_id") or metadata.get("owner_id")
+        if edge.owner_id == effective_user:
+            return True
+        return meta_user is not None and str(meta_user) == str(effective_user)
+    if scope == SCOPE_SESSION:
+        session_id = getattr(graph, "session_id", None)
+        if session_id is None:
+            return True
+        return metadata.get("session_id") in (None, session_id)
+    return True
+
+
+def is_human_node(
+    graph: KnowledgeGraph,
+    node: Node,
+    owner_id: uuid.UUID | None = None,
+) -> bool:
+    """M50.4: является ли концепт человеком (по азбуке или ``is_a``)."""
+    if node.node_type is not NodeType.CONCEPT:
+        return False
+    if normalize_word(node.name) == _HUMAN_LEMMA:
+        return True
+    if _HUMAN_LEMMA in {
+        normalize_word(item) for item in azbuka_ancestors(graph, node.name)
+    }:
+        return True
+
+    # Пользовательское «студент — это человек» тоже учитывается.
+    queue: list[tuple[Node, int]] = [(node, 0)]
+    seen: set[uuid.UUID] = {node.id}
+    while queue:
+        current, depth = queue.pop(0)
+        if depth >= 4:
+            continue
+        for edge in graph.get_out_edges(current.id):
+            if edge.relation_type is not RelationType.IS_A:
+                continue
+            if not _subgraph_edge_visible(edge, graph, owner_id):
+                continue
+            target = graph.nodes.get(edge.target_id)
+            if target is None:
+                continue
+            if normalize_word(target.name) == _HUMAN_LEMMA:
+                return True
+            if target.id not in seen and target.node_type is NodeType.CONCEPT:
+                seen.add(target.id)
+                queue.append((target, depth + 1))
+    return False
+
+
+def is_personal_subgraph_query(
+    result: ParseResult,
+    graph: KnowledgeGraph,
+    memory: WorkingMemory,
+    owner_id: uuid.UUID | None = None,
+) -> bool:
+    """M50.4: «кто/какие/кто такие» о людях активного события/действия."""
+    if not result.markers.is_question:
+        return False
+    if result.markers.definition:
+        return False
+    question_word = result.markers.question_word
+    if question_word not in {
+        "кто",
+        "какой",
+        "какая",
+        "какое",
+        "какие",
+    }:
+        return False
+    text = normalize_word(result.text)
+    if ability_kind(result) is not None:
+        return False
+    # «Кто ты?» / «Что ты умеешь?» — вопрос о самом Грише, не подграф.
+    if any(word in {"ты", "вы", "тебя", "тебе"} for word in _WORD_RE.findall(text)):
+        return False
+    # Явный человеческий концепт («Кто такие студенты?») — это вопрос
+    # определения/типа, а не перечисление активных людей.
+    for mention in topical_concepts(result):
+        node = graph.find_visible_node(
+            mention.lemma, mention.node_type, owner_id
+        )
+        if node is not None and is_human_node(graph, node, owner_id):
+            return False
+    if not personal_subgraph_targets(graph, memory, owner_id):
+        return False
+    if question_word == "кто":
+        return True
+    # «Какие?» без явной темы — перечисление людей из активного события.
+    return not topical_concepts(result)
+
+
+def personal_subgraph_targets(
+    graph: KnowledgeGraph,
+    memory: WorkingMemory,
+    owner_id: uuid.UUID | None = None,
+) -> list[Node]:
+    """M50.4: люди, связанные с активными узлами события/действия.
+
+    Учитываются только активные узлы рабочей памяти, видимые рёбра и
+    человеческие концепты (по азбуке: ``студент is_a человек``).
+    Пользователь/Гриша и общий тип «человек» кандидатами не являются.
+    """
+    generic = {"человек", "люди", "пользователь", "гриша"}
+    active: dict[uuid.UUID, Node] = {}
+    levels: dict[uuid.UUID, float] = {}
+    for item in memory:
+        node = item.node
+        if item.activation <= 0.0:
+            continue
+        active[node.id] = node
+        levels[node.id] = float(item.activation)
+
+    human_cache: dict[uuid.UUID, bool] = {}
+
+    def human(node: Node) -> bool:
+        if node.id not in human_cache:
+            human_cache[node.id] = (
+                node.node_type is NodeType.CONCEPT
+                and normalize_word(node.name) not in generic
+                and is_human_node(graph, node, owner_id)
+            )
+        return human_cache[node.id]
+
+    scores: dict[uuid.UUID, float] = {}
+    nodes: dict[uuid.UUID, Node] = {}
+    for node_id, node in active.items():
+        if human(node):
+            scores[node_id] = max(scores.get(node_id, 0.0), levels[node_id])
+            nodes[node_id] = node
+
+    for anchor_id, anchor in active.items():
+        base = levels[anchor_id]
+        incident = list(graph.get_out_edges(anchor_id)) + list(
+            graph.get_in_edges(anchor_id)
+        )
+        for edge in incident:
+            metadata = edge.metadata or {}
+            if metadata.get("azbuka"):
+                continue
+            if not _subgraph_edge_visible(edge, graph, owner_id):
+                continue
+            other_id = (
+                edge.target_id
+                if edge.source_id == anchor_id
+                else edge.source_id
+            )
+            if other_id == anchor_id:
+                continue
+            other = graph.nodes.get(other_id)
+            if other is None or not human(other):
+                continue
+            score = base + float(edge.weight) + levels.get(other_id, 0.0)
+            if score > scores.get(other_id, -1.0):
+                scores[other_id] = score
+                nodes[other_id] = other
+
+    ordered = sorted(
+        nodes.values(),
+        key=lambda node: (
+            -scores.get(node.id, 0.0),
+            node.name.casefold(),
+            str(node.id),
+        ),
+    )
+    return ordered[:5]
 
 
 def open_question_edges(
@@ -1555,6 +1771,10 @@ def choose_intent(
     owner_id: uuid.UUID | None = None,
 ) -> IntentDecision:
     markers = result.markers
+    if is_restore_request(result.text):
+        return IntentDecision(
+            Intent.RESTORE_CONTEXT, reason="restore previous context"
+        )
     definition = markers.definition or is_definition_question(result)
     topic = topic_node(
         result, graph, memory, owner_id, definition=definition
@@ -1792,6 +2012,20 @@ def choose_intent(
                 identity_kind=identity,
                 identity_target=target,
                 reason="identity found",
+            )
+
+        # M50.4: «Кто?» / «Какие?» / «Кто сдает ЕГЭ?» — люди активного
+        # события/действия в личном подграфе пользователя/сессии.
+        if is_personal_subgraph_query(result, graph, memory, owner_id):
+            targets = tuple(
+                personal_subgraph_targets(graph, memory, owner_id)
+            )
+            return IntentDecision(
+                Intent.ANSWER_PERSONAL_SUBGRAPH,
+                confidence=1.0,
+                topic=targets[0] if targets else None,
+                reason="active personal subgraph",
+                subgraph_targets=targets,
             )
 
         # «Какая пара?» о событии: свойств у события нет, честно

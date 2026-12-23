@@ -1,16 +1,19 @@
-"""Распространение активации по графу (ADR-003).
+"""Распространение активации по графу (ADR-003, ADR-050).
 
-Четыре шага:
-1. initialize — узлы реплики получают A = 1.0.
+Базовый цикл ADR-003 сохранён для совместимости:
+1. initialize — узлы реплики получают A = clamp (1.0).
 2. spread     — волна по исходящим и входящим рёбрам.
 3. clamp      — после каждого шага A <= clamp (по умолчанию 1.0).
 4. working_memory — сортировка, отсечение A < T, топ-K.
 
+M50 (ADR-050) добавляет ``step``: остаточную активацию между ходами.
+Перед каждым ходом сохранённое состояние затухает на ``lingering_decay``,
+свежие узлы реплики добавляются с clamp, взвешенная волна идёт до порога
+(с ``lingering_max_depth`` как предохранителем), а узлы ниже
+``lingering_threshold`` вытесняются из состояния.
+
 Формула передачи (ADR-003):
     transfer = A(current) * W(edge) * D / max(2, log(1 + degree))
-
-Активация текущего узла сохраняется: узел остаётся «в фокусе», пока волна
-идёт. Именно поэтому источник не исчезает из рабочей памяти после шага 1.
 """
 
 from __future__ import annotations
@@ -18,11 +21,17 @@ from __future__ import annotations
 import math
 import uuid
 from dataclasses import dataclass
-from typing import Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from griga.config import ActivationConfig, Config, load_config
+from griga.graph.edge import (
+    SCOPE_SESSION,
+    SCOPE_SHARED,
+    SCOPE_USER,
+)
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node
+from griga.graph.relations import RelationType
 
 
 @dataclass(frozen=True)
@@ -81,6 +90,7 @@ class Spreader:
         config: Config | ActivationConfig | None = None,
         *,
         top_k: int | None = None,
+        on_activate: Callable[[Node, Mapping[str, Any]], None] | None = None,
     ) -> None:
         if config is None:
             config = load_config()
@@ -96,6 +106,10 @@ class Spreader:
         self.top_k = top_k if top_k is not None else default_top_k
         if self.top_k < 1:
             raise ValueError("top_k must be >= 1")
+        self._on_activate = on_activate
+        # M50: результат последнего ``step`` для диагностики и Dialogue.
+        self.last_activation: dict[uuid.UUID, float] = {}
+        self.last_memory: WorkingMemory | None = None
 
     # --- шаг 1: инициализация -----------------------------------------
 
@@ -111,13 +125,15 @@ class Spreader:
             activation[node.id] = self.config.clamp
         return activation
 
-    # --- шаг 2: волна -------------------------------------------------
+    # --- шаг 2: волна ADR-003 -----------------------------------------
 
     def spread(
         self,
         nodes: Iterable[Node | uuid.UUID | str],
         *,
         max_depth: int | None = None,
+        user_id: uuid.UUID | None = None,
+        session_id: str | None = None,
     ) -> dict[uuid.UUID, float]:
         """Запускает волну и возвращает активацию всех затронутых узлов."""
         activation = self.initialize(nodes)
@@ -129,13 +145,23 @@ class Spreader:
             raise ValueError("max_depth must be >= 0")
 
         for _ in range(depth_limit):
-            activation = self._step(activation)
+            activation = self._step(
+                activation,
+                user_id=user_id,
+                session_id=session_id,
+            )
             if not self._has_active(activation):
                 break
 
         return activation
 
-    def _step(self, activation: dict[uuid.UUID, float]) -> dict[uuid.UUID, float]:
+    def _step(
+        self,
+        activation: dict[uuid.UUID, float],
+        *,
+        user_id: uuid.UUID | None = None,
+        session_id: str | None = None,
+    ) -> dict[uuid.UUID, float]:
         next_activation = dict(activation)
 
         for node_id, level in activation.items():
@@ -146,22 +172,9 @@ class Spreader:
             if node is None:
                 continue
 
-            # Базовые факты о себе — структурные: они не должны
-            # «разогревать» посторонние темы в рабочей памяти (M21).
-            # M48: азбука — знание о языке, а не ассоциативная память:
-            # её рёбра не участвуют в волне активации.
-            outgoing = [
-                edge
-                for edge in self.graph.get_out_edges(node_id)
-                if edge.metadata.get("seed") != "self_model"
-                and not edge.metadata.get("azbuka")
-            ]
-            incoming = [
-                edge
-                for edge in self.graph.get_in_edges(node_id)
-                if edge.metadata.get("seed") != "self_model"
-                and not edge.metadata.get("azbuka")
-            ]
+            outgoing, incoming = self._spreading_edges(
+                node_id, user_id=user_id, session_id=session_id
+            )
             fan = self._fan_factor(len(outgoing) + len(incoming))
 
             for edge in outgoing:
@@ -217,6 +230,272 @@ class Spreader:
         return any(
             level >= self.config.threshold for level in activation.values()
         )
+
+    # --- M50 (ADR-050): остаточная активация между ходами -------------
+
+    def step(
+        self,
+        nodes: Iterable[Node | uuid.UUID | str],
+        *,
+        prior_state: Mapping[uuid.UUID, float] | None = None,
+        max_depth: int | None = None,
+        top_k: int | None = None,
+        turn_index: int | None = None,
+        user_id: uuid.UUID | None = None,
+        session_id: str | None = None,
+        context: Mapping[str, Any] | None = None,
+    ) -> dict[uuid.UUID, float]:
+        """Один ход с остаточной активацией M50.
+
+        ``prior_state`` — состояние после прошлого хода. Оно затухает на
+        ``lingering_decay``; свежие узлы реплики добавляются с clamp.
+        Волна взвешена ``edge.weight`` и останавливается по порогу
+        (``lingering_max_depth`` — только предохранитель). В конце узлы
+        ниже ``lingering_threshold`` вытесняются, а для активных узлов
+        вызывается хук ``on_activate``.
+
+        Возвращает новое состояние активации (dict node_id -> level);
+        рабочая память доступна как ``last_memory`` и через
+        ``working_memory(activation)``.
+        """
+        seed_nodes = [
+            node
+            for item in nodes
+            if (node := self._resolve_node(item)) is not None
+        ]
+        seed_ids = {node.id for node in seed_nodes}
+
+        activation: dict[uuid.UUID, float] = {}
+        prior_ids: set[uuid.UUID] = set()
+        if prior_state:
+            for node_id, raw_level in prior_state.items():
+                if node_id not in self.graph.nodes:
+                    continue
+                try:
+                    level = float(raw_level)
+                except (TypeError, ValueError):
+                    continue
+                if level <= 0.0:
+                    continue
+                decayed = min(
+                    self.config.clamp,
+                    level * self.config.lingering_decay,
+                )
+                if decayed < self.config.lingering_threshold:
+                    continue
+                activation[node_id] = decayed
+                prior_ids.add(node_id)
+
+        # Свежие узлы текущей реплики важнее затухания прошлого хода.
+        # Волну распространяют только они (и её прирост): остаточная
+        # активация прошлых ходов просто затухает, иначе циклы рёбер
+        # поддерживали бы старые темы бесконечно (M50.1).
+        fresh_frontier: dict[uuid.UUID, float] = {}
+        for node in seed_nodes:
+            current = activation.get(node.id, 0.0)
+            updated = min(
+                self.config.clamp, current + self.config.clamp
+            )
+            activation[node.id] = updated
+            fresh_frontier[node.id] = updated
+
+        depth_limit = (
+            self.config.lingering_max_depth
+            if max_depth is None
+            else max_depth
+        )
+        if depth_limit < 0:
+            raise ValueError("max_depth must be >= 0")
+
+        # Взвешенная волна: каждый следующий фронт — только прирост,
+        # дошедший до узлов на предыдущей глубине. Порог отсекает
+        # слабые/далёкие ветви раньше фиксированной глубины.
+        frontier = fresh_frontier
+        for _ in range(depth_limit):
+            additions: dict[uuid.UUID, float] = {}
+            for node_id, level in frontier.items():
+                if level < self.config.lingering_threshold:
+                    continue
+                if node_id not in self.graph.nodes:
+                    continue
+                outgoing, incoming = self._spreading_edges(
+                    node_id, user_id=user_id, session_id=session_id
+                )
+                fan = self._fan_factor(len(outgoing) + len(incoming))
+                for edge, target_id in (
+                    *((edge, edge.target_id) for edge in outgoing),
+                    *((edge, edge.source_id) for edge in incoming),
+                ):
+                    if target_id not in self.graph.nodes:
+                        continue
+                    transfer = (
+                        level * edge.weight * self.config.decay / fan
+                    )
+                    if transfer < self.config.lingering_threshold:
+                        continue
+                    additions[target_id] = (
+                        additions.get(target_id, 0.0) + transfer
+                    )
+
+            if not additions:
+                break
+
+            next_frontier: dict[uuid.UUID, float] = {}
+            for target_id, delta in additions.items():
+                current = activation.get(target_id, 0.0)
+                updated = min(self.config.clamp, current + delta)
+                added = updated - current
+                if added <= 0.0:
+                    continue
+                activation[target_id] = updated
+                next_frontier[target_id] = added
+
+            # Слабый фронт (ниже порога остаточной активации) не
+            # распространяется дальше и не тратит глубину.
+            frontier = {
+                node_id: level
+                for node_id, level in next_frontier.items()
+                if level >= self.config.lingering_threshold
+            }
+            if not frontier:
+                break
+
+        activation = {
+            node_id: level
+            for node_id, level in activation.items()
+            if level >= self.config.lingering_threshold
+        }
+
+        self.last_activation = dict(activation)
+        memory = self.working_memory(activation, top_k=top_k)
+        self.last_memory = memory
+        self._notify_active(
+            activation,
+            memory,
+            seed_ids=seed_ids,
+            prior_ids=prior_ids,
+            turn_index=turn_index,
+            user_id=user_id,
+            session_id=session_id,
+            extra=context,
+        )
+        return activation
+
+    def _notify_active(
+        self,
+        activation: Mapping[uuid.UUID, float],
+        memory: WorkingMemory,
+        *,
+        seed_ids: set[uuid.UUID],
+        prior_ids: set[uuid.UUID],
+        turn_index: int | None,
+        user_id: uuid.UUID | None,
+        session_id: str | None,
+        extra: Mapping[str, Any] | None,
+    ) -> None:
+        base = dict(extra or {})
+        for node_id, level in sorted(
+            activation.items(), key=lambda item: (-item[1], str(item[0]))
+        ):
+            if level < self.config.threshold:
+                continue
+            node = self.graph.nodes.get(node_id)
+            if node is None:
+                continue
+            if node_id in seed_ids:
+                source = "fresh"
+            elif node_id in prior_ids:
+                source = "lingering"
+            else:
+                source = "spread"
+            context = {
+                **base,
+                "node_id": node_id,
+                "turn_index": turn_index,
+                "activation": round(level, 4),
+                "source": source,
+                "user_id": user_id,
+                "session_id": session_id,
+            }
+            self.on_activate(node, context)
+
+    def on_activate(
+        self, node: Node, context: Mapping[str, Any]
+    ) -> None:
+        """M50.5: хук активации. В M50 по умолчанию no-op."""
+        if self._on_activate is not None:
+            self._on_activate(node, context)
+
+    # --- M50.2: фильтры рёбер -----------------------------------------
+
+    def _spreading_edges(
+        self,
+        node_id: uuid.UUID,
+        *,
+        user_id: uuid.UUID | None = None,
+        session_id: str | None = None,
+    ) -> tuple[list[Any], list[Any]]:
+        outgoing = [
+            edge
+            for edge in self.graph.get_out_edges(node_id)
+            if self._edge_allowed(
+                edge, user_id=user_id, session_id=session_id
+            )
+        ]
+        incoming = [
+            edge
+            for edge in self.graph.get_in_edges(node_id)
+            if self._edge_allowed(
+                edge, user_id=user_id, session_id=session_id
+            )
+        ]
+        return outgoing, incoming
+
+    def _edge_allowed(
+        self,
+        edge: Any,
+        *,
+        user_id: uuid.UUID | None = None,
+        session_id: str | None = None,
+    ) -> bool:
+        """M50: что видно волне активации.
+
+        * self-model сид не разогревает посторонние темы (M21);
+        * из азбуки пропускаются только типизированные контекстные
+          ``INCLUDES``; ``EXCLUDES`` не проводится никогда;
+        * ``scope=user`` виден только своему пользователю;
+        * ``scope=shared`` (M50, заготовка) виден всем;
+        * ``scope=session`` — только своей сессии (если она задана).
+        """
+        metadata = getattr(edge, "metadata", {}) or {}
+        if metadata.get("seed") == "self_model":
+            return False
+
+        relation = edge.relation_type
+        if relation is RelationType.EXCLUDES:
+            return False
+        if metadata.get("azbuka") and relation is not RelationType.INCLUDES:
+            return False
+
+        scope = metadata.get("scope")
+        if scope == SCOPE_SHARED:
+            return True
+        if scope == SCOPE_SESSION and session_id is not None:
+            return metadata.get("session_id") == session_id
+        if scope == SCOPE_USER:
+            effective_user = (
+                user_id if user_id is not None else self.graph.owner_id
+            )
+            if effective_user is None:
+                # Старые тесты/eval без владельца сохраняют прежнее поведение.
+                return True
+            meta_user = metadata.get("user_id") or metadata.get("owner_id")
+            if edge.owner_id == effective_user:
+                return True
+            return meta_user is not None and str(meta_user) == str(
+                effective_user
+            )
+        return True
 
     # --- шаг 4: рабочая память ---------------------------------------
 

@@ -26,6 +26,9 @@ class RelationType(str, Enum):
     WORKS_AS = "works_as"
     # Место работы: [пользователь] --(WORKS_IN)--> [колледж] (M24).
     WORKS_IN = "works_in"
+    # M50 (ADR-050): контекстные отношения «включает» / «исключает».
+    INCLUDES = "includes"
+    EXCLUDES = "excludes"
 
     @property
     def label_ru(self) -> str:
@@ -43,6 +46,8 @@ _LABELS_RU: dict[RelationType, str] = {
     RelationType.CANNOT: "не_умеет",
     RelationType.WORKS_AS: "работает",
     RelationType.WORKS_IN: "работает_в",
+    RelationType.INCLUDES: "включает",
+    RelationType.EXCLUDES: "исключает",
 }
 
 BASE_RELATION_TYPES = frozenset(RelationType)

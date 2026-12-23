@@ -66,6 +66,7 @@ def load_azbuka_data(path: str | Path | None = None) -> dict[str, Any]:
         "incompatibilities",
         "service_words",
         "meta_lexicon",
+        "context",
     ):
         value = raw.get(section, [])
         if not isinstance(value, list):
@@ -78,6 +79,17 @@ def _name(value: Any, *, field: str) -> str:
     if not text:
         raise ValueError(f"azbuka: empty {field}")
     return text
+
+
+def _node_type(value: Any, *, field: str) -> NodeType:
+    if value is None or str(value).strip() == "":
+        return NodeType.CONCEPT
+    try:
+        return NodeType(str(value).strip())
+    except ValueError as error:
+        raise ValueError(
+            f"azbuka: unknown node type {value!r} for {field}"
+        ) from error
 
 
 def _relation(value: Any) -> RelationType:
@@ -154,6 +166,27 @@ def _facts(data: dict[str, Any]) -> Iterable[_Fact]:
                 "azbuka_section": "service_word",
                 "word_class": str(item.get("class") or ""),
                 "case_sensitive": case_sensitive,
+            },
+        )
+
+    for item in data.get("context", []):
+        if not isinstance(item, dict):
+            raise ValueError("azbuka: context entry must be an object")
+        relation = _relation(item.get("relation"))
+        yield _Fact(
+            _name(item.get("subject"), field="context.subject"),
+            relation,
+            _name(item.get("object"), field="context.object"),
+            str(item.get("label") or relation.label_ru),
+            _node_type(
+                item.get("subject_type"), field="context.subject_type"
+            ),
+            _node_type(
+                item.get("object_type"), field="context.object_type"
+            ),
+            {
+                "azbuka_section": "context",
+                "context_relation": relation.value,
             },
         )
 

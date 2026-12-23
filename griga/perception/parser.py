@@ -213,7 +213,11 @@ _ATTRIBUTION_LEMMAS = frozenset(
 _COPULA_LEMMAS = frozenset(
     {"быть", "являться", "называться", "значить", "представлять"}
 )
-_CONTAINER_LEMMAS = frozenset({"содержать", "включать", "иметь"})
+_CONTAINER_LEMMAS = frozenset({"содержать", "иметь"})
+# M50 (ADR-050): контекстные глаголы с типизированными отношениями.
+_CONTEXT_VERB_LEMMAS = frozenset(
+    {"включать", "включить", "исключать", "исключить"}
+)
 _PART_LEMMAS = frozenset(
     {"часть", "элемент", "компонент", "деталь", "составляющая"}
 )
@@ -2010,6 +2014,10 @@ class PerceptionParser:
         """
         if lemma in _COPULA_LEMMAS:
             return RelationType.IS_A, "это", False
+        if lemma in {"включать", "включить"}:
+            return RelationType.INCLUDES, "включает", False
+        if lemma in {"исключать", "исключить"}:
+            return RelationType.EXCLUDES, "исключает", False
         if lemma == "состоять" and preposition == "из":
             return RelationType.PART_OF, "часть", True
         if lemma in _CONTAINER_LEMMAS:
@@ -3110,6 +3118,14 @@ class PerceptionParser:
             for modal, prop, _ in modal_chains
             for token in (modal, prop)
         }
+        context_adjective_ids = {
+            child.id
+            for verb in tree.verbs
+            if self.morph.normal_form(verb.form) in _CONTEXT_VERB_LEMMAS
+            for object_token in tree.objects_of(verb)
+            for child in object_token.children
+            if child.deprel == "amod"
+        }
         # «Я преподаватель в колледже» — профессия и место работы (M24).
         statements.extend(
             self._profession_statements(
@@ -3188,7 +3204,16 @@ class PerceptionParser:
                 statements.append(meta_statement)
                 continue
 
-            subject = self._subject_mention(tree.subject_of(verb))
+            subject_token = tree.subject_of(verb)
+            subject = self._subject_mention(subject_token)
+            if (
+                subject is None
+                and subject_token is not None
+                and lemma in _CONTEXT_VERB_LEMMAS
+            ):
+                # «ЕГЭ включает …»: аббревиатура-подлежащее — законный
+                # узел-свойство, а не только концепт (M50).
+                subject = self._mention(subject_token)
             if subject is None:
                 subject = self._inherited_subject(verb, tree)
             if subject is None and verb.feats.get("Tense") == "Past":
@@ -3202,6 +3227,8 @@ class PerceptionParser:
             ] = []
             for token in tree.objects_of(verb):
                 mention = self._mention(token)
+                if mention is not None and lemma in _CONTEXT_VERB_LEMMAS:
+                    mention = self._context_object_mention(mention, token)
                 if mention is not None:
                     object_items.append((token, token.preposition, mention))
             for token in tree.prepositional_objects_of(verb):
@@ -3350,6 +3377,10 @@ class PerceptionParser:
             if definition_question:
                 continue
             if adjective.id in modal_chain_ids:
+                continue
+            if adjective.id in context_adjective_ids:
+                # «профильная математика» в «ЕГЭ включает …» — часть
+                # составного объекта INCLUDES/EXCLUDES (M50).
                 continue
             # «Второе имя» — составной термин, а не свойство (M22).
             if self.morph.is_ordinal(adjective.form):
@@ -5267,6 +5298,29 @@ class PerceptionParser:
             merged.append(mention)
             index += 1
         return merged
+
+    def _context_object_mention(
+        self,
+        mention: Mention,
+        token: SyntaxToken,
+    ) -> Mention:
+        """Собирает объект контекстного глагола с его amod-термином.
+
+        «ЕГЭ включает профильную математику» — объект ``профильный
+        математика`` (как его строит ``_merge_terms``), а не отдельное
+        свойство «математика профильная» (M50).
+        """
+        modifiers: list[Mention] = []
+        for child in sorted(token.children, key=lambda item: item.id):
+            if child.deprel != "amod" or not child.is_adjective:
+                continue
+            item = self._mention(child)
+            if item is not None:
+                modifiers.append(item)
+        if not modifiers:
+            return mention
+        merged = self._merge_terms([*modifiers, mention])
+        return merged[-1] if merged else mention
 
     def _merge_terms(self, mentions: list[Mention]) -> list[Mention]:
         """Склеивает «прилагательное + существительное» в один концепт.

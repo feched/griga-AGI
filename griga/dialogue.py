@@ -64,6 +64,7 @@ from griga.speech.intents import (
     describe_markers,
     is_definition_question,
     is_meta_discussion_text,
+    is_restore_request,
 )
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
@@ -120,6 +121,8 @@ SYMBOLIC_FIRST = frozenset(
         "confirm_creator",
         "answer_identity",
         "answer_belief",
+        "answer_personal_subgraph",
+        "restore_context",
     }
 )
 
@@ -221,6 +224,33 @@ class TurnResult:
     @property
     def conflicts(self) -> int:
         return self.applied.conflicting_edges
+
+
+@dataclass(frozen=True)
+class TurnSnapshot:
+    """M50.3: снимок хода для «все те же».
+
+    Хранит активные узлы top-k, полное состояние остаточной активации,
+    символический и финальный (после стилиста) ответы.
+    """
+
+    turn_index: int
+    user_text: str
+    active_node_ids: tuple[uuid.UUID, ...]
+    active_node_names: tuple[str, ...]
+    activation: dict[uuid.UUID, float]
+    symbolic_response: str
+    final_response: str
+    intent: str = ""
+    construction_id: str = ""
+
+    @property
+    def active_nodes(self) -> tuple[str, ...]:
+        return self.active_node_names
+
+    @property
+    def response(self) -> str:
+        return self.final_response
 
 
 class Dialogue:
@@ -338,6 +368,9 @@ class Dialogue:
         self.last_unknown_words: tuple[str, ...] = ()
         self.history: list[tuple[str, str]] = []
         self.learning_log: list[EdgeChange] = []
+        # M50 (ADR-050): остаточная активация и история ходов сессии.
+        self.activation_state: dict[uuid.UUID, float] = {}
+        self.session_history: list[TurnSnapshot] = []
         # Контекст для «о чём мы говорили?» (M16).
         self.recent_events: list[EventInfo] = []
         self.recent_facts: list[Statement] = []
@@ -519,10 +552,71 @@ class Dialogue:
             elif subject is not None:
                 self._last_object_id = subject.id
 
+    def _record_snapshot(
+        self,
+        *,
+        text: str,
+        memory: WorkingMemory,
+        activation: dict[uuid.UUID, float],
+        symbolic_response: str,
+        final_response: str,
+        intent: str,
+        construction_id: str,
+    ) -> TurnSnapshot:
+        snapshot = TurnSnapshot(
+            turn_index=self.turn_index,
+            user_text=text,
+            active_node_ids=tuple(memory.node_ids()),
+            active_node_names=tuple(memory.names()),
+            activation=dict(activation),
+            symbolic_response=symbolic_response,
+            final_response=final_response,
+            intent=intent,
+            construction_id=construction_id,
+        )
+        self.session_history.append(snapshot)
+        return snapshot
+
+    def _previous_snapshot(self) -> TurnSnapshot | None:
+        """Последний содержательный ход, кроме самих «все те же»."""
+        for snapshot in reversed(self.session_history):
+            if snapshot.intent == Intent.RESTORE_CONTEXT.value:
+                continue
+            if not snapshot.active_node_ids and not snapshot.final_response:
+                continue
+            return snapshot
+        return None
+
+    def _restore_activation(
+        self, snapshot: TurnSnapshot
+    ) -> dict[uuid.UUID, float]:
+        restored: dict[uuid.UUID, float] = {}
+        for node_id, level in snapshot.activation.items():
+            if node_id not in self.graph.nodes:
+                continue
+            try:
+                restored[node_id] = min(
+                    self.config.activation.clamp, float(level)
+                )
+            except (TypeError, ValueError):
+                continue
+        fallback = max(
+            self.config.activation.threshold,
+            self.config.activation.clamp
+            * self.config.activation.lingering_decay,
+        )
+        for node_id in snapshot.active_node_ids:
+            if node_id in self.graph.nodes and node_id not in restored:
+                restored[node_id] = fallback
+        return restored
+
     def turn(self, text: str) -> TurnResult:
         self.last_llm_text = None
         self.last_llm_verification = None
         self._trace("USER_INPUT", text)
+        restore_snapshot = (
+            self._previous_snapshot() if is_restore_request(text) else None
+        )
 
         # M32: Meta-Router. Длинный текст без вопроса — это материал для
         # обучения, а не реплика диалога.
@@ -600,10 +694,30 @@ class Dialogue:
             turn_index=self.turn_index,
         )
 
-        memory = self.spreader.activate(
-            self._seed_nodes(parse),
-            top_k=self.config.memory.top_k,
-        )
+        if restore_snapshot is not None:
+            # M50.3: «все те же» возвращает активные узлы прошлого
+            # содержательного хода, не размывая их новым затуханием.
+            activation = self._restore_activation(restore_snapshot)
+            self.activation_state = dict(activation)
+            memory = self.spreader.working_memory(
+                activation, top_k=self.config.memory.top_k
+            )
+            self.spreader.last_activation = dict(activation)
+            self.spreader.last_memory = memory
+        else:
+            # M50.1/M50.5: остаточная активация + взвешенная волна.
+            seeds = self._seed_nodes(parse)
+            activation = self.spreader.step(
+                seeds,
+                prior_state=self.activation_state,
+                turn_index=self.turn_index,
+                user_id=self.owner_id,
+                session_id=self.session_id,
+            )
+            self.activation_state = dict(activation)
+            memory = self.spreader.working_memory(
+                activation, top_k=self.config.memory.top_k
+            )
         self._trace(
             "ACTIVATION",
             [
@@ -627,25 +741,44 @@ class Dialogue:
             and statement_is_active(self.graph, statement, self.owner_id)
         )
         self.recent_facts = self.recent_facts[-6:]
-        generated: GeneratedResponse = self.generator.generate(
-            parse,
-            memory,
-            TurnContext(
-                last_response=self.last_response,
-                turn_index=self.turn_index,
-                recent_responses=tuple(
-                    response for _, response in self.history[-5:]
+        if restore_snapshot is not None:
+            restored_text = (
+                restore_snapshot.final_response
+                or restore_snapshot.symbolic_response
+                or "Как и раньше."
+            )
+            generated = GeneratedResponse(
+                text=restored_text,
+                intent=Intent.RESTORE_CONTEXT,
+                construction_id="restore_context",
+                attempts=1,
+                confidence=1.0,
+                used_node_ids=tuple(memory.node_ids()),
+            )
+            self._trace("INTENT", generated.intent.value)
+            self._trace("SYMBOLIC_RESPONSE", generated.text)
+        else:
+            generated: GeneratedResponse = self.generator.generate(
+                parse,
+                memory,
+                TurnContext(
+                    last_response=self.last_response,
+                    turn_index=self.turn_index,
+                    recent_responses=tuple(
+                        response for _, response in self.history[-5:]
+                    ),
+                    last_error=self.last_error,
+                    last_unknown_words=self.last_unknown_words,
+                    recent_events=tuple(self.recent_events),
+                    recent_facts=tuple(self.recent_facts),
                 ),
-                last_error=self.last_error,
-                last_unknown_words=self.last_unknown_words,
-                recent_events=tuple(self.recent_events),
-                recent_facts=tuple(self.recent_facts),
-            ),
-            owner_id=self.owner_id,
-        )
-        self._trace("INTENT", generated.intent.value)
-        self._trace("SYMBOLIC_RESPONSE", generated.text)
-        generated = self._stylize(generated, parse, memory, text)
+                owner_id=self.owner_id,
+            )
+            self._trace("INTENT", generated.intent.value)
+            self._trace("SYMBOLIC_RESPONSE", generated.text)
+        symbolic_text = generated.text
+        if restore_snapshot is None:
+            generated = self._stylize(generated, parse, memory, text)
 
         learned: tuple[EdgeChange, ...] = ()
         forgotten: tuple[EdgeChange, ...] = ()
@@ -681,6 +814,15 @@ class Dialogue:
                 dict.fromkeys(parse.unknown_words)
             )
 
+        self._record_snapshot(
+            text=text,
+            memory=memory,
+            activation=self.activation_state,
+            symbolic_response=symbolic_text,
+            final_response=generated.text,
+            intent=generated.intent.value,
+            construction_id=generated.construction_id,
+        )
         self.history.append((text, generated.text))
         self.last_response = generated.text
         self.turn_index += 1
@@ -814,9 +956,16 @@ class Dialogue:
             turn_index=self.turn_index,
         )
 
-        memory = self.spreader.activate(
+        activation = self.spreader.step(
             self._seed_nodes(parse),
-            top_k=self.config.memory.top_k,
+            prior_state=self.activation_state,
+            turn_index=self.turn_index,
+            user_id=self.owner_id,
+            session_id=self.session_id,
+        )
+        self.activation_state = dict(activation)
+        memory = self.spreader.working_memory(
+            activation, top_k=self.config.memory.top_k
         )
         self.recent_facts.extend(
             statement
@@ -831,6 +980,15 @@ class Dialogue:
         response = self._learning_response(
             applied.edge_count,
             self._main_theme(parse),
+        )
+        self._record_snapshot(
+            text=text,
+            memory=memory,
+            activation=self.activation_state,
+            symbolic_response=response,
+            final_response=response,
+            intent="ingest",
+            construction_id="ingest",
         )
         self.history.append((text, response))
         self.last_response = response

@@ -156,6 +156,24 @@
       "weight": 1.45
     },
     {
+      "id": "answer_personal_subgraph",
+      "intent": "answer_personal_subgraph",
+      "template": "Это {X}.",
+      "graph_pattern": {},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"}
+      },
+      "weight": 1.5
+    },
+    {
+      "id": "restore_context",
+      "intent": "restore_context",
+      "template": "Как и раньше.",
+      "graph_pattern": {},
+      "slots": {},
+      "weight": 1.0
+    },
+    {
       "id": "answer_part",
       "intent": "ответить_прямо",
       "template": "{X} — часть {Y}.",
@@ -774,6 +792,28 @@
       "slots": {
         "X": {"pos": "noun", "case": "nominative"},
         "Y": {"pos": "noun", "case": "prepositional"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "ack_includes",
+      "intent": "запомнить_факт",
+      "template": "Запомнил: {X} включает {Y}.",
+      "graph_pattern": {"relation": "includes", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "accusative"}
+      },
+      "weight": 1.0
+    },
+    {
+      "id": "ack_excludes",
+      "intent": "запомнить_факт",
+      "template": "Запомнил: {X} исключает {Y}.",
+      "graph_pattern": {"relation": "excludes", "direction": "forward"},
+      "slots": {
+        "X": {"pos": "noun", "case": "nominative"},
+        "Y": {"pos": "noun", "case": "accusative"}
       },
       "weight": 1.0
     },
