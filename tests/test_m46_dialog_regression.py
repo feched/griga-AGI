@@ -9,6 +9,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from griga.config import Config, MemoryConfig
 from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
@@ -19,6 +21,11 @@ LOG = (
     Path(__file__).resolve().parents[1]
     / "logs"
     / "session_2026-12-14_19-55-41.txt"
+)
+# Локальные логи не входят в git; без них replay-тест пропускается.
+pytestmark = pytest.mark.skipif(
+    not LOG.exists(),
+    reason="локальный лог session_2026-12-14_19-55-41.txt отсутствует",
 )
 _TRACE_RE = re.compile(r"--- \[([A-Z_]+)\] ---\n(.*?)\n-{29}", re.S)
 

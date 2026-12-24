@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from griga.config import Config, MemoryConfig, PerceptionConfig
 from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
@@ -68,6 +70,10 @@ def seed_persistent_history(graph: KnowledgeGraph) -> None:
         apply_parse(parser.parse(text), graph, turn_index=0)
 
 
+@pytest.mark.skipif(
+    not LOG_1217.exists(),
+    reason="локальный лог session_2026-12-17_15-07-50.txt отсутствует",
+)
 def test_replay_2026_12_17_first_17_turns_zero_blocks():
     turns = load_turns(LOG_1217)[:17]
     assert len(turns) == 17

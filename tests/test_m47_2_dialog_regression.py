@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from griga.config import Config, MemoryConfig, PerceptionConfig
 from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
@@ -21,6 +23,14 @@ LOG_1214 = (
     / "session_2026-12-14_19-55-41.txt"
 )
 MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+_MISSING_LOG_1216 = pytest.mark.skipif(
+    not LOG_1216.exists(),
+    reason="локальный лог session_2026-12-16_21-08-32.txt отсутствует",
+)
+_MISSING_LOG_1214 = pytest.mark.skipif(
+    not LOG_1214.exists(),
+    reason="локальный лог session_2026-12-14_19-55-41.txt отсутствует",
+)
 _TRACE_RE = re.compile(r"--- \[([A-Z_]+)\] ---\n(.*?)\n-{29}", re.S)
 
 
@@ -81,6 +91,7 @@ def seed_persistent_history(graph: KnowledgeGraph) -> None:
         apply_parse(parser.parse(text), graph, turn_index=0)
 
 
+@_MISSING_LOG_1216
 def test_replay_2026_12_16_with_persisted_facts_has_zero_blocks():
     turns = load_turns(LOG_1216)
     assert len(turns) == 2
@@ -127,6 +138,7 @@ def test_symbolic_identity_2026_12_16_is_name_not_professor():
     assert "преподаватель" not in turn.response.lower()
 
 
+@_MISSING_LOG_1216
 def test_fresh_replay_2026_12_16_never_says_professor():
     turns = load_turns(LOG_1216)
     outputs = [
@@ -149,6 +161,7 @@ def test_fresh_replay_2026_12_16_never_says_professor():
     assert turn.response != "Ты — преподаватель."
 
 
+@_MISSING_LOG_1214
 def test_replay_2026_12_14_14_turns_zero_blocks_and_raw_kept():
     turns = load_turns(LOG_1214)
     assert len(turns) == 14

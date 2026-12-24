@@ -92,6 +92,30 @@ _REQUEST_MARKERS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# M50.1 (v0.9.1): явный запрос диалога важнее длины — длинная
+# эмоциональная реплика не должна уходить в ingest.
+_DIALOGUE_REQUEST_RE = re.compile(
+    r"\b(?:"
+    r"поговори(?:те)?\s+со\s+мной|"
+    r"поболтаем|пообщаемся|обсудим|"
+    r"выслушай(?:те)?|"
+    r"поддержи(?:те)?\s+меня|"
+    r"мне\s+(?:плохо|грустно|тяжело|обидно|больно|страшно)|"
+    r"я\s+чувствую|"
+    r"я\s+думаю|"
+    r"мне\s+кажется|"
+    r"что\s+ты\s+думаешь|"
+    r"расскажи(?:те)?\s+(?:мне\s+)?о\s+себе"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_EMOTIONAL_WORDS_RE = re.compile(
+    r"\b(?:плакать|плачу|обидно|больно|противоречив\w*\s+чувств\w*|"
+    r"ненавижу|обожаю|люблю|раздражает|бесит)\b",
+    re.IGNORECASE,
+)
+
 
 def _call_optional(func, **kwargs):
     """Вызывает функцию с теми kwargs, которые она реально принимает.
@@ -622,6 +646,7 @@ class Dialogue:
         # обучения, а не реплика диалога.
         if self._is_learning_text(text):
             return self._turn_learning(text)
+        self._trace("TURN_MODE", "dialogue")
 
         parse = self.parser.parse(text)
         parse = self._resolve_correction_coreference(parse)
@@ -882,6 +907,11 @@ class Dialogue:
         # M45: разговор о разговоре — не статья для графа, даже если
         # получился длинным («мы обсуждали, ты сказал, я хочу убедить»).
         if is_meta_discussion_text(stripped):
+            return False
+        # M50.1: явный запрос диалога или эмоция важнее длины.
+        if _DIALOGUE_REQUEST_RE.search(stripped):
+            return False
+        if _emotion_markers(stripped) or _EMOTIONAL_WORDS_RE.search(stripped):
             return False
         sentences = [
             part
