@@ -13,6 +13,9 @@
 # от имени пользователя
 .\.venv\Scripts\python.exe -m griga.interfaces.agent --user "Алиса"
 
+# сразу с языком профиля (ru | en | zh)
+.\.venv\Scripts\python.exe -m griga.interfaces.agent --user Ann --language en
+
 # с локальной LLM (Ollama) и Верификатором
 .\.venv\Scripts\python.exe -m griga.interfaces.agent --llm-stylist=on
 ```
@@ -36,7 +39,8 @@
 | `/history 20` | последние события audit-log |
 | `/graph` | живой D3-визуализатор графа (открывается в фоне, чат продолжается) |
 | `/export [путь]` | снимок графа в JSON (по умолчанию `interfaces/graph_snapshot.json`) |
-| `/user Алиса` | переключить личный подграф |
+| `/user Алиса` | переключить личный подграф (граф и `Dialogue` пересоздаются, новая сессия) |
+| `/language [код]` | показать или сменить язык профиля (`ru`/`en`/`zh`) |
 | `/verbose off` | скрыть строку трассировки |
 | `/clear` | очистить экран |
 | `/quit` | выход |
