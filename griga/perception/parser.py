@@ -178,6 +178,13 @@ _EMOTION_LEXICON: dict[str, str] = {
 }
 _EMOTION_LEMMAS = frozenset(_EMOTION_LEXICON)
 
+# BUG-003: «супер» перед наречием или прилагательным — усилитель
+# («супер подробно», «супер быстрый»), а не самостоятельная эмоция.
+_INTENSIFIER_EMOTIONS = frozenset({"супер"})
+_INTENSIFIER_TARGET_POS = frozenset(
+    {"ADVB", "ADV", "ADJF", "ADJS", "COMP"}
+)
+
 _UNCERTAINTY_WORDS = frozenset(
     {
         "наверное",
@@ -271,6 +278,17 @@ _SUMMARY_CONTEXT_RE = re.compile(
     r"(?:"
     r"\bо\s+ч[её]м\b.*\b(?:говор|обсужда|рассказ)"
     r"|\bчто\s+(?:мы|я|ты)\b.*\b(?:обсужда|рассказ|говор)"
+    r")",
+    re.IGNORECASE,
+)
+# BUG-006: «а причем тут я?», «при чём здесь я?», «как это связано со мной?» —
+# вопрос о связи темы с говорящим, а не факт.
+_CONNECTION_QUESTION_RE = re.compile(
+    r"(?:"
+    r"\bпри\s*ч[её]м\b[^?!.]{0,40}\b(?:я|меня|мне|мной|мы|нас|нам)\b"
+    r"|\b(?:я|меня|мне|мной|мы|нас|нам)\b[^?!.]{0,40}\bпри\s*ч[её]м\b"
+    r"|\bкак\b[^?!.]{0,30}\bсвязан\w*\b[^?!.]{0,20}\bсо\s+мной\b"
+    r"|\bкакое\b[^?!.]{0,20}\bотношени\w*\b[^?!.]{0,20}\bко\s+мне\b"
     r")",
     re.IGNORECASE,
 )
@@ -1092,7 +1110,9 @@ class PerceptionParser:
             # «Хочу рассказать…» и «что тебе не понятно?» — намерения,
             # а не факты: синтаксис не должен писать их в граф.
             intent_only = index == 0 and (
-                markers.narrative_start or markers.explain_failure
+                markers.narrative_start
+                or markers.explain_failure
+                or markers.connection_question
             )
 
             # «Моё имя Васильев Александр Ильич» — личный факт об имени,
@@ -1443,11 +1463,21 @@ class PerceptionParser:
         )
 
         emotion = None
-        for word in words:
+        for index, word in enumerate(words):
             label = _EMOTION_LEXICON.get(word)
             if label is None:
                 label = _EMOTION_LEXICON.get(self.morph.normal_form(word))
             if label is not None:
+                # BUG-003: «супер подробно» — усилитель при наречии или
+                # прилагательном, а не эмоция. Самостоятельное «Супер!»
+                # остаётся «радостью».
+                if (
+                    word in _INTENSIFIER_EMOTIONS
+                    and index + 1 < len(words)
+                    and self.morph.pos(words[index + 1])
+                    in _INTENSIFIER_TARGET_POS
+                ):
+                    continue
                 emotion = label
                 break
 
@@ -1505,6 +1535,9 @@ class PerceptionParser:
             for word in words
         )
         summarize_context = bool(_SUMMARY_CONTEXT_RE.search(lowered))
+        connection_question = bool(is_question) and bool(
+            _CONNECTION_QUESTION_RE.search(lowered)
+        )
         linguistic_limit = bool(is_question or definition) and any(
             normalize_word(word) in _LINGUISTIC_TERMS
             or self.morph.normal_form(word) in _LINGUISTIC_TERMS
@@ -1520,6 +1553,9 @@ class PerceptionParser:
             any(word in {"почему", "отчего", "зачем"} for word in words)
             or "из-за чего" in lowered
             or "из за чего" in lowered
+            # BUG-004: «за что ты рад?» — вопрос о причине состояния,
+            # а не «что ты…?» (иначе уходит в ANSWER_SELF).
+            or re.search(r"\bза\s+что\b", lowered) is not None
         )
         why_kind = None
         if why_question:
@@ -1581,6 +1617,7 @@ class PerceptionParser:
             question_action=question_action,
             why_question=why_question,
             why_kind=why_kind,
+            connection_question=connection_question,
         )
 
     # --- намерения, выводимые из структуры (M12 фаза 5) ----------------
@@ -1761,6 +1798,7 @@ class PerceptionParser:
             or markers.speech_act is SpeechAct.UNKNOWN
             or markers.narrative_start
             or markers.explain_failure
+            or markers.connection_question
         ):
             return None
 

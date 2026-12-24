@@ -150,6 +150,18 @@ SYMBOLIC_FIRST = frozenset(
     }
 )
 
+# BUG-001: интенты без проверяемых фактов (социальный и мета-диалог), где
+# на ничьей coverage 0–0 символический шаблон случаен, а сверять нечего.
+# Список намеренно fail-closed: CLARIFY/ADMIT_IGNORANCE сюда не входят —
+# «Я не знаю, что такое X» остаётся страховкой от ответа из своих знаний.
+ZERO_COVERAGE_LLM_INTENTS = frozenset(
+    {
+        Intent.EMPATHIZE.value,
+        Intent.SMALL_TALK.value,
+        Intent.DIALOGUE_META.value,
+    }
+)
+
 _COVERAGE_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
 
 
@@ -1456,8 +1468,10 @@ class Dialogue:
 
         Жёсткие случаи: отказ Верификатора, пустой LLM, интенты
         ``SYMBOLIC_FIRST``, partial с меньшим покрытием. Иначе — большее
-        покрытие фактов; при равенстве LLM побеждает только с новой
-        эмоциональной меткой. Всё пишется в ``ARBITER`` через ``_trace``.
+        покрытие фактов; при равенстве LLM побеждает с новой
+        эмоциональной меткой, а на ничьей 0–0 в интенте без фактов
+        (``ZERO_COVERAGE_LLM_INTENTS``) — как более контекстный ответ.
+        Всё пишется в ``ARBITER`` через ``_trace``.
         """
         symbolic_text = (symbolic or "").strip()
         llm_text = (llm or "").strip()
@@ -1494,8 +1508,26 @@ class Dialogue:
             winner, reason = "llm", "higher_coverage"
         elif coverage_llm < coverage_symbolic:
             winner, reason = "symbolic", "lower_coverage"
+        elif (
+            intent_value == Intent.ANSWER_WHY.value
+            and coverage_symbolic == 0
+            and coverage_llm == 0
+        ):
+            # BUG-004: в «почему/за что» без единого факта в графе LLM
+            # не должна подменять честное «не знаю» выдуманной
+            # причиной/эмоцией («Я рад, что могу помогать людям…»).
+            winner, reason = "symbolic", "why_no_facts"
         elif _emotion_markers(llm_text) - _emotion_markers(symbolic_text):
             winner, reason = "llm", "emotion_tiebreak"
+        elif (
+            not verification.partial
+            and coverage_symbolic == 0
+            and coverage_llm == 0
+            and intent_value in ZERO_COVERAGE_LLM_INTENTS
+        ):
+            # BUG-001: в интенте без фактов на ничьей 0–0 проверять
+            # нечего — контекстный ответ LLM лучше шаблона.
+            winner, reason = "llm", "zero_coverage_social"
         else:
             winner, reason = "symbolic", "tie"
 

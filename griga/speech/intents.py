@@ -1853,6 +1853,18 @@ def choose_intent(
             else "cognitive request",
         )
 
+    # BUG-002: «Хочу рассказать, как прошёл мой день» / «давай я расскажу
+    # тебе как прошел мой день» — начало рассказа (M12 фаза 5). Явное
+    # намерение рассказать важнее и стилевой эмоции («супер подробно»),
+    # и императива «давай» без глагола действия: раньше эмпатия отвечала
+    # «Здорово! Рад за тебя.», а после удаления эмоции-усилителя (BUG-003)
+    # реплику перехватывала ветка COMMAND → small_talk. Подлинная эмпатия
+    # («Мне очень грустно.») narrative_start не выставляет и не затронута.
+    if markers.narrative_start:
+        return IntentDecision(
+            Intent.NARRATIVE_START, reason="modal verb + infinitive"
+        )
+
     if markers.speech_act is SpeechAct.COMMAND:
         # M45: отказ только при явном действии. «Давай без приколов» —
         # не команда, а просьба о разговоре.
@@ -1866,10 +1878,13 @@ def choose_intent(
     # — это утверждение о создателе, а не только радость.
     # M46: вопрос важнее эмоции. «Супер, ты можешь назвать меня другом?»
     # — вопрос, а не эмпатия; эмоция остаётся стилевым сигналом.
+    # BUG-002: narrative_start уже обработан выше, поэтому реплика-приглашение
+    # к рассказу не доходит до эмпатии даже при наличии стилевой эмоции.
     if (
         markers.emotion is not None
         and not result.facts()
         and not markers.is_question
+        and not markers.narrative_start
     ):
         return IntentDecision(Intent.EMPATHIZE, reason="emotion")
 
@@ -1885,13 +1900,6 @@ def choose_intent(
     if markers.understanding_check:
         return IntentDecision(
             Intent.CHECK_UNDERSTANDING, reason="understanding check"
-        )
-
-    # «Хочу рассказать, как прошёл мой день» — начало рассказа, а не
-    # факт для графа (M12 фаза 5).
-    if markers.narrative_start:
-        return IntentDecision(
-            Intent.NARRATIVE_START, reason="modal verb + infinitive"
         )
 
     # Длинный рассказ с событиями — это история, а не короткая реплика
@@ -1919,6 +1927,15 @@ def choose_intent(
         )
 
     if markers.is_question:
+        # BUG-006: «А причем тут я?», «Как это связано со мной?» — вопрос
+        # о связи темы с пользователем, а не запрос факта из графа.
+        if markers.connection_question:
+            return IntentDecision(
+                Intent.CLARIFY,
+                confidence=0.8,
+                reason="connection question",
+            )
+
         # M46: «можешь назвать меня другом?» — согласие на роль важнее
         # встроенного «что такое дружба» в придаточном.
         relation_decision = relation_question_decision(result)

@@ -193,6 +193,9 @@ class Markers:
     why_question: bool = False
     # ``why`` или ``iz_za`` — чтобы выбрать уместный шаблон ответа.
     why_kind: str | None = None
+    # BUG-006: «А причем тут я?», «Как это связано со мной?» — вопрос о
+    # связи темы с пользователем, а не факт о мире.
+    connection_question: bool = False
 
     @property
     def is_greeting(self) -> bool:

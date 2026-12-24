@@ -195,6 +195,31 @@ class Generator:
     ) -> GeneratedResponse:
         context = context or TurnContext()
         decision = choose_intent(result, self.graph, memory, owner_id)
+        # BUG-007: парсер не разобрал реплику (no_fact/unknown_word), в ней
+        # нет ни концептов, ни свойств, ни разобранного вопроса. Тогда
+        # ответ по графу опирался бы на случайный активный узел памяти
+        # («причем тут я?» → «Это узел.»). Переводим решение в уточнение
+        # без темы, чтобы и кандидаты, и монитор работали согласованно.
+        if (
+            decision.intent
+            in {
+                Intent.ANSWER_DIRECTLY,
+                Intent.ANSWER_WITH_HEDGE,
+                Intent.TELL_STORY,
+            }
+            and decision.reason != "belief question"
+            and result.error is not None
+            and not question_statements(result)
+            and not result.concepts()
+            and not result.properties()
+        ):
+            decision = replace(
+                decision,
+                intent=Intent.CLARIFY,
+                topic=None,
+                confidence=0.0,
+                reason="parser error without question",
+            )
         candidates = self._candidates(
             result, memory, decision, context, owner_id
         )
@@ -259,6 +284,25 @@ class Generator:
         context: TurnContext,
         owner_id: uuid.UUID | None,
     ) -> list[_Candidate]:
+        # BUG-007: реплика не разобрана парсером (no_fact/unknown_word), в
+        # ней нет ни одного концепта или свойства и нет разобранного
+        # вопроса. Ответ по графу здесь опирался бы на случайный активный
+        # узел памяти («причем тут я?» → «Это узел.»), поэтому уточняем.
+        if (
+            decision.intent
+            in {
+                Intent.ANSWER_DIRECTLY,
+                Intent.ANSWER_WITH_HEDGE,
+                Intent.TELL_STORY,
+            }
+            and decision.reason != "belief question"
+            and result.error is not None
+            and not question_statements(result)
+            and not result.concepts()
+            and not result.properties()
+        ):
+            return self._simple_candidates(Intent.CLARIFY)
+
         if decision.intent is Intent.GREET:
             return self._greet_candidates(owner_id)
 
@@ -1802,6 +1846,18 @@ class Generator:
                     statement, subject, intents, owner_id
                 )
             return []
+
+        # BUG-007: вопрос не разобран парсером (ошибка no_fact/unknown_word
+        # и в реплике нет ни одного концепта или свойства). Нельзя брать
+        # тему из случайно активного узла памяти: иначе «причем тут я?»
+        # превращается в «Это узел.» по случайной связи графа. Вместо
+        # подстановки чужих слов честно уточняем.
+        if (
+            result.error is not None
+            and not result.concepts()
+            and not result.properties()
+        ):
+            return self._simple_candidates(Intent.CLARIFY)
 
         topic = decision.topic or topic_node(
             result,

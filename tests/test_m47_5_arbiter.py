@@ -269,6 +269,109 @@ def test_arbiter_tie_same_emotion_marker_picks_symbolic():
     assert chosen == "Трава — это растение, ура!"
 
 
+# --- BUG-001: ничья 0–0 в интенте без фактов -----------------------------
+
+
+def test_arbiter_zero_coverage_tie_empathize_picks_llm():
+    dialogue = make_dialogue()
+    trace: list[tuple[str, dict]] = []
+    dialogue._trace = lambda step, payload: trace.append((step, payload))
+    llm = (
+        "О, это здорово! Я с нетерпением жду твоего рассказа о том, "
+        "как прошёл твой день. Пожалуйста, продолжай!"
+    )
+
+    chosen = dialogue._choose_response(
+        "Здорово! Рад за тебя.",
+        llm,
+        ALLOWED,
+        generated(Intent.EMPATHIZE, text="Здорово! Рад за тебя."),
+        PARSED,
+        allowed=[],
+    )
+
+    assert chosen == llm
+    assert trace == [
+        (
+            "ARBITER",
+            {
+                "winner": "llm",
+                "coverage_symbolic": 0,
+                "coverage_llm": 0,
+                "reason": "zero_coverage_social",
+            },
+        )
+    ]
+
+
+def test_arbiter_zero_coverage_tie_picks_llm_for_social_intents():
+    llm = "О, это здорово! Продолжай, я слушаю."
+    for intent in (Intent.EMPATHIZE, Intent.SMALL_TALK, Intent.DIALOGUE_META):
+        dialogue = make_dialogue()
+        chosen = dialogue._choose_response(
+            "Здорово! Рад за тебя.",
+            llm,
+            ALLOWED,
+            generated(intent, text="Здорово! Рад за тебя."),
+            PARSED,
+            allowed=[],
+        )
+        assert chosen == llm, intent
+
+
+def test_arbiter_zero_coverage_tie_keeps_symbolic_for_unknown_intents():
+    symbolic = "Я не знаю, что такое квантовая хромодинамика."
+    for intent in (Intent.CLARIFY, Intent.ADMIT_IGNORANCE):
+        dialogue = make_dialogue()
+        chosen = dialogue._choose_response(
+            symbolic,
+            "Квантовая хромодинамика — раздел физики.",
+            ALLOWED,
+            generated(intent, text=symbolic),
+            PARSED,
+            allowed=[],
+        )
+        assert chosen == symbolic, intent
+
+
+def test_arbiter_zero_coverage_partial_keeps_symbolic():
+    dialogue = make_dialogue()
+    partial = VerificationResult(
+        allowed=True,
+        reason="partial_drop",
+        partial=True,
+        text="О, это здорово!",
+        dropped_sentences=("Трава — это камень.",),
+    )
+
+    chosen = dialogue._choose_response(
+        "Здорово! Рад за тебя.",
+        "О, это здорово!",
+        partial,
+        generated(Intent.EMPATHIZE, text="Здорово! Рад за тебя."),
+        PARSED,
+        allowed=[],
+    )
+
+    assert chosen == "Здорово! Рад за тебя."
+
+
+def test_arbiter_empathize_one_fact_tie_still_picks_symbolic():
+    dialogue = make_dialogue()
+    allowed = [fact("трава", RelationType.IS_A, "растение")]
+
+    chosen = dialogue._choose_response(
+        "Трава — это растение.",
+        "Трава — это растение?",
+        ALLOWED,
+        generated(Intent.EMPATHIZE, text="Трава — это растение."),
+        PARSED,
+        allowed=allowed,
+    )
+
+    assert chosen == "Трава — это растение."
+
+
 def test_emotion_markers_use_parser_lexicon():
     assert "радость" in _emotion_markers("Ура, отлично!")
     assert "благодарность" in _emotion_markers("Спасибо тебе")
