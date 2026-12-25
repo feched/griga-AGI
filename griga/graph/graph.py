@@ -174,6 +174,16 @@ class KnowledgeGraph:
                 return edge
         return None
 
+    def is_user_identity_edge(self, edge: Edge) -> bool:
+        """M51: является ли ребро identity-слотом пользователя (ADR-047 §5).
+
+        Публичная обёртка для рефлексии: ей нужно отличать функциональные
+        слоты профиля от обычных отношений без списков слов в learning.
+        """
+        return self._is_user_identity_edge(
+            edge, self.nodes.get(edge.source_id)
+        )
+
     @staticmethod
     def _is_user_identity_edge(edge: Edge, source: Node | None) -> bool:
         if source is None or source.node_type is not NodeType.USER:

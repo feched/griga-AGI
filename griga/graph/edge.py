@@ -17,6 +17,10 @@ STATUS_RETRACTED = "retracted"
 # M48 (ADR-048): типовая несовместимость или мусорный старый факт.
 # Ребро не используется в выводе, но остаётся в графе как история.
 STATUS_STRANGE = "strange"
+# M51 (ADR-051): значение функционального слота вытеснено более новым
+# (например, пользователь сменил место работы после рефлексии).
+# Ребро остаётся в графе как история, но в выводе не участвует.
+STATUS_STALE = "stale"
 
 # M47.3 (ADR-047 §5): область видимости ребра.
 SCOPE_GLOBAL = "global"
@@ -27,7 +31,7 @@ SCOPE_SHARED = "shared"
 
 ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
 INACTIVE_STATUSES = frozenset(
-    {STATUS_NEGATED, STATUS_RETRACTED, STATUS_STRANGE}
+    {STATUS_NEGATED, STATUS_RETRACTED, STATUS_STRANGE, STATUS_STALE}
 )
 VALID_STATUSES = ACTIVE_STATUSES | INACTIVE_STATUSES
 
@@ -81,7 +85,7 @@ class Edge:
 
     @property
     def is_negated(self) -> bool:
-        """Legacy: ребро не используется (``negated`` или ``retracted``)."""
+        """Legacy: ребро не используется (любой неактивный статус)."""
         return self.status in INACTIVE_STATUSES
 
     def to_row(self) -> dict[str, Any]:

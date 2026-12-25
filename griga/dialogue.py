@@ -17,6 +17,7 @@ import re
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from functools import lru_cache
 from typing import Iterable
 
@@ -27,6 +28,14 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
+from griga.learning.episode import EpisodeJournal, is_session_end_text
+from griga.learning.reflection import (
+    Reflection,
+    ReflectionReport,
+    latest_reflection_event,
+    reflection_edge_ids,
+    reflection_seed_nodes,
+)
 from griga.logger import TraceLogger
 from griga.perception import (
     AppliedParse,
@@ -36,6 +45,7 @@ from griga.perception import (
 )
 from griga.perception.materialize import (
     mark_legacy_strange,
+    statement_edge,
     statement_is_active,
 )
 from griga.perception.morphology import Morphology, normalize_word
@@ -256,6 +266,8 @@ class TurnResult:
     stats: dict[str, int] = field(default_factory=dict)
     # Режим хода: ``chat`` или ``ingest`` (M32).
     mode: str = "chat"
+    # M51: отчёт рефлексии, если этот ход закрыл сессию.
+    reflection: ReflectionReport | None = None
 
     @property
     def conflicts(self) -> int:
@@ -412,6 +424,19 @@ class Dialogue:
         self.recent_facts: list[Statement] = []
         # Последний объект прошлого хода для «Нет, это …» (M22).
         self._last_object_id: uuid.UUID | None = None
+        # M51 (ADR-051): журнал эпизода и пост-сессионная рефлексия.
+        self.episode_journal = EpisodeJournal(
+            self.session_id, self.owner_id
+        )
+        self.episode = self.episode_journal.episode
+        self.reflection: ReflectionReport | None = None
+        self._session_closed = False
+        # Событие рефлексии, чьи рёбра поднимаются в следующем ходе.
+        self._pending_reflection_event: uuid.UUID | None = None
+        self._turn_reflection_event: uuid.UUID | None = None
+        previous_reflection = latest_reflection_event(self.graph)
+        if previous_reflection is not None:
+            self._pending_reflection_event = previous_reflection.id
 
     def _ensure_self_node(self) -> Node:
         """Сид-узел [Гриша]: «ты/тебе/тебя» в речи пользователя (M13)."""
@@ -649,6 +674,7 @@ class Dialogue:
     def turn(self, text: str) -> TurnResult:
         self.last_llm_text = None
         self.last_llm_verification = None
+        self._turn_reflection_event = None
         self._trace("USER_INPUT", text)
         restore_snapshot = (
             self._previous_snapshot() if is_restore_request(text) else None
@@ -692,6 +718,12 @@ class Dialogue:
         if parse.error is not None:
             self._trace("PARSER_ERROR", asdict(parse.error))
 
+        # M51: снимок весов/статусов до записи — журнал эпизода должен
+        # знать, какие существующие рёбра затронул ход (повтор, hebb и т.п.).
+        before_edge_state = {
+            edge.id: (edge.weight, edge.status)
+            for edge in self.graph.edges.values()
+        }
         applied = apply_parse(
             parse,
             self.graph,
@@ -731,6 +763,12 @@ class Dialogue:
             turn_index=self.turn_index,
         )
 
+        # M51: рёбра, изменённые/созданные рефлексией, поднимаются в
+        # следующем ходе как свежие сиды (clamp 1.0) — один раз.
+        reflection_event_id, reflection_seeds = (
+            self._consume_reflection_seeds()
+        )
+        self._turn_reflection_event = reflection_event_id
         if restore_snapshot is not None:
             # M50.3: «все те же» возвращает активные узлы прошлого
             # содержательного хода, не размывая их новым затуханием.
@@ -743,7 +781,7 @@ class Dialogue:
             self.spreader.last_memory = memory
         else:
             # M50.1/M50.5: остаточная активация + взвешенная волна.
-            seeds = self._seed_nodes(parse)
+            seeds = list(self._seed_nodes(parse)) + reflection_seeds
             activation = self.spreader.step(
                 seeds,
                 prior_state=self.activation_state,
@@ -826,6 +864,20 @@ class Dialogue:
             self.learning_log.extend(learned)
             self.learning_log.extend(forgotten)
 
+        # M51 (ADR-051): фиксируем ход в журнале эпизода. created — новые
+        # рёбра, updated — существующие рёбра, затронутые ходом (включая
+        # повтор-подтверждение и шаги Хебба/забывания).
+        updated_edges = self._collect_updated_edges(
+            parse, before_edge_state, applied, (*learned, *forgotten)
+        )
+        self.episode_journal.record_turn(
+            created_edge_ids=[edge.id for edge in applied.created_edges],
+            updated_edges=updated_edges,
+            user_text=text,
+            assistant_text=generated.text,
+            intent=generated.intent.value,
+        )
+
         # Ошибка разбора живёт до первого понятного хода; вопрос
         # «что тебе не понятно?» читает её до обновления состояния.
         if (
@@ -863,6 +915,10 @@ class Dialogue:
         self.history.append((text, generated.text))
         self.last_response = generated.text
         self.turn_index += 1
+        # M51: явное закрытие сессии запускает пост-сессионную рефлексию.
+        reflection_result: ReflectionReport | None = None
+        if is_session_end_text(text):
+            reflection_result = self.close_session()
         self._trace("FINAL_RESPONSE", generated.text)
 
         return TurnResult(
@@ -882,6 +938,7 @@ class Dialogue:
                 "edges_added": applied.edge_count,
                 "nodes_activated": len(memory.items),
             },
+            reflection=reflection_result,
         )
 
     @property
@@ -960,6 +1017,10 @@ class Dialogue:
             },
         )
 
+        before_edge_state = {
+            edge.id: (edge.weight, edge.status)
+            for edge in self.graph.edges.values()
+        }
         applied = apply_parse(
             parse,
             self.graph,
@@ -1039,6 +1100,16 @@ class Dialogue:
         # вопрос «тебе всё понятно?» не отвечал «да» после шумного текста.
         self.last_unknown_words = tuple(
             dict.fromkeys(parse.unknown_words)
+        )
+        updated_edges = self._collect_updated_edges(
+            parse, before_edge_state, applied, ()
+        )
+        self.episode_journal.record_turn(
+            created_edge_ids=[edge.id for edge in applied.created_edges],
+            updated_edges=updated_edges,
+            user_text=text,
+            assistant_text=response,
+            intent="ingest",
         )
         self.turn_index += 1
         self._trace("SYMBOLIC_RESPONSE", response)
@@ -1710,6 +1781,16 @@ class Dialogue:
                 continue
             add_edge(edge)
 
+        # M51: рёбра из события рефлексии видны в белом списке следующего
+        # хода, даже если топ-K рабочей памяти не удержал оба конца.
+        if self._turn_reflection_event is not None:
+            for edge_id in reflection_edge_ids(
+                self.graph, self._turn_reflection_event
+            ):
+                edge = self.graph.edges.get(edge_id)
+                if edge is not None and edge.is_active:
+                    add_edge(edge)
+
         facts = [_fact_line(statement) for statement in statements]
         if not facts:
             # Фактов нет — даём LLM хотя бы тему разговора.
@@ -1730,6 +1811,116 @@ class Dialogue:
                 seen.add(node.id)
                 seeds.append(node)
         return seeds
+
+    # --- M51 (ADR-051): эпизод, закрытие сессии и рефлексия --------------
+
+    def _consume_reflection_seeds(
+        self,
+    ) -> tuple[uuid.UUID | None, list[Node]]:
+        """Забирает сиды из последнего события рефлексии (один раз)."""
+        event_id = self._pending_reflection_event
+        if event_id is None:
+            return None, []
+        self._pending_reflection_event = None
+        return event_id, reflection_seed_nodes(self.graph, event_id)
+
+    def _collect_updated_edges(
+        self,
+        parse: ParseResult,
+        before_state: dict[uuid.UUID, tuple[float, str]],
+        applied: AppliedParse,
+        changes: tuple[EdgeChange, ...],
+    ) -> list[tuple[uuid.UUID, float, float]]:
+        """Существующие рёбра, затронутые ходом: (id, вес до, вес после)."""
+        created_ids = {edge.id for edge in applied.created_edges}
+        order: list[uuid.UUID] = []
+        seen: set[uuid.UUID] = set()
+        fallback_before: dict[uuid.UUID, float] = {}
+
+        def note(edge_id: uuid.UUID, before: float) -> None:
+            if edge_id in created_ids or edge_id in seen:
+                return
+            seen.add(edge_id)
+            order.append(edge_id)
+            fallback_before[edge_id] = float(before)
+
+        for edge in self.graph.edges.values():
+            previous = before_state.get(edge.id)
+            if previous is None:
+                continue
+            if (edge.weight, edge.status) != previous:
+                note(edge.id, previous[0])
+
+        if applied.duplicate_edges:
+            for statement in parse.statements:
+                if not statement.is_fact:
+                    continue
+                edge = statement_edge(
+                    self.graph, statement, self.owner_id
+                )
+                if edge is not None and edge.id in before_state:
+                    note(edge.id, before_state[edge.id][0])
+
+        for change in changes:
+            edge_id = getattr(change, "edge_id", None)
+            if edge_id is None:
+                continue
+            previous = before_state.get(edge_id)
+            before_weight = (
+                previous[0]
+                if previous is not None
+                else getattr(
+                    change,
+                    "before",
+                    fallback_before.get(edge_id, 0.0),
+                )
+            )
+            note(edge_id, before_weight)
+
+        result: list[tuple[uuid.UUID, float, float]] = []
+        for edge_id in order:
+            edge = self.graph.edges.get(edge_id)
+            if edge is None:
+                edge = getattr(self.graph, "_all_edges", {}).get(edge_id)
+            if edge is None:
+                continue
+            previous = before_state.get(edge_id)
+            before_weight = (
+                previous[0]
+                if previous is not None
+                else fallback_before.get(edge_id, edge.weight)
+            )
+            result.append((edge_id, float(before_weight), float(edge.weight)))
+        return result
+
+    def close_session(
+        self, now: datetime | None = None
+    ) -> ReflectionReport:
+        """Закрывает сессию: сохраняет эпизод и запускает рефлексию."""
+        if self._session_closed and self.reflection is not None:
+            return self.reflection
+        self.episode_journal.close(now)
+        self.episode_journal.persist(self.graph)
+        report = Reflection(self.graph).run(self.episode)
+        self.reflection = report
+        self._session_closed = True
+        # Сиды рефлексии поднимает СЛЕДУЮЩАЯ сессия (новый Dialogue ищет
+        # последнее событие рефлексии при старте). В этом же Dialogue после
+        # закрытия сессии они бы воскрешали остаточную активацию прошлых
+        # ходов и мешали естественному затуханию (M50).
+        self._trace(
+            "REFLECTION",
+            {
+                "episode_id": report.episode_id,
+                "event_id": (
+                    str(report.event_id) if report.event_id else None
+                ),
+                "operations": dict(report.operations),
+                "modified": len(report.modified),
+                "created": len(report.created),
+            },
+        )
+        return report
 
 
 def _fact_line(statement: Statement) -> str:

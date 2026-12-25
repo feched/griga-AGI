@@ -292,6 +292,30 @@ def _new_dialogue(
     )
 
 
+def _finish_session(dialogue) -> None:
+    """M51 (ADR-051): закрывает сессию и печатает итог рефлексии."""
+    if dialogue is None or not getattr(dialogue, "episode", None) or not dialogue.episode.turns:
+        return
+    try:
+        report = dialogue.close_session()
+    except Exception as exc:  # noqa: BLE001 - выход не должен падать из-за рефлексии
+        print(f"Рефлексия сессии не выполнена: {exc}")
+        return
+    ops = ", ".join(
+        f"{name}={count}"
+        for name, count in report.operations.items()
+        if count
+    )
+    print(
+        f"Сессия {dialogue.session_id} закрыта: {ops or 'без изменений'}; "
+        f"изменено {len(report.modified)}, создано {len(report.created)}."
+    )
+    print(
+        "Повторить рефлексию: python -m griga reflect "
+        f"--session {dialogue.session_id}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
@@ -353,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
                 raw = input("\nвы › ")
             except (EOFError, KeyboardInterrupt):
                 print("\nДо встречи.")
+                _finish_session(dialogue)
                 break
 
             text = raw.strip()
@@ -373,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
             name = command.name
             if name in {"/quit", "/exit"}:
                 print("До встречи.")
+                _finish_session(dialogue)
                 break
             if name in {"/help", "/?"}:
                 _print_help()
@@ -411,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not command.argument:
                     print("Укажи имя: /user Алиса")
                     continue
+                _finish_session(dialogue)
                 user = directory.ensure(command.argument)
                 graph = KnowledgeGraph(storage, owner_id=user.id)
                 dialogue = _new_dialogue(

@@ -108,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="текстовый файл для команды ingest (UTF-8)",
     )
     parser.add_argument(
+        "--session",
+        default=None,
+        help="id сессии для команды reflect",
+    )
+    parser.add_argument(
         "command",
         nargs="?",
         choices=[
@@ -119,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
             "history",
             "safety",
             "language",
+            "reflect",
         ],
         default="status",
         help=(
@@ -126,6 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
             "visualize — граф в браузере, users — пользователи, "
             "history — аудит изменений, safety — политика безопасности, "
             "language — сменить язык профиля (ru|en|zh), "
+            "reflect — пост-сессионная рефлексия по сессии, "
             "status — состояние"
         ),
     )
@@ -195,10 +202,17 @@ def _run_chat(
         if once_text:
             turn = dialogue.turn(once_text)
             _report_turn(turn)
+            # M51: одноразовый запуск — тоже завершённая сессия.
+            dialogue.close_session()
             return 0
 
         print(f"Пользователь: {user.name}")
-        print("Гриша v0.3. Пиши факты или вопросы. Выход: «выход».")
+        print(f"Сессия: {dialogue.session_id}")
+        print(
+            "Гриша v0.3. Пиши факты или вопросы. "
+            "Выход: «выход»; рефлексия: python -m griga reflect "
+            f"--session {dialogue.session_id}."
+        )
         while True:
             try:
                 raw = input("Вы: ")
@@ -209,12 +223,17 @@ def _run_chat(
             text = raw.strip()
             if not text:
                 continue
-            if text.lower() in {"выход", "exit", "quit", "пока"}:
+            if text.lower() in {"выход", "exit", "quit", "пока", "спать"}:
                 print("Гриша: До встречи.")
                 break
 
             turn = dialogue.turn(text)
             _report_turn(turn)
+
+        # M51 (ADR-051): закрытие сессии сохраняет эпизод и запускает
+        # пост-сессионную рефлексию (идемпотентно, если «пока» уже закрыло).
+        if dialogue.episode.turns:
+            dialogue.close_session()
 
     return 0
 
@@ -393,6 +412,69 @@ def _run_language(user_name: str | None, code: str | None) -> int:
     return 0
 
 
+def _run_reflect(cfg, session_id: str | None, storage=None) -> int:
+    """M51 (ADR-051): ручной запуск рефлексии по сохранённому эпизоду."""
+    from griga.env import load_dotenv
+    from griga.graph.graph import KnowledgeGraph
+    from griga.learning.episode import load_episode, save_episode
+    from griga.learning.reflection import Reflection
+    from griga.storage.postgres import PostgresStorage
+
+    if not session_id:
+        print("Укажи сессию: python -m griga reflect --session <id>")
+        return 2
+
+    owns_storage = storage is None
+    if owns_storage:
+        load_dotenv()
+        try:
+            storage = PostgresStorage()
+            storage.init_schema()
+        except Exception as exc:  # noqa: BLE001 - CLI должен объяснить сбой
+            print(f"Не удалось подключиться к PostgreSQL: {exc}")
+            print(
+                "Проверь .env и запусти "
+                ".\\.venv\\Scripts\\python.exe -m scripts.init_db"
+            )
+            return 1
+
+    try:
+        graph = KnowledgeGraph(storage)
+        episode = load_episode(graph, session_id)
+        if episode is None:
+            print(f"Эпизод сессии {session_id!r} не найден.")
+            return 1
+        if episode.ended_at is None:
+            episode.close()
+        save_episode(graph, episode)
+        report = Reflection(graph).run(episode)
+    finally:
+        if owns_storage:
+            storage.close()
+
+    print(
+        f"ReflectionReport: episode={report.episode_id} "
+        f"event={report.event_id}"
+    )
+    print(
+        "операции: "
+        + ", ".join(
+            f"{name}={count}" for name, count in report.operations.items()
+        )
+    )
+    print(
+        f"изменено рёбер: {len(report.modified)}; "
+        f"создано: {len(report.created)}"
+    )
+    for change in report.modified + report.created:
+        print(
+            f"  {change.operation}: {change.edge_id} "
+            f"w {change.before_weight:.4f} -> {change.after_weight:.4f}, "
+            f"status {change.before_status} -> {change.after_status}"
+        )
+    return 0
+
+
 def _run_history(cfg, limit: int = 20) -> int:
     from griga.env import load_dotenv
     from griga.storage.postgres import PostgresStorage
@@ -477,6 +559,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "language":
         return _run_language(args.user, args.value or args.language)
+
+    if args.command == "reflect":
+        return _run_reflect(cfg, args.session)
 
     print(f"Griga AGI v{__version__} — каркас проекта.")
     print(f"storage: {cfg.storage.backend} ({cfg.storage.database_url_env})")
