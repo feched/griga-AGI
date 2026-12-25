@@ -26,6 +26,7 @@
 | ADR-047 | Belief-state, ретракция и гранулярность Верификатора | accepted      | [`0047-belief-state-and-verifier-granularity.md`](0047-belief-state-and-verifier-granularity.md) |
 | ADR-048 | Азбука: понимание языка через знания | accepted | [`0048-azbuka.md`](0048-azbuka.md) |
 | ADR-050 | Контекст и остаточная активация (M50) | accepted | [`0050-context-and-lingering-activation.md`](0050-context-and-lingering-activation.md) |
+| ADR-051 | Reflection v0 — пост-сессионный пересмотр графа (M51) | accepted | [`0051-reflection-v0.md`](0051-reflection-v0.md) |
 
 ## Ближайшие недостающие решения для v0.1
 
