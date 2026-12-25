@@ -5,6 +5,71 @@
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-25
+
+### Добавлено
+
+- **M51 — Reflection v0 (ADR-051):** пост-сессионный пересмотр весов и
+  статусов существующих рёбер графа без LLM и без списков тем/слов;
+  новые типы узлов не вводятся (создаются только `inferred`-рёбра
+  `is_a`).
+  - **Журнал эпизода (`griga/learning/episode.py`):**
+    `TurnRecord`, `SessionEpisode`, `EpisodeJournal`;
+    `is_session_end_text` («пока», «спать», «до встречи», «до
+    свидания», «выход», `exit`, `quit`, `/end`, `/close`, `/exit`,
+    `/quit`). Эпизод хранится как `NodeType.EVENT` с
+    `kind="session_episode"` и пишется при закрытии сессии;
+    `load_episode`/`load_latest_episode` восстанавливают его из графа.
+  - **Рефлексия (`griga/learning/reflection.py`):**
+    `Reflection(kg, *, repeat_boost=1.10, conflict_penalty=0.95,
+    reaction_penalty=0.90, max_is_a_depth=2).run(episode) ->
+    ReflectionReport`; `ReflectionEdgeChange`. Пять операций:
+    `repeat` (≥2 ходов → вес ×1.10, `asserted → confirmed`),
+    `conflict_triple` (тот же слот с другим объектом →
+    `validation="conflict"` и вес ×0.95 у обоих; аксиомы
+    азбуки/самомодели исключены), `conflict_slot` (функциональный слот
+    идентичности: старое `stale`, новое `asserted` по хронологии
+    эпизода), `reaction` (негативный маркер парсера в следующей
+    реплике → рёбра хода с источником `SELF` ×0.90), `is_a_closure`
+    (двустороннее замыкание активных `is_a` вокруг новых рёбер до
+    глубины 2, `inferred=True`, вес `min` пути). Слот —
+    `relation_type` + `metadata["label"]` для `related_to`.
+  - **Аудит и идемпотентность:** узел `NodeType.EVENT` с
+    `kind="reflection"` хранит `episode_id`, `session_id`,
+    `operations`, `modified_edge_ids`, `created_edge_ids`, `timestamp`,
+    `changes`; повторный `run(episode)` возвращает восстановленный
+    отчёт без повторных изменений.
+  - **Статус `stale`:** `STATUS_STALE = "stale"` в `griga/graph/edge.py`
+    (неактивный статус, `is_negated == True`, вес `MIN_WEIGHT`);
+    публичная обёртка `KnowledgeGraph.is_user_identity_edge(edge)`.
+  - **Диалог и следующий ход:** `Dialogue` ведёт `EpisodeJournal`,
+    пишет `TurnRecord` в `turn`/`_turn_learning`, закрывает сессию по
+    «пока»/«спать»/команде или явным `close_session()`; `TurnResult`
+    расширен полем `reflection`. Следующая сессия одноразово поднимает
+    концы активных изменённых/созданных рёбер (`reflection_seed_nodes`)
+    в `Spreader.step` и добавляет их в `_llm_context`; `stale`-рёбра
+    сидов не дают.
+  - **CLI и agent:** `python -m griga reflect --session <id>` печатает
+    `ReflectionReport` (коды возврата 0/1/2); `chat`/`--text` и agent
+    CLI закрывают сессию при выходе, печатают `Сессия: <id>` и итог
+    рефлексии.
+  - **Тесты:** `tests/learning/test_reflection.py` (10 unit) и
+    `tests/integration/test_reflection_flow.py` (3 integration).
+  - **Документация:** ADR-051, `docs/reports/REFLECTION_V0_REPORT.md`.
+
+### Изменено
+
+- `griga.__version__` → `0.10.0`; README/ROADMAP/Home/USAGE и индекс
+  ADR актуализированы под v0.10.0.
+
+### Гейты v0.10.0
+
+- `pytest`: 1040 passed, 6 skipped, 0 failed (1046 тестов = 1033
+  базовых + 13 новых M51; 6 локальных replay-тестов M46/M47.2/M48
+  пропущены из-за отсутствующих логов).
+- `run_eval`: 20/20; `run_multi_turn`: 64/64 ходов (5/5 сценариев),
+  инварианты графа 2/2.
+
 ## [0.9.1] — 2026-12-24
 
 ### Исправлено
