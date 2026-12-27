@@ -765,6 +765,44 @@ _NARRATIVE_VERBS = frozenset(
     }
 )
 
+# BUG-009: краткие прилагательные «намерен» и «готов» с инфинитивом:
+# «я намерен поговорить», «я готов обсудить». Без инфинитива это
+# обычное свойство («Я намерен», «Готов к экзамену»), поэтому форма
+# проверяется только вместе с инфинитивом.
+_INVITATION_MODAL_ADJECTIVE_FORMS = frozenset(
+    {
+        "намерен",
+        "намерена",
+        "намерено",
+        "намерены",
+        "готов",
+        "готова",
+        "готово",
+        "готовы",
+    }
+)
+# pymorphy2 разбирает «намерена/намерены» как причастие от «намерить»,
+# поэтому дополнительно проверяем лемму, если разбор дал прилагательное.
+_INVITATION_MODAL_ADJECTIVE_LEMMAS = frozenset({"намеренный", "готовый"})
+# Диалоговые глаголы: модальная связка + такой инфинитив — намерение
+# поговорить (приглашение), а не факт-действие.
+_DIALOGUE_VERBS = frozenset(
+    {
+        "поговорить",
+        "поболтать",
+        "побеседовать",
+        "пообщаться",
+        "потрещать",
+        "обсудить",
+        "обсуждать",
+        "спросить",
+        "рассказать",
+        "рассказывать",
+        "говорить",
+        "разговаривать",
+    }
+)
+
 # Время события (M13): наречия и часы.
 _TEMPORAL_ADVERBS = frozenset(
     {
@@ -1111,6 +1149,7 @@ class PerceptionParser:
             # а не факты: синтаксис не должен писать их в граф.
             intent_only = index == 0 and (
                 markers.narrative_start
+                or markers.dialogue_invitation
                 or markers.explain_failure
                 or markers.connection_question
             )
@@ -1216,6 +1255,21 @@ class PerceptionParser:
                 ]
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
+            # BUG-009: «я намерен с тобой поговорить» — глагол разговора
+            # не теряется, хотя реплика не создаёт факт-свойство.
+            if index == 0 and markers.dialogue_invitation:
+                invitation = self._dialogue_infinitive(sentence, tree)
+                if invitation is not None:
+                    lemma, form = invitation
+                    mentions.append(
+                        Mention(
+                            lemma=lemma,
+                            form=form,
+                            pos="INFN",
+                            node_type=NodeType.CONCEPT,
+                            features={"dialogue_invitation": "true"},
+                        )
+                    )
             if is_question and markers.definition:
                 # Мета-вопрос «что значит…» не должен порождать факт
                 # «пользователь съел яблоко» (M15).
@@ -1233,6 +1287,18 @@ class PerceptionParser:
             if term is not None:
                 mentions.append(term)
 
+        if markers.dialogue_invitation:
+            # BUG-009: «намерен/готов» здесь — модальная связка, а не
+            # свойство пользователя; узел-свойство не нужен.
+            mentions = [
+                mention
+                for mention in mentions
+                if not (
+                    mention.node_type is NodeType.PROPERTY
+                    and mention.lemma
+                    in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+                )
+            ]
         deduped_statements = self._dedupe_statements(statements)
         # M45: оценка состояния пользователя не становится свойством.
         deduped_statements = [
@@ -1517,6 +1583,14 @@ class PerceptionParser:
         narrative_start = self._is_narrative_start(
             sentences[0] if sentences else text, tree
         )
+        # BUG-002/M13: «хочу рассказать, как прошёл день» уже размечен как
+        # начало рассказа; приглашение к беседе его не перебивает.
+        dialogue_invitation = (
+            not narrative_start
+            and self._is_dialogue_invitation(
+                sentences[0] if sentences else text, tree
+            )
+        )
         explain_failure = bool(is_question) and self._is_explain_failure(
             sentences[0] if sentences else text
         )
@@ -1605,6 +1679,7 @@ class PerceptionParser:
             correction=correction,
             definition=definition,
             narrative_start=narrative_start,
+            dialogue_invitation=dialogue_invitation,
             explain_failure=explain_failure,
             understanding_check=understanding_check,
             word_definition=word_definition,
@@ -1706,6 +1781,101 @@ class PerceptionParser:
                     for item in rest
                 ):
                     return True
+        return False
+
+    def _is_dialogue_invitation(
+        self, sentence: str, tree: SyntaxTree | None
+    ) -> bool:
+        """«Я намерен / собираюсь / хочу / готов поговорить» (BUG-009).
+
+        Модальная связка (краткое прилагательное «намерен/готов», глагол
+        «хотеть» или возвратный «собираться») + диалоговый инфинитив в
+        первом лице — намерение поговорить, а не факт-свойство
+        «пользователь намеренный».
+
+        Инвариант M13 сохраняется: «Собираюсь устроить уборку» — не
+        диалоговый глагол, поэтому остаётся фактом-действием, а не
+        приглашением и не narrative_start.
+        """
+        return self._dialogue_infinitive(sentence, tree) is not None
+
+    def _dialogue_infinitive(
+        self, sentence: str, tree: SyntaxTree | None
+    ) -> tuple[str, str] | None:
+        """Возвращает ``(лемма, форма)`` диалогового инфинитива (BUG-009)."""
+        stripped = sentence.strip()
+        if stripped.endswith("?"):
+            return None
+        words = _WORD_RE.findall(stripped)
+        if not words:
+            return None
+        explicit_first = any(
+            normalize_word(word) in {"я", "мы"} for word in words
+        )
+
+        if tree is not None:
+            for token in tree.tokens:
+                if not self._is_invitation_modal(token, explicit_first):
+                    continue
+                for child in token.children:
+                    if (
+                        child.feats.get("VerbForm") == "Inf"
+                        or self.morph.pos(child.form) == "INFN"
+                    ):
+                        lemma = self.morph.normal_form(child.form)
+                        if lemma in _DIALOGUE_VERBS:
+                            return (lemma, child.form.lower())
+                # Инфинитив может быть не прямым ребёнком (например,
+                # разорван обстоятельством): ищем зависимый xcomp/inf.
+                for child in tree.tokens:
+                    if child.head != token.id:
+                        continue
+                    if self.morph.pos(child.form) != "INFN":
+                        continue
+                    lemma = self.morph.normal_form(child.form)
+                    if lemma in _DIALOGUE_VERBS:
+                        return (lemma, child.form.lower())
+            return None
+
+        modal_index: int | None = None
+        for index, word in enumerate(words):
+            norm = normalize_word(word)
+            lemma = self.morph.normal_form(word)
+            if norm in _INVITATION_MODAL_ADJECTIVE_FORMS:
+                modal_index = index
+                continue
+            if (
+                self.morph.pos(word) == "VERB"
+                and lemma in _MODAL_LEMMAS
+                and (
+                    self.morph.feature(word, "person") == "1per"
+                    or explicit_first
+                )
+            ):
+                modal_index = index
+        if modal_index is None:
+            return None
+        for word in words[modal_index + 1 :]:
+            if self.morph.pos(word) != "INFN":
+                continue
+            lemma = self.morph.normal_form(word)
+            if lemma in _DIALOGUE_VERBS:
+                return (lemma, word.lower())
+        return None
+
+    def _is_invitation_modal(
+        self, token: SyntaxToken, explicit_first: bool
+    ) -> bool:
+        """Модальная связка намерения в первом лице (BUG-009)."""
+        norm = normalize_word(token.form)
+        lemma = self.morph.normal_form(token.form)
+        if token.is_adjective and (
+            norm in _INVITATION_MODAL_ADJECTIVE_FORMS
+            or lemma in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+        ):
+            return True
+        if token.is_verb and lemma in _MODAL_LEMMAS:
+            return token.feats.get("Person") == "1" or explicit_first
         return False
 
     def _is_explain_failure(self, sentence: str) -> bool:

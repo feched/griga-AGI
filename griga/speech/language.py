@@ -38,11 +38,19 @@ _LANGUAGE_ALIASES = {
     "zh-hant": "zh",
 }
 
+# Письменности CJK: кана, хангыль, унифицированные идеограммы (включая
+# расширение A) и CJK-пунктуация (U+3000–U+303F). Используется и
+# детектором языка, и pre-emptive CJK-retry стилиста (BUG-010).
 _CJK_RE = re.compile(
-    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]"
+    "[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]"
 )
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
+
+
+def has_cjk(text: str | None) -> bool:
+    """True, если в тексте есть иероглифы или символы CJK (BUG-010)."""
+    return bool(text and _CJK_RE.search(text))
 
 
 def detect_language(text: str) -> str:

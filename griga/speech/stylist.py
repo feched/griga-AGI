@@ -14,13 +14,27 @@ from collections.abc import Iterable
 
 import requests
 
-from griga.speech.language import DEFAULT_LANGUAGE, language_name
+from griga.speech.language import (
+    DEFAULT_LANGUAGE,
+    has_cjk,
+    language_name,
+)
 
 
 DEFAULT_MODEL = "ilyagusev/saiga_llama3:latest"
 DEFAULT_REASONING_MODEL = "qwen2.5:7b"
 DEFAULT_URL = "http://localhost:11434"
 DEFAULT_TIMEOUT = 60.0
+
+
+def cjk_retry_note(language: str) -> str:
+    """Заметка для pre-emptive повтора, если Qwen ушёл в иероглифы (BUG-010)."""
+    lang = language_name(language)
+    return (
+        "Предыдущий ответ содержал китайские иероглифы. "
+        f"Напиши ответ заново ТОЛЬКО на {lang} языке, "
+        "без китайских иероглифов и любых символов CJK."
+    )
 
 # M42: интенты, где важнее скорость рассуждения, чем живой стиль.
 # «Почему происходит извержение?» Qwen 2.5 отвечает за ~0.8 s и не хуже
@@ -126,11 +140,23 @@ class LLMStylist:
         )
         lang = language_name(language)
         retry_text = f"\n{retry_note.strip()}\n" if retry_note else ""
+        # BUG-010: Qwen 2.5 периодически вставляет китайский текст в
+        # русский ответ. Для не-zh сессии запрещаем иероглифы явно; в
+        # zh-сессии китайский — целевой язык, запрет не добавляем.
+        cjk_rule = (
+            ""
+            if language == "zh"
+            else "ЗАПРЕЩЕНО использовать китайские иероглифы и любые "
+            "символы CJK (汉字, かな, 한글, CJK-пунктуация) — даже в "
+            "примерах, цитатах и переводах. Весь ответ — только на "
+            f"{lang} языке, без единого символа CJK.\n"
+        )
 
         return (
             f"ВНИМАНИЕ: Отвечай ТОЛЬКО на {lang} языке. "
             f"Не смешивай языки. Если не знаешь слова на {lang} языке, "
             "используй слова из фактов.\n"
+            f"{cjk_rule}"
             "Ты — Гриша, дружелюбный ИИ-собеседник.\n"
             "СИТУАЦИЯ:\n"
             f'Пользователь написал: "{user_input}"\n\n'
@@ -222,6 +248,33 @@ class LLMStylist:
             )
             model = self.model_name
             text = self._request(model, messages)
+        # BUG-010: точечный pre-emptive повтор, если не-zh сессия получила
+        # ответ с CJK-символами. Не более одного повтора; для zh-сессии
+        # китайский допустим и повтора нет. Если повтор снова с CJK,
+        # возвращаем его — дальше отклонит Верификатор в Dialogue.
+        if (
+            text is not None
+            and language != "zh"
+            and has_cjk(text)
+        ):
+            logger.info(
+                "LLM-стилист вернул CJK для языка %s, pre-emptive повтор",
+                language,
+            )
+            combined_note = cjk_retry_note(language)
+            if retry_note:
+                combined_note = f"{retry_note.strip()}\n{combined_note}"
+            retry_messages = self.build_messages(
+                user_text=user_text,
+                facts=facts,
+                intent=intent,
+                unknown_words=unknown_words,
+                language=language,
+                retry_note=combined_note,
+            )
+            retry_text = self._request(model, retry_messages)
+            if retry_text is not None:
+                text = retry_text
         self.last_model_name = model
         return text
 

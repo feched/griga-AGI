@@ -172,6 +172,11 @@ ZERO_COVERAGE_LLM_INTENTS = frozenset(
     }
 )
 
+# BUG-008: слабые ack-конструкции, которые всего лишь повторяют факт
+# («Понял: ты — намеренный.»), не давая содержательного ответа. Только явный
+# список: concept-ack вроде ack_name («Понял: тебя зовут Саша.») сюда не входит.
+WEAK_ACK_PROPERTY_CONSTRUCTIONS = frozenset({"ack_property"})
+
 _COVERAGE_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
 
 
@@ -247,6 +252,50 @@ def _emotion_markers(text: str) -> set[str]:
         if label is not None:
             markers.add(label)
     return markers
+
+
+# BUG-011: честное незнание/отрицание в ответе LLM на «почему/за что»
+# без фактов — не повод заменять его шаблоном «Я не знаю, почему…».
+_WHY_HONEST_RE = re.compile(
+    r"\b(?:"
+    r"не\s+зна(?:ю|ем|ет|ют)|"
+    r"нет\s+информации|"
+    r"не\s+помню|"
+    r"не\s+отключал(?:а|и|о)?|"
+    r"без\s+понятия|"
+    r"не\s+могу\s+сказать|"
+    r"не\s+говорил(?:а|и)?|"
+    r"не\s+заявлял(?:а|и)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_WHY_CAUSE_RE = re.compile(
+    r"\b(?:потому\s+что|так\s+как|из-за|оттого|поэтому|ибо)\b",
+    re.IGNORECASE,
+)
+_WHY_EMOTION_RE = re.compile(
+    r"\b(?:"
+    r"рад|рада|рады|"
+    r"счастлив(?:а|ы)?|"
+    r"огорч[её]н(?:а|ы)?|"
+    r"доволен|довольна|довольны|"
+    r"расстроен(?:а|ы)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_WHY_NEGATION_BEFORE_RE = re.compile(r"(?:^|\W)не\s+$", re.IGNORECASE)
+
+
+def _why_claims_cause_or_emotion(text: str) -> bool:
+    """BUG-011: заявляет ли LLM причину или эмоцию в ответе на «почему»."""
+    normalized = (text or "").casefold().replace("ё", "е")
+    if _WHY_CAUSE_RE.search(normalized):
+        return True
+    for match in _WHY_EMOTION_RE.finditer(normalized):
+        prefix = normalized[max(0, match.start() - 8):match.start()]
+        if not _WHY_NEGATION_BEFORE_RE.search(prefix):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -1584,12 +1633,30 @@ class Dialogue:
             and coverage_symbolic == 0
             and coverage_llm == 0
         ):
-            # BUG-004: в «почему/за что» без единого факта в графе LLM
-            # не должна подменять честное «не знаю» выдуманной
-            # причиной/эмоцией («Я рад, что могу помогать людям…»).
-            winner, reason = "symbolic", "why_no_facts"
+            # BUG-011: сужаем guard BUG-004. Честное отрицание/незнание
+            # («не знаю», «нет информации», «не отключал») и нейтральный
+            # ответ без заявленной причины/эмоции не подменяем шаблоном.
+            # Блокируем только выдуманную причину/эмоцию.
+            why_text = (llm_text or "").casefold().replace("ё", "е")
+            if _WHY_HONEST_RE.search(why_text):
+                winner, reason = "llm", "why_honest_llm"
+            elif _why_claims_cause_or_emotion(why_text):
+                winner, reason = "symbolic", "why_no_facts"
+            else:
+                winner, reason = "llm", "why_no_claims"
         elif _emotion_markers(llm_text) - _emotion_markers(symbolic_text):
             winner, reason = "llm", "emotion_tiebreak"
+        elif (
+            not verification.partial
+            and coverage_symbolic == 0
+            and coverage_llm == 0
+            and self._is_weak_property_ack(generated)
+        ):
+            # BUG-008: на ничьей 0–0 слабый ack по property-узлу
+            # («Понял: ты — намеренный.») — не ответ; разрешённый
+            # LLM-ответ содержательнее. Концептные ack (имя и т.п.)
+            # остаются symbolic.
+            winner, reason = "llm", "weak_ack_property"
         elif (
             not verification.partial
             and coverage_symbolic == 0
@@ -1612,6 +1679,25 @@ class Dialogue:
             },
         )
         return llm_text if winner == "llm" else symbolic_text
+
+    def _is_weak_property_ack(self, generated: GeneratedResponse) -> bool:
+        """BUG-008: слабый ack, опирающийся на узел типа ``property``.
+
+        Fail-closed: нужна явная слабая ack-конструкция AND хотя бы один
+        использованный узел графа с типом ``PROPERTY``.
+        """
+        construction_id = getattr(generated, "construction_id", "")
+        if construction_id not in WEAK_ACK_PROPERTY_CONSTRUCTIONS:
+            return False
+        used = getattr(generated, "used_node_ids", ()) or ()
+        graph = getattr(self, "graph", None)
+        if graph is None or not used:
+            return False
+        for node_id in used:
+            node = graph.nodes.get(node_id)
+            if node is not None and node.node_type is NodeType.PROPERTY:
+                return True
+        return False
 
     def _stale_facts(self) -> list[Statement]:
         """M47.2 (ADR-047 §3): отменённые пользователем рёбра.
