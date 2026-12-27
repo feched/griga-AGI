@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 
 from griga.config import Config, load_config
 from griga.graph.azbuka import AZBUKA_SOURCE
+from griga.graph.edge import STATUS_CONFIRMED
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
@@ -67,6 +68,11 @@ _EMOTION_ADVERBS = {
 }
 
 _FALLBACK_TEXT = "Я запутался, давай переформулируем."
+# BUG-020: метки ролей пользователя (не имя). Роль нельзя подставлять в
+# приветствие как имя, пока ребро не подтверждено (confirmed).
+_USER_ROLE_LABELS = frozenset(
+    {"создатель", "бог", "автор", "творец", "владелец", "хозяин"}
+)
 # Вопросы «какой/какая/какое/какие?» ищут свойства и прямые определения.
 _KIND_QUESTION_WORDS = frozenset(
     {"какой", "какая", "какое", "какие", "чей"}
@@ -1324,7 +1330,11 @@ class Generator:
         values: dict[str, SlotValue] = {}
         name = self._user_name_node(owner_id)
         if name is not None:
-            values["X"] = self._slot_from_node(name)
+            value = self._slot_from_node(name)
+            if self._is_user_role_name(name.name):
+                # Подтверждённую роль здороваемся с заглавной: «Создатель».
+                value = replace(value, proper=True)
+            values["X"] = value
         return self._simple_candidates(Intent.GREET, values=values)
 
     def _user_name_node(
@@ -1339,15 +1349,34 @@ class Generator:
             )
         if user is None:
             return None
+        confirmed_role: Node | None = None
         for edge in self.graph.get_out_edges(user.id):
-            if edge.is_negated:
+            if not edge.is_active:
                 continue
-            if edge.metadata.get("label") != USER_NAME_LABEL:
-                continue
+            label = str(edge.metadata.get("label") or "").strip().casefold()
             target = self.graph.nodes.get(edge.target_id)
-            if target is not None:
+            if target is None:
+                continue
+            if label == USER_NAME_LABEL:
+                # BUG-020: роль («создатель») могла ошибочно попасть в
+                # ребро «имя». Такую роль показываем, только если ребро
+                # подтверждено; обычное имя («саша») не трогаем.
+                if (
+                    self._is_user_role_name(target.name)
+                    and edge.status != STATUS_CONFIRMED
+                ):
+                    continue
                 return target
-        return None
+            if (
+                label in _USER_ROLE_LABELS
+                and edge.status == STATUS_CONFIRMED
+            ):
+                confirmed_role = target
+        return confirmed_role
+
+    @staticmethod
+    def _is_user_role_name(name: str) -> bool:
+        return normalize_word(name) in _USER_ROLE_LABELS
 
     def _ignorance_candidates(
         self,
