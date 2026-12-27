@@ -339,4 +339,5 @@ def test_config_ships_two_models():
     assert cfg.llm.model == CHAT_MODEL
     assert cfg.llm.reasoning_model == REASONING_MODEL
     assert cfg.llm.router is True
-    assert cfg.llm.timeout >= 30.0
+    # BUG-012: таймаут снижен с 60 с до 20 с; проверяем новый предел.
+    assert cfg.llm.timeout >= 20.0
