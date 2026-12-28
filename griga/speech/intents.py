@@ -1865,6 +1865,15 @@ def choose_intent(
             Intent.NARRATIVE_START, reason="modal verb + infinitive"
         )
 
+    # BUG-009: «я намерен / собираюсь / хочу / готов + поговорить» —
+    # намерение поговорить (приглашение к беседе), а не факт-свойство
+    # «пользователь намеренный». narrative_start (BUG-002) проверяется
+    # выше: «хочу рассказать, как прошёл день» остаётся началом рассказа.
+    if markers.dialogue_invitation:
+        return IntentDecision(
+            Intent.SMALL_TALK, reason="invitation to chat"
+        )
+
     if markers.speech_act is SpeechAct.COMMAND:
         # M45: отказ только при явном действии. «Давай без приколов» —
         # не команда, а просьба о разговоре.

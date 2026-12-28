@@ -80,7 +80,8 @@ class LLMConfig:
     reasoning_model: str = "qwen2.5:7b"
     router: bool = True
     url: str = "http://localhost:11434"
-    timeout: float = 60.0
+    # BUG-012: 20 s хватает локальной модели; 60 s вешало ход на таймауте.
+    timeout: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,7 @@ def load_config(path: str | Path | None = None) -> Config:
             reasoning_model=str(llm.get("reasoning_model", "qwen2.5:7b")),
             router=bool(llm.get("router", True)),
             url=str(llm.get("url", "http://localhost:11434")),
-            timeout=_number(llm, "timeout", 60.0),
+            timeout=_number(llm, "timeout", 20.0),
         ),
     )
     _validate(cfg)

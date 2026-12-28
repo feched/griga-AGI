@@ -21,6 +21,13 @@ from griga.graph.relations import RelationType
 # ``пользователь -[любить]-> кофе`` (DEBT-207).
 USER_LEMMA = "пользователь"
 USER_NAME_LABEL = "имя"
+# BUG-014: признаки онтологического вида и слабости связи в metadata.
+# Слабые связи остаются RELATED_TO для совместимости схемы, но
+# помечаются ``weak=True``, чтобы BUG-012 исключал их из контекста LLM
+# и из зародышей активации.
+RELATION_METADATA_KIND = "kind"
+RELATION_METADATA_WEAK = "weak"
+WEAK_RELATION_WEIGHT = 0.1
 # Узел-собеседник: «ты/тебе/тебя» → ``гриша`` (M13).
 SELF_LEMMA = "гриша"
 SELF_NAME = "Гриша"
@@ -114,6 +121,18 @@ class Statement:
         )
 
     @property
+    def is_weak(self) -> bool:
+        """BUG-014: связь без распознанного онтологического паттерна."""
+        return bool(self.metadata.get(RELATION_METADATA_WEAK))
+
+    @property
+    def relation_kind(self) -> str:
+        """BUG-014: онтологический вид связи (или базовый тип)."""
+        return str(
+            self.metadata.get(RELATION_METADATA_KIND) or self.relation.value
+        )
+
+    @property
     def weight(self) -> float:
         return self.confidence
 
@@ -165,6 +184,9 @@ class Markers:
     definition: bool = False
     # «Хочу рассказать, как прошёл мой день» — модальный глагол + инфинитив.
     narrative_start: bool = False
+    # BUG-009: «Я намерен / собираюсь / хочу / готов + поговорить» —
+    # намерение поговорить, а не свойство «намеренный».
+    dialogue_invitation: bool = False
     # «Что конкретно тебе не понятно?» — вопрос о непонимании.
     explain_failure: bool = False
     # «Ты понял?», «Тебе всё понятно?» — проверка понимания (M45).

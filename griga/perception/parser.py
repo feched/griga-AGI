@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from griga.config import Config, load_config
 from griga.graph.azbuka import (
@@ -221,6 +222,89 @@ _COPULA_LEMMAS = frozenset(
     {"быть", "являться", "называться", "значить", "представлять"}
 )
 _CONTAINER_LEMMAS = frozenset({"содержать", "иметь"})
+# BUG-014: онтологические виды типовых глагольно-предложных связей.
+# Правила опираются только на грамматику: лемму глагола, предлог и падеж
+# объекта, а не на конкретные существительные.
+_ONTOLOGY_KIND_VISIT = "ходить_в"
+_ONTOLOGY_KIND_ARRIVE = "приехать_в"
+_ONTOLOGY_KIND_LOCATED = "бывать_в"
+_ONTOLOGY_KIND_LIVE = "жить_в"
+_ONTOLOGY_KIND_WORK = "работать_в"
+_ONTOLOGY_KIND_LIKE = "любить"
+_ONTOLOGY_KIND_HAVE = "иметь"
+_ONTOLOGY_KIND_GENERIC = "общая_связь"
+_ONTOLOGY_VISIT_VERBS = frozenset(
+    {
+        "идти",
+        "пойти",
+        "ходить",
+        "сходить",
+        "ездить",
+        "съездить",
+        "ехать",
+        "поехать",
+        "зайти",
+        "заходить",
+        "забежать",
+        "забегать",
+        "посетить",
+        "посещать",
+        "бывать",
+        "побывать",
+    }
+)
+_ONTOLOGY_ARRIVAL_VERBS = frozenset(
+    {
+        "приехать",
+        "приезжать",
+        "прийти",
+        "приходить",
+        "прибыть",
+        "прибывать",
+        "добраться",
+        "добираться",
+        "попасть",
+        "попадать",
+        "переехать",
+        "переезжать",
+    }
+)
+_ONTOLOGY_BE_VERBS = frozenset(
+    {
+        "быть",
+        "бывать",
+        "побывать",
+        "находиться",
+        "присутствовать",
+        "оказаться",
+        "оказываться",
+    }
+)
+_ONTOLOGY_LIVE_VERBS = frozenset({"жить", "проживать", "обитать"})
+_ONTOLOGY_WORK_VERBS = frozenset(
+    {
+        "работать",
+        "поработать",
+        "служить",
+        "трудиться",
+        "стажироваться",
+        "подрабатывать",
+    }
+)
+_ONTOLOGY_LIKE_VERBS = frozenset(
+    {
+        "любить",
+        "полюбить",
+        "обожать",
+        "предпочитать",
+        "нравиться",
+    }
+)
+_ONTOLOGY_LOCATIVE_PREPOSITIONS = frozenset({"в", "во", "на"})
+_ACCUSATIVE_CASES = frozenset({"acc", "accs", "accusative"})
+_LOCATIVE_CASES = frozenset(
+    {"loc", "loct", "loc1", "loc2", "prep", "prepositional"}
+)
 # M50 (ADR-050): контекстные глаголы с типизированными отношениями.
 _CONTEXT_VERB_LEMMAS = frozenset(
     {"включать", "включить", "исключать", "исключить"}
@@ -504,7 +588,7 @@ _FIRST_PERSON_FORMS = frozenset(
 )
 _NAME_VERBS = frozenset({"звать", "называть", "называться"})
 # M45: «я человек» — это класс, «я преподаватель» — профессия, а
-# «я обзор / улей / ночь» — обрывок без глагольной связи.
+# «я обзор / ночь» — обрывок без глагольной связи.
 _HUMAN_NOUNS = frozenset(
     {
         "человек",
@@ -765,6 +849,44 @@ _NARRATIVE_VERBS = frozenset(
     }
 )
 
+# BUG-009: краткие прилагательные «намерен» и «готов» с инфинитивом:
+# «я намерен поговорить», «я готов обсудить». Без инфинитива это
+# обычное свойство («Я намерен», «Готов к экзамену»), поэтому форма
+# проверяется только вместе с инфинитивом.
+_INVITATION_MODAL_ADJECTIVE_FORMS = frozenset(
+    {
+        "намерен",
+        "намерена",
+        "намерено",
+        "намерены",
+        "готов",
+        "готова",
+        "готово",
+        "готовы",
+    }
+)
+# pymorphy2 разбирает «намерена/намерены» как причастие от «намерить»,
+# поэтому дополнительно проверяем лемму, если разбор дал прилагательное.
+_INVITATION_MODAL_ADJECTIVE_LEMMAS = frozenset({"намеренный", "готовый"})
+# Диалоговые глаголы: модальная связка + такой инфинитив — намерение
+# поговорить (приглашение), а не факт-действие.
+_DIALOGUE_VERBS = frozenset(
+    {
+        "поговорить",
+        "поболтать",
+        "побеседовать",
+        "пообщаться",
+        "потрещать",
+        "обсудить",
+        "обсуждать",
+        "спросить",
+        "рассказать",
+        "рассказывать",
+        "говорить",
+        "разговаривать",
+    }
+)
+
 # Время события (M13): наречия и часы.
 _TEMPORAL_ADVERBS = frozenset(
     {
@@ -798,7 +920,7 @@ _TIME_OF_DAY = frozenset(
 
 # Глаголы, которые не описывают событие: связки, модальные, речь,
 # называние. Список — это класс служебных глаголов, а не фразы.
-# Свойства события: «поел суп» → еда, «зашел в магазин» → место (M19).
+# Свойства события: «поел суп» → еда, «зашел в помещение» → место (M19).
 _EVENT_FOOD_ACTIONS = frozenset(
     {
         "поесть",
@@ -1111,6 +1233,7 @@ class PerceptionParser:
             # а не факты: синтаксис не должен писать их в граф.
             intent_only = index == 0 and (
                 markers.narrative_start
+                or markers.dialogue_invitation
                 or markers.explain_failure
                 or markers.connection_question
             )
@@ -1216,6 +1339,21 @@ class PerceptionParser:
                 ]
             mentions.extend(sentence_mentions)
             mentions.extend(copula_mentions)
+            # BUG-009: «я намерен с тобой поговорить» — глагол разговора
+            # не теряется, хотя реплика не создаёт факт-свойство.
+            if index == 0 and markers.dialogue_invitation:
+                invitation = self._dialogue_infinitive(sentence, tree)
+                if invitation is not None:
+                    lemma, form = invitation
+                    mentions.append(
+                        Mention(
+                            lemma=lemma,
+                            form=form,
+                            pos="INFN",
+                            node_type=NodeType.CONCEPT,
+                            features={"dialogue_invitation": "true"},
+                        )
+                    )
             if is_question and markers.definition:
                 # Мета-вопрос «что значит…» не должен порождать факт
                 # «пользователь съел яблоко» (M15).
@@ -1233,6 +1371,18 @@ class PerceptionParser:
             if term is not None:
                 mentions.append(term)
 
+        if markers.dialogue_invitation:
+            # BUG-009: «намерен/готов» здесь — модальная связка, а не
+            # свойство пользователя; узел-свойство не нужен.
+            mentions = [
+                mention
+                for mention in mentions
+                if not (
+                    mention.node_type is NodeType.PROPERTY
+                    and mention.lemma
+                    in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+                )
+            ]
         deduped_statements = self._dedupe_statements(statements)
         # M45: оценка состояния пользователя не становится свойством.
         deduped_statements = [
@@ -1292,7 +1442,7 @@ class PerceptionParser:
                 deduped_statements
             )
         # M48: возраст — личный факт, который нужен и в ingest-ходе
-        # («…у меня появилась квартира, в 21 год…»). Добавляем после
+        # («…у меня появилось жильё, в 21 год…»). Добавляем после
         # фильтра первого лица, иначе он бы потерялся.
         if not markers.is_question:
             age_statements = self._age_statements(normalized)
@@ -1517,6 +1667,14 @@ class PerceptionParser:
         narrative_start = self._is_narrative_start(
             sentences[0] if sentences else text, tree
         )
+        # BUG-002/M13: «хочу рассказать, как прошёл день» уже размечен как
+        # начало рассказа; приглашение к беседе его не перебивает.
+        dialogue_invitation = (
+            not narrative_start
+            and self._is_dialogue_invitation(
+                sentences[0] if sentences else text, tree
+            )
+        )
         explain_failure = bool(is_question) and self._is_explain_failure(
             sentences[0] if sentences else text
         )
@@ -1605,6 +1763,7 @@ class PerceptionParser:
             correction=correction,
             definition=definition,
             narrative_start=narrative_start,
+            dialogue_invitation=dialogue_invitation,
             explain_failure=explain_failure,
             understanding_check=understanding_check,
             word_definition=word_definition,
@@ -1706,6 +1865,101 @@ class PerceptionParser:
                     for item in rest
                 ):
                     return True
+        return False
+
+    def _is_dialogue_invitation(
+        self, sentence: str, tree: SyntaxTree | None
+    ) -> bool:
+        """«Я намерен / собираюсь / хочу / готов поговорить» (BUG-009).
+
+        Модальная связка (краткое прилагательное «намерен/готов», глагол
+        «хотеть» или возвратный «собираться») + диалоговый инфинитив в
+        первом лице — намерение поговорить, а не факт-свойство
+        «пользователь намеренный».
+
+        Инвариант M13 сохраняется: «Собираюсь устроить уборку» — не
+        диалоговый глагол, поэтому остаётся фактом-действием, а не
+        приглашением и не narrative_start.
+        """
+        return self._dialogue_infinitive(sentence, tree) is not None
+
+    def _dialogue_infinitive(
+        self, sentence: str, tree: SyntaxTree | None
+    ) -> tuple[str, str] | None:
+        """Возвращает ``(лемма, форма)`` диалогового инфинитива (BUG-009)."""
+        stripped = sentence.strip()
+        if stripped.endswith("?"):
+            return None
+        words = _WORD_RE.findall(stripped)
+        if not words:
+            return None
+        explicit_first = any(
+            normalize_word(word) in {"я", "мы"} for word in words
+        )
+
+        if tree is not None:
+            for token in tree.tokens:
+                if not self._is_invitation_modal(token, explicit_first):
+                    continue
+                for child in token.children:
+                    if (
+                        child.feats.get("VerbForm") == "Inf"
+                        or self.morph.pos(child.form) == "INFN"
+                    ):
+                        lemma = self.morph.normal_form(child.form)
+                        if lemma in _DIALOGUE_VERBS:
+                            return (lemma, child.form.lower())
+                # Инфинитив может быть не прямым ребёнком (например,
+                # разорван обстоятельством): ищем зависимый xcomp/inf.
+                for child in tree.tokens:
+                    if child.head != token.id:
+                        continue
+                    if self.morph.pos(child.form) != "INFN":
+                        continue
+                    lemma = self.morph.normal_form(child.form)
+                    if lemma in _DIALOGUE_VERBS:
+                        return (lemma, child.form.lower())
+            return None
+
+        modal_index: int | None = None
+        for index, word in enumerate(words):
+            norm = normalize_word(word)
+            lemma = self.morph.normal_form(word)
+            if norm in _INVITATION_MODAL_ADJECTIVE_FORMS:
+                modal_index = index
+                continue
+            if (
+                self.morph.pos(word) == "VERB"
+                and lemma in _MODAL_LEMMAS
+                and (
+                    self.morph.feature(word, "person") == "1per"
+                    or explicit_first
+                )
+            ):
+                modal_index = index
+        if modal_index is None:
+            return None
+        for word in words[modal_index + 1 :]:
+            if self.morph.pos(word) != "INFN":
+                continue
+            lemma = self.morph.normal_form(word)
+            if lemma in _DIALOGUE_VERBS:
+                return (lemma, word.lower())
+        return None
+
+    def _is_invitation_modal(
+        self, token: SyntaxToken, explicit_first: bool
+    ) -> bool:
+        """Модальная связка намерения в первом лице (BUG-009)."""
+        norm = normalize_word(token.form)
+        lemma = self.morph.normal_form(token.form)
+        if token.is_adjective and (
+            norm in _INVITATION_MODAL_ADJECTIVE_FORMS
+            or lemma in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+        ):
+            return True
+        if token.is_verb and lemma in _MODAL_LEMMAS:
+            return token.feats.get("Person") == "1" or explicit_first
         return False
 
     def _is_explain_failure(self, sentence: str) -> bool:
@@ -2020,7 +2274,7 @@ class PerceptionParser:
         polarity: Polarity,
         is_question: bool,
         sentence: str,
-        metadata: dict[str, str] | None = None,
+        metadata: dict[str, Any] | None = None,
         retraction: bool = False,
     ) -> Statement:
         statement_metadata = {
@@ -2028,6 +2282,15 @@ class PerceptionParser:
         }
         if metadata:
             statement_metadata.update(metadata)
+        # BUG-014: владение из DeepParser и базового разбора получает
+        # онтологический вид «иметь» и не считается слабым.
+        if (
+            relation is RelationType.RELATED_TO
+            and statement_metadata.get("rule") == "possession"
+            and "weak" not in statement_metadata
+        ):
+            statement_metadata["kind"] = _ONTOLOGY_KIND_HAVE
+            statement_metadata["weak"] = False
         return Statement(
             subject=subject,
             relation=relation,
@@ -2042,29 +2305,80 @@ class PerceptionParser:
             retraction=retraction,
         )
 
+    @staticmethod
+    def _verb_ontology_metadata(
+        lemma: str, preposition: str | None, case: str | None
+    ) -> dict[str, Any]:
+        """BUG-014: вид связи по глаголу, предлогу и падежу.
+
+        Возвращает ``kind`` из закрытой онтологии типовых конструкций.
+        Нераспознанный паттерн остаётся ``RELATED_TO``, но получает
+        ``weak=True``: BUG-012 не должен тащить его в контекст LLM и в
+        зародыши активации.
+        """
+        normalized_lemma = normalize_word(lemma)
+        prep = normalize_word(preposition) if preposition else None
+        normalized_case = (case or "").casefold()
+        accusative = not normalized_case or normalized_case in _ACCUSATIVE_CASES
+        locative = not normalized_case or normalized_case in _LOCATIVE_CASES
+        kind: str | None = None
+        if prep in _ONTOLOGY_LOCATIVE_PREPOSITIONS:
+            if locative:
+                if normalized_lemma in _ONTOLOGY_LIVE_VERBS:
+                    kind = _ONTOLOGY_KIND_LIVE
+                elif normalized_lemma in _ONTOLOGY_WORK_VERBS:
+                    kind = _ONTOLOGY_KIND_WORK
+                elif normalized_lemma in _ONTOLOGY_BE_VERBS:
+                    kind = _ONTOLOGY_KIND_LOCATED
+            if kind is None and accusative:
+                if normalized_lemma in _ONTOLOGY_ARRIVAL_VERBS:
+                    kind = _ONTOLOGY_KIND_ARRIVE
+                elif normalized_lemma in _ONTOLOGY_VISIT_VERBS:
+                    kind = _ONTOLOGY_KIND_VISIT
+        elif prep is None and normalized_lemma in _ONTOLOGY_LIKE_VERBS:
+            kind = _ONTOLOGY_KIND_LIKE
+        if kind is None:
+            return {"kind": _ONTOLOGY_KIND_GENERIC, "weak": True}
+        return {"kind": kind, "weak": False}
+
     def _verb_relation(
-        self, lemma: str, preposition: str | None
-    ) -> tuple[RelationType, str, bool]:
-        """Возвращает (тип, метка, менять_ли_местами).
+        self,
+        lemma: str,
+        preposition: str | None,
+        case: str | None = None,
+    ) -> tuple[RelationType, str, bool, dict[str, Any]]:
+        """Возвращает (тип, метка, менять_ли_местами, metadata).
 
         ``менять_ли_местами``: true для «Y состоит из X» / «Y содержит X»,
         где частью является объект, а не субъект.
+
+        BUG-014: ``RELATED_TO`` больше не catch-all. Для типовых
+        глагольно-предложных паттернов в metadata кладётся ``kind`` из
+        онтологии и ``weak=False``; для остальных — ``weak=True``.
+        Тип связи остаётся ``RELATED_TO``, чтобы не менять перечисление
+        ``RelationType`` и существующую схему хранения.
         """
         if lemma in _COPULA_LEMMAS:
-            return RelationType.IS_A, "это", False
+            return RelationType.IS_A, "это", False, {}
         if lemma in {"включать", "включить"}:
-            return RelationType.INCLUDES, "включает", False
+            return RelationType.INCLUDES, "включает", False, {}
         if lemma in {"исключать", "исключить"}:
-            return RelationType.EXCLUDES, "исключает", False
+            return RelationType.EXCLUDES, "исключает", False, {}
         if lemma == "состоять" and preposition == "из":
-            return RelationType.PART_OF, "часть", True
+            return RelationType.PART_OF, "часть", True, {}
         if lemma in _CONTAINER_LEMMAS:
-            return RelationType.PART_OF, "часть", True
+            return RelationType.PART_OF, "часть", True, {}
         if lemma == "входить" and preposition == "в":
-            return RelationType.PART_OF, "часть", False
+            return RelationType.PART_OF, "часть", False, {}
+        metadata = self._verb_ontology_metadata(lemma, preposition, case)
         if preposition:
-            return RelationType.RELATED_TO, f"{lemma}_{preposition}", False
-        return RelationType.RELATED_TO, lemma, False
+            return (
+                RelationType.RELATED_TO,
+                f"{lemma}_{preposition}",
+                False,
+                metadata,
+            )
+        return RelationType.RELATED_TO, lemma, False, metadata
 
     # --- личные факты и местоимения (DEBT-207) ------------------------
 
@@ -3293,8 +3607,10 @@ class PerceptionParser:
 
             if usable_objects:
                 for object_token, preposition, obj in usable_objects:
-                    relation, label, swap = self._verb_relation(
-                        lemma, preposition
+                    relation, label, swap, relation_metadata = (
+                        self._verb_relation(
+                            lemma, preposition, object_token.case
+                        )
                     )
                     statements.append(
                         self._statement(
@@ -3305,11 +3621,14 @@ class PerceptionParser:
                             polarity=verb_polarity,
                             is_question=is_question,
                             sentence=sentence,
+                            metadata=relation_metadata,
                         )
                     )
             elif is_question and markers.question_word is not None:
                 # «Что я люблю?», «Где я живу?» — объект ещё не назван.
-                relation, label, swap = self._verb_relation(lemma, None)
+                relation, label, swap, relation_metadata = (
+                    self._verb_relation(lemma, None)
+                )
                 obj = self._open_mention(markers.question_word)
                 statements.append(
                     self._statement(
@@ -3320,6 +3639,7 @@ class PerceptionParser:
                         polarity=verb_polarity,
                         is_question=True,
                         sentence=sentence,
+                        metadata=relation_metadata,
                     )
                 )
 
@@ -3586,7 +3906,7 @@ class PerceptionParser:
                 continue
 
             lemma = profession.lemma
-            # «Я — обзор / улей / ночь»: существительное без глагольной
+            # «Я — обзор / ночь»: существительное без глагольной
             # связи не делает пользователя обзором (M45).
             is_human = lemma in _HUMAN_NOUNS or lemma.endswith(
                 _HUMAN_SUFFIXES
@@ -3594,7 +3914,7 @@ class PerceptionParser:
             if case and case not in {"nom", "nominative"}:
                 # M47.2: неодушевлённое «я не обзор» UDPipe помечает
                 # винительным, хотя это именная реплика об отмене роли.
-                # M48: «я улей / обзор» UDPipe метит творительным или
+                # M48: «я неодушевлённое / обзор» UDPipe метит творительным или
                 # винительным; это всё та же именная связка, которую
                 # type check пометит strange.
                 if not (
@@ -3625,7 +3945,7 @@ class PerceptionParser:
                         )
                     )
                 else:
-                    # M48 (ADR-048): «я — улей / ночь / обзор» разбираем
+                    # M48 (ADR-048): «я — ночь / обзор» разбираем
                     # как is_a; type check в materialize пометит такое
                     # ребро strange, и оно не попадёт в вывод.
                     statements.append(
@@ -3760,7 +4080,11 @@ class PerceptionParser:
                     polarity=polarity,
                     is_question=False,
                     sentence=sentence,
-                    metadata={"rule": "possession"},
+                    metadata={
+                        "rule": "possession",
+                        "kind": _ONTOLOGY_KIND_HAVE,
+                        "weak": False,
+                    },
                 )
             )
             if (
@@ -4064,7 +4388,7 @@ class PerceptionParser:
             None,
         )
         if subject is None:
-            # M48: «я — улей / обзор» — тире после первого лица. Это
+            # M48: «я — ночь / обзор» — тире после первого лица. Это
             # именная связка, а не оборванный фрагмент: type check затем
             # пометит несовместимое ребро strange.
             user = next(
@@ -4716,7 +5040,7 @@ class PerceptionParser:
                 )
             ]
         # M48: не-человек после «я» — это is_a; type check в materialize
-        # пометит несовместимое («я улей») как strange.
+        # пометит несовместимое («я ночь») как strange.
         if (
             profession.lemma not in _HUMAN_NOUNS
             and not profession.lemma.endswith(_HUMAN_SUFFIXES)
@@ -4948,8 +5272,11 @@ class PerceptionParser:
                             preposition = normalize_word(
                                 analyzed[index - 1][0]
                             )
-                        relation, label, swap = self._verb_relation(
-                            action_lemma, preposition
+                        obj_case = self.morph.case(analyzed[index][0])
+                        relation, label, swap, relation_metadata = (
+                            self._verb_relation(
+                                action_lemma, preposition, obj_case
+                            )
                         )
                         statements.append(
                             self._statement(
@@ -4960,12 +5287,13 @@ class PerceptionParser:
                                 polarity=polarity,
                                 is_question=is_question,
                                 sentence=sentence,
+                                metadata=relation_metadata,
                             )
                         )
                         break
                 elif is_question and markers.question_word is not None:
-                    relation, label, swap = self._verb_relation(
-                        action_lemma, None
+                    relation, label, swap, relation_metadata = (
+                        self._verb_relation(action_lemma, None)
                     )
                     obj = self._open_mention(markers.question_word)
                     statements.append(
@@ -4977,6 +5305,7 @@ class PerceptionParser:
                             polarity=polarity,
                             is_question=True,
                             sentence=sentence,
+                            metadata=relation_metadata,
                         )
                     )
 
@@ -5096,8 +5425,9 @@ class PerceptionParser:
                         preposition = normalize_word(
                             analyzed[statement_index - 1][0]
                         )
-                    relation, label, swap = self._verb_relation(
-                        action, preposition
+                    obj_case = self.morph.case(analyzed[statement_index][0])
+                    relation, label, swap, relation_metadata = (
+                        self._verb_relation(action, preposition, obj_case)
                     )
                     statements.append(
                         self._statement(
@@ -5108,6 +5438,7 @@ class PerceptionParser:
                             polarity=polarity,
                             is_question=False,
                             sentence=sentence,
+                            metadata=relation_metadata,
                         )
                     )
                 event_time = self._event_time_words(words, index, sentence)

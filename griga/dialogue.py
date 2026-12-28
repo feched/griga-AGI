@@ -157,8 +157,20 @@ SYMBOLIC_FIRST = frozenset(
         "answer_belief",
         "answer_personal_subgraph",
         "restore_context",
+        # BUG-012: приглашение к рассказу — короткий точный шаблон.
+        Intent.NARRATIVE_START.value,
     }
 )
+
+# BUG-012: для этих symbolic-first интентов LLM не вызывается вовсе.
+# Остальные SYMBOLIC_FIRST (answer_belief, answer_identity и др.) по-прежнему
+# идут через LLM: M48 проверяет их верификацию, M49 — языковую подмену.
+_LLM_SKIP_INTENTS = frozenset({Intent.NARRATIVE_START.value})
+
+# BUG-012: P0 — предел фактов в промпте и белом списке Верификатора.
+# 28 фактов на длинном рассказе переполняли промпт и провоцировали
+# таймаут LLM; 8 фактов — предел полезного контекста для одного хода.
+_LLM_CONTEXT_MAX_FACTS = 8
 
 # BUG-001: интенты без проверяемых фактов (социальный и мета-диалог), где
 # на ничьей coverage 0–0 символический шаблон случаен, а сверять нечего.
@@ -171,6 +183,11 @@ ZERO_COVERAGE_LLM_INTENTS = frozenset(
         Intent.DIALOGUE_META.value,
     }
 )
+
+# BUG-008: слабые ack-конструкции, которые всего лишь повторяют факт
+# («Понял: ты — намеренный.»), не давая содержательного ответа. Только явный
+# список: concept-ack вроде ack_name («Понял: тебя зовут Саша.») сюда не входит.
+WEAK_ACK_PROPERTY_CONSTRUCTIONS = frozenset({"ack_property"})
 
 _COVERAGE_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
 
@@ -247,6 +264,50 @@ def _emotion_markers(text: str) -> set[str]:
         if label is not None:
             markers.add(label)
     return markers
+
+
+# BUG-011: честное незнание/отрицание в ответе LLM на «почему/за что»
+# без фактов — не повод заменять его шаблоном «Я не знаю, почему…».
+_WHY_HONEST_RE = re.compile(
+    r"\b(?:"
+    r"не\s+зна(?:ю|ем|ет|ют)|"
+    r"нет\s+информации|"
+    r"не\s+помню|"
+    r"не\s+отключал(?:а|и|о)?|"
+    r"без\s+понятия|"
+    r"не\s+могу\s+сказать|"
+    r"не\s+говорил(?:а|и)?|"
+    r"не\s+заявлял(?:а|и)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_WHY_CAUSE_RE = re.compile(
+    r"\b(?:потому\s+что|так\s+как|из-за|оттого|поэтому|ибо)\b",
+    re.IGNORECASE,
+)
+_WHY_EMOTION_RE = re.compile(
+    r"\b(?:"
+    r"рад|рада|рады|"
+    r"счастлив(?:а|ы)?|"
+    r"огорч[её]н(?:а|ы)?|"
+    r"доволен|довольна|довольны|"
+    r"расстроен(?:а|ы)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_WHY_NEGATION_BEFORE_RE = re.compile(r"(?:^|\W)не\s+$", re.IGNORECASE)
+
+
+def _why_claims_cause_or_emotion(text: str) -> bool:
+    """BUG-011: заявляет ли LLM причину или эмоцию в ответе на «почему»."""
+    normalized = (text or "").casefold().replace("ё", "е")
+    if _WHY_CAUSE_RE.search(normalized):
+        return True
+    for match in _WHY_EMOTION_RE.finditer(normalized):
+        prefix = normalized[max(0, match.start() - 8):match.start()]
+        if not _WHY_NEGATION_BEFORE_RE.search(prefix):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -1322,6 +1383,10 @@ class Dialogue:
         """
         if not self.use_llm_stylist or self.stylist is None:
             return generated
+        # BUG-012: symbolic-first приглашение к рассказу не зовёт LLM —
+        # таймаут и лишний сетевой вызов не нужны, шаблон уже точен.
+        if generated.intent.value in _LLM_SKIP_INTENTS:
+            return generated
         if self.verifier is None:
             logger.warning(
                 "LLM-стилист включён без Верификатора — ответ не подменён"
@@ -1584,12 +1649,30 @@ class Dialogue:
             and coverage_symbolic == 0
             and coverage_llm == 0
         ):
-            # BUG-004: в «почему/за что» без единого факта в графе LLM
-            # не должна подменять честное «не знаю» выдуманной
-            # причиной/эмоцией («Я рад, что могу помогать людям…»).
-            winner, reason = "symbolic", "why_no_facts"
+            # BUG-011: сужаем guard BUG-004. Честное отрицание/незнание
+            # («не знаю», «нет информации», «не отключал») и нейтральный
+            # ответ без заявленной причины/эмоции не подменяем шаблоном.
+            # Блокируем только выдуманную причину/эмоцию.
+            why_text = (llm_text or "").casefold().replace("ё", "е")
+            if _WHY_HONEST_RE.search(why_text):
+                winner, reason = "llm", "why_honest_llm"
+            elif _why_claims_cause_or_emotion(why_text):
+                winner, reason = "symbolic", "why_no_facts"
+            else:
+                winner, reason = "llm", "why_no_claims"
         elif _emotion_markers(llm_text) - _emotion_markers(symbolic_text):
             winner, reason = "llm", "emotion_tiebreak"
+        elif (
+            not verification.partial
+            and coverage_symbolic == 0
+            and coverage_llm == 0
+            and self._is_weak_property_ack(generated)
+        ):
+            # BUG-008: на ничьей 0–0 слабый ack по property-узлу
+            # («Понял: ты — намеренный.») — не ответ; разрешённый
+            # LLM-ответ содержательнее. Концептные ack (имя и т.п.)
+            # остаются symbolic.
+            winner, reason = "llm", "weak_ack_property"
         elif (
             not verification.partial
             and coverage_symbolic == 0
@@ -1612,6 +1695,25 @@ class Dialogue:
             },
         )
         return llm_text if winner == "llm" else symbolic_text
+
+    def _is_weak_property_ack(self, generated: GeneratedResponse) -> bool:
+        """BUG-008: слабый ack, опирающийся на узел типа ``property``.
+
+        Fail-closed: нужна явная слабая ack-конструкция AND хотя бы один
+        использованный узел графа с типом ``PROPERTY``.
+        """
+        construction_id = getattr(generated, "construction_id", "")
+        if construction_id not in WEAK_ACK_PROPERTY_CONSTRUCTIONS:
+            return False
+        used = getattr(generated, "used_node_ids", ()) or ()
+        graph = getattr(self, "graph", None)
+        if graph is None or not used:
+            return False
+        for node_id in used:
+            node = graph.nodes.get(node_id)
+            if node is not None and node.node_type is NodeType.PROPERTY:
+                return True
+        return False
 
     def _stale_facts(self) -> list[Statement]:
         """M47.2 (ADR-047 §3): отменённые пользователем рёбра.
@@ -1700,12 +1802,85 @@ class Dialogue:
 
         В белый список попадают только утверждённые факты: новые факты
         реплики, недавние факты диалога и рёбра между активными узлами.
+        BUG-012: не больше ``_LLM_CONTEXT_MAX_FACTS`` фактов; слабые
+        (``metadata["weak"]``) и отменённые (retracted) исключаются всегда.
         """
-        statements: list[Statement] = []
-        seen: set[tuple[str, str, str]] = set()
+        candidates: list[tuple[int, int, Statement]] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        order = 0
 
-        def add(statement: Statement) -> None:
+        def _flag(value: object) -> bool:
+            if isinstance(value, str):
+                return value.strip().casefold() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "weak",
+                    "retracted",
+                }
+            return bool(value)
+
+        def excluded(statement: Statement, edge: Edge | None) -> bool:
+            metadata = statement.metadata or {}
+            edge_metadata = edge.metadata if edge is not None else {}
+            if bool(getattr(statement, "retraction", False)):
+                return True
+            for source in (metadata, edge_metadata):
+                if _flag(source.get("weak")) or _flag(
+                    source.get("retracted")
+                ):
+                    return True
+                status = str(source.get("status") or "").strip().casefold()
+                if status in {"retracted", "negated", "stale", "strange"}:
+                    return True
+            if _flag(getattr(statement, "weak", None)):
+                return True
+            if edge is not None:
+                if _flag(getattr(edge, "weak", None)) or edge.is_retracted:
+                    return True
+            return False
+
+        def rank(
+            statement: Statement, edge: Edge | None, *, fresh: bool
+        ) -> int:
+            metadata = statement.metadata or {}
+            edge_metadata = edge.metadata if edge is not None else {}
+            status = str(
+                metadata.get("status") or edge_metadata.get("status") or ""
+            ).strip().casefold()
+            score = 0
+            if status == "confirmed" or _flag(
+                metadata.get("confirmed") or edge_metadata.get("confirmed")
+            ):
+                score -= 2
+            relation = statement.relation
+            subject = normalize_word(statement.subject.lemma)
+            obj = normalize_word(statement.object.lemma)
+            if relation is RelationType.IS_A:
+                score -= 2
+            if (
+                subject
+                in {normalize_word(SELF_LEMMA), normalize_word(USER_LEMMA)}
+                or obj
+                in {normalize_word(SELF_LEMMA), normalize_word(USER_LEMMA)}
+                or relation in {RelationType.WORKS_AS, RelationType.WORKS_IN}
+                or str(statement.label or "").strip().casefold() == "имя"
+            ):
+                score -= 2
+            if fresh:
+                score -= 1
+            return score
+
+        def add(
+            statement: Statement,
+            *,
+            edge: Edge | None = None,
+            fresh: bool = False,
+        ) -> None:
+            nonlocal order
             if not statement.is_fact:
+                return
+            if excluded(statement, edge):
                 return
             key = (
                 normalize_word(statement.subject.lemma),
@@ -1716,14 +1891,19 @@ class Dialogue:
             if key in seen:
                 return
             seen.add(key)
-            statements.append(statement)
+            candidates.append(
+                (rank(statement, edge, fresh=fresh), order, statement)
+            )
+            order += 1
 
         for statement in parse.statements:
+            edge = statement_edge(self.graph, statement, self.owner_id)
             if statement_is_active(self.graph, statement, self.owner_id):
-                add(statement)
+                add(statement, edge=edge, fresh=True)
         for statement in self.recent_facts:
+            edge = statement_edge(self.graph, statement, self.owner_id)
             if statement_is_active(self.graph, statement, self.owner_id):
-                add(statement)
+                add(statement, edge=edge)
 
         def add_edge(edge: Edge) -> None:
             source = self.graph.nodes.get(edge.source_id)
@@ -1751,7 +1931,8 @@ class Dialogue:
                     ),
                     confidence=edge.weight,
                     metadata=dict(edge.metadata),
-                )
+                ),
+                edge=edge,
             )
 
         active_ids = set(memory.node_ids())
@@ -1791,13 +1972,19 @@ class Dialogue:
                 if edge is not None and edge.is_active:
                     add_edge(edge)
 
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        statements = [
+            statement
+            for _, _, statement in candidates[:_LLM_CONTEXT_MAX_FACTS]
+        ]
+
         facts = [_fact_line(statement) for statement in statements]
         if not facts:
             # Фактов нет — даём LLM хотя бы тему разговора.
             facts = [
                 f"{item.name} ({item.node.node_type.value})"
                 for item in memory.items
-            ]
+            ][:_LLM_CONTEXT_MAX_FACTS]
         return statements, facts
 
     def _seed_nodes(self, parse: ParseResult):

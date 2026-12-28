@@ -532,6 +532,36 @@ def statement_is_active(
     return edge.is_active
 
 
+# BUG-015: метки RELATED_TO, выражающие роль пользователя
+# («я твой создатель»). Список совпадает с parser._ROLE_NOUNS, но
+# импортировать парсер отсюда нельзя (цикл); имя («имя») намеренно не
+# входит — имя не роль.
+_USER_ROLE_LABELS = frozenset(
+    {"создатель", "бог", "автор", "творец", "владелец", "хозяин"}
+)
+
+
+def _is_user_role_edge(edge: Edge) -> bool:
+    """Узкое правило BUG-015: role/identity-ребро пользователя.
+
+    В отличие от ``_is_retractable_edge`` (куда входит и имя), здесь
+    только роли/идентичность: is_a, works_as, works_in и related_to с
+    меткой-ролью («создатель»). Место («магазин»), событие и имя этим
+    правилом не ретрактятся.
+    """
+    if edge.relation_type in {
+        RelationType.IS_A,
+        RelationType.WORKS_AS,
+        RelationType.WORKS_IN,
+    }:
+        return True
+    return (
+        edge.relation_type is RelationType.RELATED_TO
+        and str(edge.metadata.get("label") or "").strip().casefold()
+        in _USER_ROLE_LABELS
+    )
+
+
 def _is_user_identity_statement(statement: Statement) -> bool:
     """«Я не X» об идентичности/роли пользователя (M47.2, ADR-047 §4)."""
     is_user = (
@@ -602,6 +632,90 @@ def _retract_for_statement(
                 session_id=session_id,
             )
         )
+    return retracted
+
+
+def _retract_user_roles_for_negated_turn(
+    graph: KnowledgeGraph,
+    result: ParseResult,
+    owner_id: uuid.UUID | None,
+    *,
+    turn: int | None = None,
+    session_id: str | None = None,
+) -> list[Edge]:
+    """BUG-015: косвенное отрицание роли пользователя в реплике.
+
+    «я пока что не доказал тебе, что я создатель»: парсер помечает
+    ``negated`` только related_to к событию «доказал», а роль
+    «создатель» остаётся лишь узлом в ``result.nodes``. Семантически
+    отрицание относится к роли, поэтому активное role/identity-ребро
+    пользователя к упомянутому узлу гасится через ``retract_edge``.
+
+    Правило намеренно узкое:
+    - только при ``markers.has_negation`` и наличии negated-стейтмента
+      пользователя, не являющегося прямой идентичностью (прямое «я не X»
+      обрабатывает M47.2 выше);
+    - только role/identity-рёбра пользователя (``_is_user_role_edge``),
+      поэтому «я не в магазине» не трогает место и weak-рёбра, а имя
+      («я не Саша», узел «саша») этим правилом не ретрактится;
+    - узел, утверждаемый в этой же реплике («не X, а создатель»), не
+      считается объектом отрицания.
+
+    Вес ребра не меняется: ``retract_edge`` по контракту уводит его в
+    минимум, поэтому прежний вес возвращается через
+    ``update_edge_weight``; статус обратим штатным ``restore_edge``.
+    """
+    if not result.markers.has_negation:
+        return []
+    indirect = [
+        statement
+        for statement in result.statements
+        if statement.polarity is Polarity.NEGATED
+        and _is_user_subject(statement)
+        and not _is_user_identity_statement(statement)
+    ]
+    if not indirect:
+        return []
+
+    asserted_lemmas = {
+        normalize_word(mention.lemma)
+        for statement in result.statements
+        if statement.polarity is Polarity.ASSERTED
+        and not statement.is_question
+        for mention in (statement.subject, statement.object)
+    }
+    role_lemmas = {
+        normalize_word(mention.lemma)
+        for mention in result.nodes
+        if mention.node_type is NodeType.CONCEPT
+        and normalize_word(mention.lemma) not in asserted_lemmas
+    }
+    if not role_lemmas:
+        return []
+
+    subject = graph.find_visible_node(USER_LEMMA, NodeType.USER, owner_id)
+    if subject is None:
+        return []
+
+    retracted: list[Edge] = []
+    for edge in graph.get_out_edges(subject.id):
+        if not edge.is_active or not _is_user_role_edge(edge):
+            continue
+        if owner_id is not None and edge.owner_id not in (None, owner_id):
+            continue
+        target = graph.nodes.get(edge.target_id)
+        if target is None or normalize_word(target.name) not in role_lemmas:
+            continue
+        previous_weight = edge.weight
+        updated = graph.retract_edge(
+            edge,
+            source=result.text,
+            turn=turn,
+            session_id=session_id,
+        )
+        if updated.weight != previous_weight:
+            graph.update_edge_weight(updated, previous_weight)
+        retracted.append(updated)
     return retracted
 
 
@@ -723,6 +837,20 @@ def apply_parse(
 
     negated_edges: list[Edge] = []
     retracted_edges: list[Edge] = []
+
+    # BUG-015: «я не доказал, что я создатель» — отрицается событие, а
+    # роль остаётся узлом в result.nodes. Ретрактим только role-ребро
+    # пользователя к такому узлу, до общего разбора отрицаний, чтобы
+    # negate_edge не погасил ребро первым.
+    retracted_edges.extend(
+        _retract_user_roles_for_negated_turn(
+            graph,
+            result,
+            owner_id,
+            turn=turn_index,
+            session_id=session_id,
+        )
+    )
 
     for statement in result.statements:
         if statement.is_question:
