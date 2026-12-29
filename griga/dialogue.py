@@ -819,6 +819,11 @@ class Dialogue:
             owner_id=self.owner_id,
             turn_index=self.turn_index,
             session_id=self.session_id,
+            service=(
+                self.edge_service
+                if self.owner_id is not None
+                else None
+            ),
         )
         self._remember_last_object(parse)
         self._trace(

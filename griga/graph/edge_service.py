@@ -267,6 +267,10 @@ class EdgeService:
         self._maybe_auto_promote(saved)
         return saved
 
+    def save_edge(self, edge: Edge) -> Edge:
+        """Сохраняет существующее ребро после правки метаданных (D-02)."""
+        return self._save_edge(edge)
+
     def update_weight(self, edge, weight: float) -> Edge:
         target = (
             edge

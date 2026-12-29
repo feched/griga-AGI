@@ -299,6 +299,17 @@ class KnowledgeGraph:
         node = self.find_node(name, node_type, owner_id)
         if node is not None and _is_azbuka_service(node):
             node = None
+        # Профильный USER-узел может называться «пользователь <имя>»
+        # (UserDirectory.node_name); каноническое обращение «пользователь»
+        # должно находить его по типу и владельцу.
+        if (
+            node is None
+            and (node_type is None or node_type is NodeType.USER)
+            and name.strip().casefold() == "пользователь"
+        ):
+            node = self.find_user_node(owner_id)
+            if node is not None and _is_azbuka_service(node):
+                node = None
         if node is None and owner_id is not None:
             node = self.find_node(name, node_type, None)
             if node is not None and _is_azbuka_service(node):

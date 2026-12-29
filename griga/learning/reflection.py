@@ -46,6 +46,7 @@ from griga.graph.edge import (
     STATUS_STALE,
     Edge,
 )
+from griga.graph.edge_service import EdgeService
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType, label_matches
@@ -117,6 +118,9 @@ class Reflection:
         if max_is_a_depth < 0:
             raise ValueError("max_is_a_depth must be >= 0")
         self.kg = kg
+        # Блок 0.2 (D-02): единая точка мутаций рёбер — канон+зеркало,
+        # слои/origin и аудит идут через EdgeService (как Hebb/Forgetting).
+        self.edge_service = EdgeService(self.kg)
         self.repeat_boost = float(repeat_boost)
         self.conflict_penalty = float(conflict_penalty)
         self.reaction_penalty = float(reaction_penalty)
@@ -312,7 +316,7 @@ class Reflection:
                 before_weight * self.repeat_boost
             )
             if after_weight != before_weight:
-                self.kg.update_edge_weight(edge, after_weight)
+                self.edge_service.update_weight(edge, after_weight)
             if before_status == STATUS_ASSERTED:
                 self.kg.set_status(
                     edge, STATUS_CONFIRMED, source="reflection:repeat"
@@ -449,12 +453,13 @@ class Reflection:
                 before_weight * self.conflict_penalty
             )
             if candidate != before_weight:
-                self.kg.update_edge_weight(edge, candidate)
+                self.edge_service.update_weight(edge, candidate)
                 after_weight = edge.weight
                 changed = True
         if changed and edge.weight == before_weight:
-            # Менялись только метаданные — сохраняем ребро целиком.
-            self.kg.storage.save_edge(edge)
+            # Менялись только метаданные — сохраняем ребро целиком через
+            # сервис (не пишем в storage в обход, D-02).
+            self.edge_service.save_edge(edge)
         if changed:
             record(
                 EdgeChange(
@@ -514,7 +519,7 @@ class Reflection:
                 )
                 if after_weight == before_weight:
                     continue
-                self.kg.update_edge_weight(edge, after_weight)
+                self.edge_service.update_weight(edge, after_weight)
                 record(
                     EdgeChange(
                         edge_id=edge.id,
@@ -689,7 +694,7 @@ class Reflection:
             owner_id=base.owner_id,
             metadata=metadata,
         )
-        added = self.kg.add_edge(edge)
+        added = self.edge_service.add_edge(edge)
         if added.id != edge.id:
             return None
         return added

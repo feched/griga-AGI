@@ -425,6 +425,7 @@ def _apply_statement(
     turn_index: int | None = None,
     asserted_by: str = "user",
     session_id: str | None = None,
+    service=None,
 ) -> tuple[Node | None, Node | None, Edge | None, bool]:
     # ACL-03 применяется к пользовательской сессии (граф с session_id);
     # легаси-диалоги без явной сессии сохраняют прежнюю семантику.
@@ -513,7 +514,10 @@ def _apply_statement(
                 user_context=user_context,
             ),
         )
-        graph.add_edge(candidate, session_id=session_id)
+        if service is not None:
+            service.add_edge(candidate, session_id=session_id)
+        else:
+            graph.add_edge(candidate, session_id=session_id)
         return subject, obj, None, False
 
     metadata = _statement_metadata(
@@ -530,7 +534,10 @@ def _apply_statement(
         metadata["type_rule"] = incompatible
         weight = Edge.MIN_WEIGHT
     edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
-    graph.add_edge(edge, session_id=session_id)
+    if service is not None:
+        service.add_edge(edge, session_id=session_id)
+    else:
+        graph.add_edge(edge, session_id=session_id)
     return subject, obj, edge, subject_created or object_created
 
 
@@ -848,6 +855,7 @@ def apply_parse(
     turn_index: int | None = None,
     asserted_by: str = "user",
     session_id: str | None = None,
+    service=None,
 ) -> AppliedParse:
     """Переносит факты из ``ParseResult`` в ``KnowledgeGraph``.
 
@@ -968,6 +976,7 @@ def apply_parse(
             turn_index=turn_index,
             asserted_by=asserted_by,
             session_id=session_id,
+            service=service,
         )
         if edge is None:
             duplicates += 1
