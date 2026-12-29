@@ -1,0 +1,20 @@
+﻿griga\learning\forgetting.py:14:1: 'griga.graph.edge.Edge' imported but unused
+griga\speech\constructions.py:13:1: 'functools.lru_cache' imported but unused
+griga\speech\generator.py:38:1: 'griga.speech.constructions.GraphPattern' imported but unused
+griga\speech\generator.py:1402:26: undefined name 'Mention'
+scripts\demo_validation.py:14:1: 'griga.graph.relations.RelationType' imported but unused
+tests\test_m13_events.py:7:1: 'uuid' imported but unused
+tests\test_m45_verifier.py:8:1: 'griga.perception.models.Statement' imported but unused
+tests\test_m47_2_coreference.py:6:1: 'griga.graph.edge.STATUS_ASSERTED' imported but unused
+tests\test_m47_2_coreference.py:6:1: 'griga.graph.edge.Edge' imported but unused
+tests\test_m47_2_coreference.py:8:1: 'griga.graph.node.Node' imported but unused
+tests\test_m47_2_coreference.py:8:1: 'griga.graph.node.NodeType' imported but unused
+tests\test_m47_2_coreference.py:9:1: 'griga.graph.relations.RelationType' imported but unused
+tests\test_m47_2_identity.py:16:1: 'griga.perception.apply_parse' imported but unused
+tests\test_m47_5_arbiter.py:21:1: 'griga.speech.verifier.Verifier' imported but unused
+tests\test_m48_dialog_regression.py:5:1: 'json' imported but unused
+tests\test_m49_language_profile.py:24:1: 'griga.memory.users.User' imported but unused
+tests\test_m50_shared_scope.py:22:1: 'griga.graph.node.NodeType' imported but unused
+tests\test_memory.py:164:5: local variable 'parser' is assigned to but never used
+tests\test_validation.py:6:1: 'griga.perception.models.Polarity' imported but unused
+tests\integration\test_reflection_flow.py:12:1: 'griga.graph.relations.RelationType' imported but unused
