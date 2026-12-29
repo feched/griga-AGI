@@ -55,13 +55,37 @@ class MemoryStorage:
         self.nodes[node.id] = node
         return node.id
 
+    @staticmethod
+    def _visible_scope(
+        item: Node | Edge,
+        *,
+        include_self: bool,
+        include_quarantine: bool,
+    ) -> bool:
+        scope = item.effective_scope
+        if scope == "quarantine" and not include_quarantine:
+            return False
+        if scope == "self" and not include_self:
+            return False
+        return True
+
     def load_all_nodes(
         self,
         owner_id: uuid.UUID | str | None = None,
         *,
         include_global: bool = True,
+        include_self: bool = False,
+        include_quarantine: bool = False,
     ) -> list[Node]:
-        nodes = list(self.nodes.values())
+        nodes = [
+            node
+            for node in self.nodes.values()
+            if self._visible_scope(
+                node,
+                include_self=include_self,
+                include_quarantine=include_quarantine,
+            )
+        ]
         if owner_id is None:
             return nodes
 
@@ -80,13 +104,34 @@ class MemoryStorage:
         self.edges[edge.id] = edge
         return edge.id
 
+    def save_edges_batch(self, edges: list[Edge]) -> dict[str, Any]:
+        applied: list[str] = []
+        failed: list[dict[str, Any]] = []
+        for edge in edges:
+            try:
+                self.save_edge(edge)
+                applied.append(str(edge.id))
+            except Exception as exc:  # noqa: BLE001
+                failed.append({"id": str(edge.id), "error": str(exc)})
+        return {"applied": applied, "failed": failed}
+
     def load_all_edges(
         self,
         owner_id: uuid.UUID | str | None = None,
         *,
         include_global: bool = True,
+        include_self: bool = False,
+        include_quarantine: bool = False,
     ) -> list[Edge]:
-        edges = list(self.edges.values())
+        edges = [
+            edge
+            for edge in self.edges.values()
+            if self._visible_scope(
+                edge,
+                include_self=include_self,
+                include_quarantine=include_quarantine,
+            )
+        ]
         if owner_id is None:
             return edges
 
@@ -121,8 +166,13 @@ class MemoryStorage:
         after: dict[str, Any] | None = None,
         source: str | None = None,
         session_id: str | None = None,
+        owner_id: uuid.UUID | str | None = None,
+        scope: str | None = None,
     ) -> int:
         self._events_seq += 1
+        owner_value = None
+        if owner_id is not None:
+            owner_value = _as_uuid(owner_id)
         self.events.append(
             {
                 "id": self._events_seq,
@@ -133,6 +183,8 @@ class MemoryStorage:
                 "after": after,
                 "source": source,
                 "session_id": session_id,
+                "owner_id": owner_value,
+                "scope": scope,
                 "created_at": datetime.now(),
             }
         )

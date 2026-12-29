@@ -936,18 +936,21 @@ class Generator:
             self_node, RelationType.CANNOT
         )
         values: dict[str, SlotValue] = {}
+        # DEBT-259: перечисляем все CAN/CANNOT, а не только первые.
         if can_nodes:
+            names = [node.name for node in can_nodes]
             values["X"] = SlotValue(
-                lemma=can_nodes[0].name,
+                lemma=", ".join(names),
                 pos="NOUN",
-                text=can_nodes[0].name,
+                text=", ".join(names),
                 node_id=can_nodes[0].id,
             )
         if cannot_nodes:
+            names = [node.name for node in cannot_nodes]
             values["Y"] = SlotValue(
-                lemma=cannot_nodes[0].name,
+                lemma=", ".join(names),
                 pos="NOUN",
-                text=cannot_nodes[0].name,
+                text=", ".join(names),
                 node_id=cannot_nodes[0].id,
             )
 

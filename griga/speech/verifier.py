@@ -441,9 +441,12 @@ class Verifier:
         rules_path: str | Path | None = None,
         graph=None,
         language: str = DEFAULT_LANGUAGE,
+        self_provider=None,
     ) -> None:
         self.parser = parser or PerceptionParser()
         self.graph = graph
+        # Блок 0.2: self-путь через провайдер (не вызывается в обычном ходе).
+        self.self_provider = self_provider
         # M41/M49: ожидаемый язык ответа. У каждого пользователя свой.
         self.language = coerce_language(language)
         self.rules_path = Path(rules_path or DEFAULT_SAFETY_RULES_PATH)
@@ -1772,11 +1775,22 @@ class Verifier:
         ]
         # M47.1 (ADR-047): белый список — только активные статусы
         # (asserted/confirmed); retracted/negated в него не попадают.
+        allowed_source = list(allowed_facts)
+        if self_intent and self.self_provider is not None:
+            # 0.2/ТС-07: self-факты подмешиваются только в self-ветке.
+            try:
+                allowed_source.extend(
+                    self.self_provider.facts_for(
+                        getattr(self.graph, "owner_id", None)
+                    )
+                )
+            except Exception:  # noqa: BLE001
+                pass
         allowed = [
             self._apply_coreference(
                 self._canonical_statement(fact), aliases
             )
-            for fact in allowed_facts
+            for fact in allowed_source
             if str(fact.metadata.get("status") or STATUS_ASSERTED)
             in ACTIVE_STATUSES
         ]

@@ -71,3 +71,17 @@ max_new_edges_per_turn = 20
 max_conflicts_per_turn = 1
 # После стольких запрещённых действий shell закрывается до перезапуска.
 max_forbidden_attempts = 3
+
+[trust]
+# Блок 0.2: простая доверительная политика промоушена (полная — 0.8).
+trust_threshold = 0.7
+min_distinct_owners = 2
+distinct_owner_weight = 0.5
+conflict_penalty = 0.5
+
+[promotion]
+# Блок 0.2: авто-промоушен quarantine → global по trust и distinct owners.
+auto_promote = true
+require_manual_confirm = false
+# Признаки системного происхождения (origin='system') при записи/миграции.
+system_sources = ["self_model", "azbuka", "synonyms", "seed"]

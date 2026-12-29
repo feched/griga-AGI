@@ -113,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="id сессии для команды reflect",
     )
     parser.add_argument(
+        "--reason",
+        default=None,
+        help="причина ручного promote/unpromote (для аудита)",
+    )
+    parser.add_argument(
         "command",
         nargs="?",
         choices=[
@@ -125,6 +130,8 @@ def build_parser() -> argparse.ArgumentParser:
             "safety",
             "language",
             "reflect",
+            "promote",
+            "unpromote",
         ],
         default="status",
         help=(
@@ -133,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
             "history — аудит изменений, safety — политика безопасности, "
             "language — сменить язык профиля (ru|en|zh), "
             "reflect — пост-сессионная рефлексия по сессии, "
+            "promote/unpromote — поднять/вернуть ребро из карантина, "
             "status — состояние"
         ),
     )
@@ -140,7 +148,10 @@ def build_parser() -> argparse.ArgumentParser:
         "value",
         nargs="?",
         default=None,
-        help="код языка для команды language: ru, en или zh",
+        help=(
+            "код языка для language (ru|en|zh) или edge_id для "
+            "promote/unpromote"
+        ),
     )
     return parser
 
@@ -475,6 +486,80 @@ def _run_reflect(cfg, session_id: str | None, storage=None) -> int:
     return 0
 
 
+def _run_promote(
+    cfg,
+    command: str,
+    edge_id: str | None,
+    user_name: str | None = None,
+    *,
+    reason: str | None = None,
+    admin: bool = False,
+) -> int:
+    """Блок 0.2: ручной promote/unpromote ребра карантина (CLI)."""
+    from griga.env import load_dotenv
+    from griga.graph.edge_service import EdgeService
+    from griga.graph.graph import KnowledgeGraph
+    from griga.memory import UserDirectory
+    from griga.storage.postgres import PostgresStorage
+
+    if not edge_id:
+        print(f"Укажи edge_id: griga {command} <edge_id> --user <имя>")
+        return 2
+    load_dotenv()
+    try:
+        storage = PostgresStorage()
+        storage.init_schema()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Не удалось подключиться к PostgreSQL: {exc}")
+        return 1
+    with storage:
+        directory = UserDirectory(storage)
+        chosen = user_name or os.environ.get("GRIGA_USER_NAME")
+        user = directory.find(chosen) if chosen else None
+        if user is None and chosen:
+            print(f"Пользователь не найден: {chosen}")
+            return 2
+        if user is None:
+            users = directory.list_users()
+            if len(users) == 1:
+                user = users[0]
+        if user is None:
+            print("Укажи профиль: --user <имя>")
+            return 2
+        graph = KnowledgeGraph(
+            storage,
+            owner_id=user.id,
+            include_quarantine=True,
+            include_self=True,
+        )
+        service = EdgeService(graph, cfg, session_id=None)
+        try:
+            if command == "promote":
+                edge = service.promote(
+                    edge_id,
+                    promoter_id=user.id,
+                    source="cli:promote",
+                    admin=admin,
+                )
+            else:
+                edge = service.unpromote(
+                    edge_id,
+                    actor_id=user.id,
+                    source="cli:unpromote",
+                    admin=admin,
+                )
+        except (ValueError, PermissionError, KeyError) as exc:
+            print(f"Отказано: {exc}")
+            return 2
+        print(
+            f"Готово: {edge.id} scope={edge.effective_scope} "
+            f"origin={edge.origin}"
+        )
+        if reason:
+            print(f"Причина: {reason}")
+    return 0
+
+
 def _run_history(cfg, limit: int = 20) -> int:
     from griga.env import load_dotenv
     from griga.storage.postgres import PostgresStorage
@@ -562,6 +647,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "reflect":
         return _run_reflect(cfg, args.session)
+
+    if args.command in {"promote", "unpromote"}:
+        return _run_promote(
+            cfg,
+            args.command,
+            args.value,
+            args.user,
+            reason=args.reason,
+            admin=args.admin,
+        )
 
     print(f"Griga AGI v{__version__} — каркас проекта.")
     print(f"storage: {cfg.storage.backend} ({cfg.storage.database_url_env})")

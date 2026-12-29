@@ -477,7 +477,11 @@ class Spreader:
         if metadata.get("azbuka") and relation is not RelationType.INCLUDES:
             return False
 
-        scope = metadata.get("scope")
+        scope = getattr(edge, "effective_scope", None) or metadata.get("scope")
+        if scope == "quarantine":
+            return False
+        if scope == "self" and not getattr(self.graph, "include_self", False):
+            return False
         if scope == SCOPE_SHARED:
             return True
         if scope == SCOPE_SESSION and session_id is not None:

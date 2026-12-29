@@ -8,7 +8,11 @@ from typing import Iterable
 
 from griga.graph.edge import (
     INACTIVE_STATUSES,
+    ORIGIN_PROMOTED,
+    ORIGIN_SYSTEM,
     SCOPE_GLOBAL,
+    SCOPE_QUARANTINE,
+    SCOPE_SELF,
     SCOPE_SESSION,
     SCOPE_USER,
     STATUS_ASSERTED,
@@ -16,6 +20,7 @@ from griga.graph.edge import (
     STATUS_RETRACTED,
     VALID_STATUSES,
     Edge,
+    ScopeViolationError,
 )
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
@@ -49,6 +54,9 @@ class KnowledgeGraph:
         owner_id: uuid.UUID | None = None,
         include_global: bool = True,
         session_id: str | None = None,
+        include_self: bool = False,
+        include_quarantine: bool = False,
+        enforce_acl: bool = True,
     ) -> None:
         self.storage = storage
         self.owner_id = owner_id
@@ -56,6 +64,12 @@ class KnowledgeGraph:
         # M47.3 (ADR-047 §5): при заданной сессии session-рёбра чужих
         # сессий не индексируются. None — старое поведение (тесты/eval).
         self.session_id = session_id
+        # Блок 0.2: self/quarantine выключены по умолчанию (ACL-04/ACL-06).
+        self.include_self = include_self
+        self.include_quarantine = include_quarantine
+        # ACL-03: запрет прямой записи в general в пользовательском
+        # контексте; легаси-фикстуры могут отключить явно.
+        self.enforce_acl = enforce_acl
         self.nodes: dict[uuid.UUID, Node] = {}
         self.edges: dict[uuid.UUID, Edge] = {}
         self._all_edges: dict[uuid.UUID, Edge] = {}
@@ -70,12 +84,27 @@ class KnowledgeGraph:
     # --- loading / indexes --------------------------------------------
 
     def reload(self) -> "KnowledgeGraph":
-        nodes = self.storage.load_all_nodes(
-            self.owner_id, include_global=self.include_global
-        )
-        edges = self.storage.load_all_edges(
-            self.owner_id, include_global=self.include_global
-        )
+        try:
+            nodes = self.storage.load_all_nodes(
+                self.owner_id,
+                include_global=self.include_global,
+                include_self=self.include_self,
+                include_quarantine=self.include_quarantine,
+            )
+            edges = self.storage.load_all_edges(
+                self.owner_id,
+                include_global=self.include_global,
+                include_self=self.include_self,
+                include_quarantine=self.include_quarantine,
+            )
+        except TypeError:
+            # Легаси-дублёры хранилищ в тестах без параметров 0.2.
+            nodes = self.storage.load_all_nodes(
+                self.owner_id, include_global=self.include_global
+            )
+            edges = self.storage.load_all_edges(
+                self.owner_id, include_global=self.include_global
+            )
         self.clear()
         for node in nodes:
             self._index_node(node)
@@ -86,7 +115,11 @@ class KnowledgeGraph:
     def for_owner(self, owner_id: uuid.UUID) -> "KnowledgeGraph":
         """Новое представление графа: общий слой + подграф пользователя."""
         return KnowledgeGraph(
-            self.storage, owner_id=owner_id, session_id=self.session_id
+            self.storage,
+            owner_id=owner_id,
+            session_id=self.session_id,
+            include_quarantine=self.include_quarantine,
+            enforce_acl=self.enforce_acl,
         )
 
     def for_session(self, session_id: str | None) -> "KnowledgeGraph":
@@ -96,6 +129,9 @@ class KnowledgeGraph:
             owner_id=self.owner_id,
             include_global=self.include_global,
             session_id=session_id,
+            include_self=self.include_self,
+            include_quarantine=self.include_quarantine,
+            enforce_acl=self.enforce_acl,
         )
 
     def clear(self) -> None:
@@ -119,10 +155,15 @@ class KnowledgeGraph:
         self._by_name[(node.name.strip().casefold(), node.owner_id)].append(node)
 
     def _is_edge_visible(self, edge: Edge) -> bool:
-        """M47.3: session-рёбра видны только своей сессии."""
+        """M47.3 + 0.2: quarantine/self скрыты по умолчанию, session — своя."""
+        scope = edge.effective_scope
+        if scope == SCOPE_QUARANTINE and not self.include_quarantine:
+            return False
+        if scope == SCOPE_SELF and not self.include_self:
+            return False
         if self.session_id is None:
             return True
-        if edge.metadata.get("scope") != SCOPE_SESSION:
+        if scope != SCOPE_SESSION:
             return True
         return edge.metadata.get("session_id") == self.session_id
 
@@ -321,12 +362,44 @@ class KnowledgeGraph:
 
     # --- writes --------------------------------------------------------
 
+    def _is_user_context(self, session_id: str | None = None) -> bool:
+        # Легаси-контекст KnowledgeGraph(storage) без владельца сохраняет
+        # прежнее поведение (риск-митигация плана 0.2); ACL-запрет записи в
+        # general действует в графе пользователя (owner_id задан).
+        return self.owner_id is not None
+
+    def _check_acl_write(
+        self,
+        *,
+        scope: str,
+        origin: str | None,
+        session_id: str | None = None,
+    ) -> None:
+        """ACL-03: в пользовательском контексте general только system/promoted."""
+        if not self.enforce_acl or not self._is_user_context():
+            return
+        if scope != SCOPE_GLOBAL:
+            return
+        if origin in {ORIGIN_SYSTEM, ORIGIN_PROMOTED}:
+            return
+        raise ScopeViolationError(
+            "direct write to general is forbidden; use quarantine/promotion"
+        )
+
     def add_node(self, node: Node, *, session_id: str | None = None) -> Node:
         """Сохраняет узел в БД и добавляет в память.
 
         Если такой же (имя+тип+владелец) уже есть — возвращает существующий:
         дедупликация важнее, чем создание второго «Растения».
         """
+        scope = node.scope or str(node.metadata.get("scope") or "")
+        origin = node.origin or (
+            str(node.metadata.get("origin")) if node.metadata.get("origin") else None
+        )
+        if scope:
+            self._check_acl_write(
+                scope=scope, origin=origin, session_id=session_id
+            )
         existing = self.find_node(node.name, node.node_type, node.owner_id)
         if existing is not None:
             return existing
@@ -340,10 +413,19 @@ class KnowledgeGraph:
             after=node.to_row(),
             source=node.metadata.get("source"),
             session_id=session_id or self.session_id,
+            scope=node.effective_scope,
         )
         return node
 
     def add_edge(self, edge: Edge, *, session_id: str | None = None) -> Edge:
+        scope = edge.scope or str(edge.metadata.get("scope") or "")
+        origin = edge.origin or (
+            str(edge.metadata.get("origin")) if edge.metadata.get("origin") else None
+        )
+        if scope:
+            self._check_acl_write(
+                scope=scope, origin=origin, session_id=session_id
+            )
         source = self.nodes.get(edge.source_id)
         target = self.nodes.get(edge.target_id)
         if source is None or target is None:
@@ -403,6 +485,7 @@ class KnowledgeGraph:
                     restored.metadata["session_id"] = edge.metadata.get(
                         "session_id"
                     )
+                    restored.scope = edge.metadata.get("scope")
                     try:
                         self.storage.save_edge(restored)
                     except Exception:
@@ -423,6 +506,7 @@ class KnowledgeGraph:
             session_id=session_id
             or edge.metadata.get("session_id")
             or self.session_id,
+            scope=edge.effective_scope,
         )
         return edge
 
@@ -736,6 +820,8 @@ class KnowledgeGraph:
             metadata["session_id"] = None
 
         target.metadata = metadata
+        if "scope" in metadata:
+            target.scope = metadata.get("scope")
         try:
             self.storage.save_edge(target)
         except Exception:
@@ -840,6 +926,8 @@ class KnowledgeGraph:
         after: dict | None = None,
         source: str | None = None,
         session_id: str | None = None,
+        owner_id: uuid.UUID | None = None,
+        scope: str | None = None,
     ) -> None:
         """Пишет событие в audit-log, если хранилище это умеет."""
         logger = getattr(self.storage, "log_event", None)
@@ -853,13 +941,20 @@ class KnowledgeGraph:
             "after": self._jsonable(after),
             "source": source,
             "session_id": effective_session,
+            "owner_id": owner_id if owner_id is not None else self.owner_id,
+            "scope": scope,
         }
         try:
             logger(entity_type, entity_id, action, **kwargs)
         except TypeError:
-            # Совместимость с тестовыми хранилищами без session_id.
-            kwargs.pop("session_id", None)
-            logger(entity_type, entity_id, action, **kwargs)
+            # Совместимость с тестовыми хранилищами без новых полей.
+            kwargs.pop("owner_id", None)
+            kwargs.pop("scope", None)
+            try:
+                logger(entity_type, entity_id, action, **kwargs)
+            except TypeError:
+                kwargs.pop("session_id", None)
+                logger(entity_type, entity_id, action, **kwargs)
 
     @classmethod
     def _jsonable(cls, value):

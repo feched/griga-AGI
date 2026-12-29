@@ -76,3 +76,62 @@ CREATE INDEX IF NOT EXISTS idx_graph_events_created
     ON graph_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_graph_events_session
     ON graph_events (session_id);
+
+-- =====================================================================
+-- Блок 0.2 «Разграничение и достройка»: слои scope/origin, владелец и
+-- слой в аудите, индексы по слоям. Всё аддитивно и идемпотентно.
+-- =====================================================================
+
+-- 1.1 Колонки слоя и происхождения (NULL допустим до backfill).
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS scope TEXT
+    CHECK (scope IS NULL OR scope IN ('global', 'user', 'self', 'quarantine'));
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS origin TEXT
+    CHECK (origin IS NULL OR origin IN ('system', 'legacy', 'user', 'promoted', 'inferred'));
+
+ALTER TABLE edges ADD COLUMN IF NOT EXISTS scope TEXT
+    CHECK (scope IS NULL OR scope IN ('global', 'user', 'session', 'self', 'quarantine'));
+ALTER TABLE edges ADD COLUMN IF NOT EXISTS origin TEXT
+    CHECK (origin IS NULL OR origin IN ('system', 'legacy', 'user', 'promoted', 'inferred'));
+
+ALTER TABLE graph_events ADD COLUMN IF NOT EXISTS owner_id UUID
+    REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE graph_events ADD COLUMN IF NOT EXISTS scope TEXT;
+
+-- 1.2 Индексы по слоям и аудиту (JSONB-индексы в 0.2 не создаются).
+CREATE INDEX IF NOT EXISTS idx_nodes_owner_type    ON nodes (owner_id, type);
+CREATE INDEX IF NOT EXISTS idx_nodes_owner_scope   ON nodes (owner_id, scope);
+CREATE INDEX IF NOT EXISTS idx_edges_owner_scope   ON edges (owner_id, scope);
+CREATE INDEX IF NOT EXISTS idx_edges_owner_relation ON edges (owner_id, relation_type);
+
+CREATE INDEX IF NOT EXISTS idx_graph_events_owner  ON graph_events (owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_graph_events_scope  ON graph_events (scope);
+
+-- 1.3 Уникальность узлов и рёбер в пределах слоя (канон + зеркало).
+DROP INDEX IF EXISTS ux_nodes_global_name_type;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nodes_global_name_type
+    ON nodes (lower(name), type)
+    WHERE owner_id IS NULL AND (scope = 'global' OR scope IS NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nodes_self_name_type
+    ON nodes (lower(name), type)
+    WHERE owner_id IS NULL AND scope = 'self';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nodes_quarantine_name_type
+    ON nodes (lower(name), type)
+    WHERE owner_id IS NULL AND scope = 'quarantine';
+-- ux_nodes_user_name_type остаётся как есть.
+
+ALTER TABLE edges DROP CONSTRAINT IF EXISTS ux_edges_triple;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_global_triple
+    ON edges (source_id, target_id, relation_type)
+    WHERE scope = 'global' AND owner_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_user_triple
+    ON edges (owner_id, source_id, target_id, relation_type)
+    WHERE scope = 'user' AND owner_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_self_triple
+    ON edges (source_id, target_id, relation_type)
+    WHERE scope = 'self';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_quarantine_triple
+    ON edges (source_id, target_id, relation_type)
+    WHERE scope = 'quarantine';
+CREATE INDEX IF NOT EXISTS idx_edges_session_scope
+    ON edges ((metadata->>'session_id'))
+    WHERE scope = 'session';

@@ -27,7 +27,38 @@ SCOPE_GLOBAL = "global"
 SCOPE_USER = "user"
 SCOPE_SESSION = "session"
 # M50 (ADR-050): общий слой, видимый всем пользователям и сессиям.
+# После 0.2 только для чтения старых записей/легаси-фикстур; новые не пишутся.
 SCOPE_SHARED = "shared"
+# Блок 0.2: явные слои self и quarantine.
+SCOPE_SELF = "self"
+SCOPE_QUARANTINE = "quarantine"
+
+# Блок 0.2: происхождение факта (отдельно от слоя).
+ORIGIN_SYSTEM = "system"
+ORIGIN_LEGACY = "legacy"
+ORIGIN_USER = "user"
+ORIGIN_PROMOTED = "promoted"
+ORIGIN_INFERRED = "inferred"
+VALID_ORIGINS = frozenset(
+    {
+        ORIGIN_SYSTEM,
+        ORIGIN_LEGACY,
+        ORIGIN_USER,
+        ORIGIN_PROMOTED,
+        ORIGIN_INFERRED,
+    }
+)
+
+
+class ScopeViolationError(ValueError):
+    """Блок 0.2 (ACL-03): прямая запись в общий мир из пользовательского контекста."""
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(
+            message
+            or "direct write to general is forbidden; use quarantine/promotion"
+        )
+
 
 ACTIVE_STATUSES = frozenset({STATUS_ASSERTED, STATUS_CONFIRMED})
 INACTIVE_STATUSES = frozenset(
@@ -50,6 +81,9 @@ class Edge:
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    # Блок 0.2: слой и происхождение (колонка — источник истины после миграции).
+    scope: str | None = None
+    origin: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_id, uuid.UUID):
@@ -88,6 +122,32 @@ class Edge:
         """Legacy: ребро не используется (любой неактивный статус)."""
         return self.status in INACTIVE_STATUSES
 
+    @property
+    def effective_scope(self) -> str:
+        """Слой ребра: колонка → metadata["scope"] → global/user (0.2)."""
+        if self.scope:
+            return self.scope
+        meta_scope = self.metadata.get("scope")
+        if meta_scope:
+            return str(meta_scope)
+        return SCOPE_GLOBAL if self.owner_id is None else SCOPE_USER
+
+    @property
+    def is_mirror(self) -> bool:
+        """Зеркало канонического ребра (0.2): mirror_of ставит только EdgeService."""
+        return bool(self.metadata.get("mirror_of"))
+
+    @property
+    def canonical_edge_id(self) -> uuid.UUID:
+        """ID канона: для зеркала — mirror_of, иначе собственный id."""
+        mirror = self.metadata.get("mirror_of")
+        if mirror:
+            try:
+                return uuid.UUID(str(mirror))
+            except (ValueError, TypeError):
+                return self.id
+        return self.id
+
     def to_row(self) -> dict[str, Any]:
         """Параметры для INSERT/UPDATE в таблицу edges."""
         return {
@@ -98,6 +158,8 @@ class Edge:
             "weight": self.weight,
             "owner_id": self.owner_id,
             "metadata": self.metadata,
+            "scope": self.scope,
+            "origin": self.origin,
         }
 
     @classmethod
@@ -112,6 +174,8 @@ class Edge:
             metadata=dict(row.get("metadata") or {}),
             created_at=row.get("created_at"),
             updated_at=row.get("updated_at"),
+            scope=row.get("scope"),
+            origin=row.get("origin"),
         )
 
     def __repr__(self) -> str:

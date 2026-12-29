@@ -32,6 +32,9 @@ class Node:
     confidence: float = 0.5
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    # Блок 0.2: слой и происхождение узла.
+    scope: str | None = None
+    origin: str | None = None
 
     def __post_init__(self) -> None:
         self.name = self.name.strip()
@@ -50,6 +53,16 @@ class Node:
         if not 0.0 <= self.confidence <= 1.0:
             raise ValueError("Node.confidence must be in [0, 1]")
 
+    @property
+    def effective_scope(self) -> str:
+        """Слой узла: колонка → metadata["scope"] → global/user (0.2)."""
+        if self.scope:
+            return self.scope
+        meta_scope = self.metadata.get("scope")
+        if meta_scope:
+            return str(meta_scope)
+        return "global" if self.owner_id is None else "user"
+
     def to_row(self) -> dict[str, Any]:
         """Параметры для INSERT/UPDATE в таблицу nodes."""
         return {
@@ -59,6 +72,8 @@ class Node:
             "owner_id": self.owner_id,
             "confidence": self.confidence,
             "metadata": self.metadata,
+            "scope": self.scope,
+            "origin": self.origin,
         }
 
     @classmethod
@@ -72,6 +87,8 @@ class Node:
             metadata=dict(row.get("metadata") or {}),
             created_at=row.get("created_at"),
             updated_at=row.get("updated_at"),
+            scope=row.get("scope"),
+            origin=row.get("origin"),
         )
 
     def __repr__(self) -> str:

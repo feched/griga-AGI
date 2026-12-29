@@ -23,7 +23,11 @@ from typing import Iterable
 
 from griga.config import Config, load_config
 from griga.graph.azbuka import load_azbuka
-from griga.graph.edge import Edge
+from griga.graph.edge import (  # noqa: F401
+    ORIGIN_SYSTEM,
+    SCOPE_GLOBAL as ORIGIN_GLOBAL_SCOPE,
+    Edge,
+)
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
@@ -400,6 +404,15 @@ class Dialogue:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
+        # Блок 0.2: единая точка мутаций рёбер (канон+зеркало, карантин).
+        from griga.graph.edge_service import EdgeService
+        from griga.graph.self_view import SelfFactsProvider
+
+        self.edge_service = EdgeService(
+            self.graph, self.config, session_id=self.session_id
+        )
+        self.self_provider = SelfFactsProvider(self.graph)
+        self._self_session = self._detect_self_session(graph)
         # M41/M49: язык сессии. Пользователь может говорить на другом языке;
         # Верификатор и промпт стилиста читают именно это значение.
         self._language = coerce_language(language)
@@ -441,11 +454,14 @@ class Dialogue:
                     parser=self.parser,
                     graph=self.graph,
                     language=self.language,
+                    self_provider=self.self_provider,
                 )
             else:
                 if getattr(self.verifier, "graph", None) is None:
                     # M40: синонимы живут в графе, а не в коде Верификатора.
                     self.verifier.graph = self.graph
+                if getattr(self.verifier, "self_provider", None) is None:
+                    self.verifier.self_provider = self.self_provider
                 # M41: даже переданный извне Верификатор сверяет язык
                 # текущей сессии, а не язык по умолчанию.
                 self.verifier.language = self.language
@@ -510,6 +526,8 @@ class Dialogue:
                 SELF_NAME,
                 NodeType.SELF,
                 metadata={"pos": "PROPN", "form": SELF_NAME, "self": "true"},
+                scope=ORIGIN_GLOBAL_SCOPE,
+                origin=ORIGIN_SYSTEM,
             )
         )
         self._seed_self_model(node)
@@ -584,7 +602,13 @@ class Dialogue:
                     Node(
                         name,
                         node_type,
-                        metadata={"pos": pos, "seed": "self_model"},
+                        metadata={
+                            "pos": pos,
+                            "seed": "self_model",
+                            "origin": ORIGIN_SYSTEM,
+                        },
+                        scope=ORIGIN_GLOBAL_SCOPE,
+                        origin=ORIGIN_SYSTEM,
                     )
                 )
             if (
@@ -602,7 +626,11 @@ class Dialogue:
                         metadata={
                             "label": relation.label_ru,
                             "seed": "self_model",
+                            "scope": ORIGIN_GLOBAL_SCOPE,
+                            "origin": ORIGIN_SYSTEM,
                         },
+                        scope=ORIGIN_GLOBAL_SCOPE,
+                        origin=ORIGIN_SYSTEM,
                     )
                 )
 
@@ -1001,6 +1029,11 @@ class Dialogue:
             },
             reflection=reflection_result,
         )
+
+    @staticmethod
+    def _detect_self_session(graph: KnowledgeGraph) -> bool:
+        """0.2: include_self включается только в self-сессии/self-интенте."""
+        return bool(getattr(graph, "include_self", False))
 
     @property
     def language(self) -> str:

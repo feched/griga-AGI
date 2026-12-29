@@ -1,0 +1,40 @@
+{
+  "schema": "migration_0_2_dryrun_v1",
+  "created_at": "2026-12-29T14:59:21.574282+00:00",
+  "db": {
+    "host": "127.0.0.1",
+    "dbname": "griga_v01"
+  },
+  "totals": {
+    "users": 3,
+    "nodes": 995,
+    "edges": 1091,
+    "graph_events": 2892
+  },
+  "planned": {
+    "nodes_self_core_global_system": 88,
+    "nodes_user_scope": 218,
+    "nodes_global_legacy": 689,
+    "edges_self_core_global_system": 0,
+    "edges_dynamic_self": 0,
+    "edges_shared_to_global": 0,
+    "edges_shared_to_quarantine": 0,
+    "edges_scope_from_metadata": 0,
+    "edges_scope_legacy_default": 0,
+    "origin_system": 120,
+    "origin_legacy": 971,
+    "events_owner_backfilled": 0,
+    "events_scope_backfilled": 0,
+    "events_left_null": 2389
+  },
+  "warnings": [],
+  "duplicates": {
+    "edges_triple_by_scope": 0,
+    "nodes_name_type_by_scope": 0
+  },
+  "dasha": {
+    "nodes": 14,
+    "edges": 4
+  },
+  "ok": true
+}
