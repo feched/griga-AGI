@@ -26,6 +26,7 @@ from griga.perception.models import (
     USER_LEMMA,
     USER_NAME_LABEL,
     EventInfo,
+    Mention,
     ParseError,
     ParseResult,
     Statement,
