@@ -102,7 +102,10 @@ function showError(message) {
 
 function updateStats(data) {
   const meta = data.meta || {};
-  document.getElementById("stat-nodes").textContent = meta.node_count ?? 0;
+  const nodesCount = meta.node_count ?? 0;
+  document.getElementById("stat-nodes").textContent = meta.truncated
+    ? `показано ${nodesCount} из ${meta.total_node_count ?? nodesCount}`
+    : nodesCount;
   document.getElementById("stat-edges").textContent = meta.edge_count ?? 0;
   document.getElementById("stat-active").textContent = meta.active_count ?? 0;
   document.getElementById("stat-threshold").textContent =
@@ -119,9 +122,13 @@ function updateStats(data) {
   }
 
   const query = document.getElementById("last-query");
-  query.textContent = meta.last_query
-    ? `активация от «${meta.last_query}»`
-    : "нет активации";
+  if (meta.source === "dialogue") {
+    query.textContent = "активация из диалога";
+  } else {
+    query.textContent = meta.last_query
+      ? `активация от «${meta.last_query}»`
+      : "нет активации";
+  }
 }
 
 function signatureFor(data) {
@@ -435,6 +442,10 @@ document
 document
   .getElementById("view-self")
   .addEventListener("click", () => switchView("self"));
+const liveButton = document.getElementById("view-live");
+if (liveButton) {
+  liveButton.addEventListener("click", () => switchView("live"));
+}
 
 window.addEventListener("resize", () => {
   measure();
@@ -449,6 +460,12 @@ window.addEventListener("resize", () => {
 });
 
 measure();
+const initialOwner = new URLSearchParams(window.location.search).get(
+  "owner_id"
+);
+if (initialOwner) {
+  currentScope = initialOwner;
+}
 updateViewButtons();
 initAdmin();
 load();
