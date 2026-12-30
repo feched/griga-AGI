@@ -12,13 +12,15 @@ import json
 import os
 import sys
 import uuid
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from griga import __version__
 from griga.config import Config, load_config
+from griga.interfaces.commands import AgentCommand, parse_command
+
+__all__ = ["AgentCommand", "parse_command"]
 
 DEFAULT_USER_NAME = "пользователь"
 INTERFACES_DIR = Path(__file__).resolve().parent.parent.parent / "interfaces"
@@ -38,21 +40,6 @@ HELP_LINES = (
     ("/clear", "очистить экран"),
     ("/quit", "выйти"),
 )
-
-
-@dataclass(frozen=True)
-class AgentCommand:
-    name: str
-    argument: str = ""
-
-
-def parse_command(text: str) -> AgentCommand | None:
-    """``/status`` → AgentCommand, обычный текст → None."""
-    stripped = text.strip()
-    if not stripped.startswith("/"):
-        return None
-    head, _, tail = stripped.partition(" ")
-    return AgentCommand(head.casefold(), tail.strip())
 
 
 def format_banner(
@@ -93,6 +80,9 @@ def format_status(
     conflicts: int = 0,
     anomalies: int = 0,
     language: str | None = None,
+    session_id: str | None = None,
+    budget=None,
+    background: bool = False,
 ) -> str:
     lines = [
         f"пользователь:      {user_name}",
@@ -104,6 +94,14 @@ def format_status(
     ]
     if language:
         lines.insert(1, f"язык:              {language}")
+    if session_id:
+        lines.append(f"сессия:            {session_id}")
+    if budget is not None:
+        lines.append(
+            f"слоты:             {budget.slots_used}/{budget.slots_limit} "
+            f"(свободно {budget.slots_free})"
+        )
+    lines.append("фон: выкл (Phase 1/3)" if not background else "фон: вкл")
     return "\n".join(lines)
 
 
@@ -197,26 +195,19 @@ def _visualizer_is_running(url: str) -> bool:
 def _open_visualizer(graph, cfg: Config) -> None:
     global _ACTIVE_VISUALIZER
 
-    import webbrowser
+    from griga.interfaces.graph_view import open_live_visualizer
 
-    from griga.visualization import VisualizerServer
-
-    url = "http://127.0.0.1:8765/"
-    if _visualizer_is_running(url):
-        webbrowser.open(url)
+    server, url = open_live_visualizer(graph, cfg)
+    if url is None:
+        print("Не удалось запустить визуализатор: порт занят")
+        return
+    if server is None:
         print(f"Визуализатор уже запущен: {url}")
         return
-
-    server = VisualizerServer(graph, cfg)
-    try:
-        # Фоновый сервер, чтобы чат и граф работали одновременно.
-        _ACTIVE_VISUALIZER = server.start_background()
-    except OSError as exc:
-        print(f"Не удалось запустить визуализатор: {exc}")
-        return
-    webbrowser.open(server.url())
+    # Фоновый сервер, чтобы чат и граф работали одновременно.
+    _ACTIVE_VISUALIZER = server
     print(
-        f"Визуализатор: {server.url()} "
+        f"Визуализатор: {url} "
         "(обновляется сам, чат можно продолжать)"
     )
 
@@ -273,6 +264,7 @@ def _new_dialogue(
     use_llm_stylist: bool | None,
     session_meta=None,
     registry=None,
+    trace_logger=None,
 ):
     """M47.3: каждая сессия agent CLI получает явный ``session_id``.
 
@@ -295,7 +287,8 @@ def _new_dialogue(
         registry=registry,
         learning=learning,
         use_llm_stylist=use_llm_stylist,
-        trace=True,
+        trace=True if trace_logger is None else False,
+        trace_logger=trace_logger,
         language=user.language,
     )
 
@@ -325,8 +318,11 @@ def _finish_session(dialogue) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from griga.body import BodyStub
     from griga.env import load_dotenv
+    from griga.environment import ManualEnvironment, NoopBackgroundLoop
     from griga.graph.graph import KnowledgeGraph
+    from griga.logger import SessionLogger
     from griga.memory import UserDirectory
     from griga.session import (
         Channel,
@@ -362,8 +358,11 @@ def main(argv: list[str] | None = None) -> int:
         clock = SystemTimeProvider()
         registry = SessionRegistry(storage, cfg, clock)
         resources = ResourceManager(storage, cfg, clock)
+        environment = ManualEnvironment(clock)
+        background_loop = NoopBackgroundLoop(environment)
+        body = BodyStub(resources, environment)
         try:
-            budget = resources.acquire(
+            budget = body.acquire(
                 user.id, Channel.AGENT, slots=1, disk_mb=0.0
             )
         except QuotaExceededError as exc:
@@ -386,6 +385,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.llm_stylist is None
             else args.llm_stylist == "on"
         )
+        logger = SessionLogger(
+            clock=clock,
+            session_id=meta.session_id,
+            channel=Channel.AGENT.value,
+            include_text=cfg.logging.include_text,
+            max_event_chars=cfg.logging.max_event_chars,
+        )
         dialogue = _new_dialogue(
             graph,
             cfg,
@@ -394,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
             use_llm_stylist=use_llm,
             session_meta=meta,
             registry=registry,
+            trace_logger=logger,
         )
 
         verbose = True
@@ -411,6 +418,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if dialogue.logger is not None:
             print(f"Трассировка: {dialogue.logger.filepath}")
+            jsonl_path = getattr(dialogue.logger, "jsonl_path", None)
+            if jsonl_path is not None:
+                print(f"JSONL: {jsonl_path}")
         while True:
             try:
                 raw = input("\nвы › ")
@@ -454,6 +464,9 @@ def main(argv: list[str] | None = None) -> int:
                         conflicts=conflicts,
                         anomalies=anomalies,
                         language=user.language,
+                        session_id=dialogue.session_id,
+                        budget=budget,
+                        background=background_loop.is_running,
                     )
                 )
                 continue
@@ -478,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 new_user = directory.ensure(command.argument)
                 try:
-                    new_budget = resources.acquire(
+                    new_budget = body.acquire(
                         new_user.id, Channel.AGENT, slots=1, disk_mb=0.0
                     )
                 except QuotaExceededError as exc:
@@ -490,10 +503,11 @@ def main(argv: list[str] | None = None) -> int:
                 except Exception:  # noqa: BLE001
                     pass
                 try:
-                    resources.release(user.id, slots=1, disk_mb=0.0)
+                    body.release(user.id, slots=1, disk_mb=0.0)
                 except Exception:  # noqa: BLE001
                     pass
                 user = new_user
+                budget = new_budget
                 meta = SessionMeta(
                     user_id=user.id,
                     session_id=uuid.uuid4().hex,
@@ -510,6 +524,13 @@ def main(argv: list[str] | None = None) -> int:
                 graph = KnowledgeGraph(
                     storage, owner_id=user.id, session_meta=meta
                 )
+                logger = SessionLogger(
+                    clock=clock,
+                    session_id=meta.session_id,
+                    channel=Channel.AGENT.value,
+                    include_text=cfg.logging.include_text,
+                    max_event_chars=cfg.logging.max_event_chars,
+                )
                 dialogue = _new_dialogue(
                     graph,
                     cfg,
@@ -518,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
                     use_llm_stylist=use_llm,
                     session_meta=meta,
                     registry=registry,
+                    trace_logger=logger,
                 )
                 conflicts = 0
                 anomalies = 0
@@ -528,6 +550,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if dialogue.logger is not None:
                     print(f"Трассировка: {dialogue.logger.filepath}")
+                    jsonl_path = getattr(
+                        dialogue.logger, "jsonl_path", None
+                    )
+                    if jsonl_path is not None:
+                        print(f"JSONL: {jsonl_path}")
                 continue
             if name == "/language":
                 if not command.argument:
@@ -567,7 +594,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
         try:
-            resources.release(user.id, slots=1, disk_mb=0.0)
+            body.release(user.id, slots=1, disk_mb=0.0)
         except Exception:  # noqa: BLE001
             pass
 
