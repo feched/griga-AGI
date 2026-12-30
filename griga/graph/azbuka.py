@@ -15,7 +15,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
-from griga.graph.edge import STATUS_CONFIRMED, Edge
+from griga.graph.edge import (
+    ORIGIN_SYSTEM,
+    SCOPE_GLOBAL,
+    STATUS_CONFIRMED,
+    Edge,
+)
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
@@ -234,6 +239,8 @@ def _ensure_global_node(
             "source": AZBUKA_SOURCE,
             "azbuka": True,
         },
+        scope=SCOPE_GLOBAL,
+        origin=ORIGIN_SYSTEM,
     )
     if graph.owner_id is None:
         return graph.add_node(node), True
@@ -273,6 +280,8 @@ def _ensure_azbuka_edge(
             "azbuka": True,
             **fact.metadata,
         },
+        scope=SCOPE_GLOBAL,
+        origin=ORIGIN_SYSTEM,
     )
     return graph.add_edge(edge), True
 

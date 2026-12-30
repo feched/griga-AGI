@@ -10,8 +10,14 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from griga.graph.edge import Edge
+from griga.graph.edge import (
+    ORIGIN_SYSTEM,
+    SCOPE_GLOBAL,
+    SCOPE_USER,
+    Edge,
+)
 from griga.graph.graph import KnowledgeGraph
+from griga.graph.layers import default_edge_layer
 from griga.graph.node import Node, NodeType
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
@@ -211,6 +217,8 @@ class UserDirectory:
             node_type=NodeType.USER,
             owner_id=owner_id,
             metadata={"user_id": str(owner_id or ""), "user_name": name},
+            scope=SCOPE_USER if owner_id is not None else SCOPE_GLOBAL,
+            origin=ORIGIN_SYSTEM,
         )
         node.id = self.storage.save_node(node)
         return node
@@ -240,16 +248,23 @@ class UserDirectory:
             )
             triple = (source_id, target_id, edge.relation_type)
             if source_id != target_id and triple not in triples:
-                self.storage.save_edge(
-                    Edge(
-                        source_id=source_id,
-                        target_id=target_id,
-                        relation_type=edge.relation_type,
-                        weight=edge.weight,
-                        owner_id=edge.owner_id,
-                        metadata=dict(edge.metadata),
-                    )
+                copied = Edge(
+                    source_id=source_id,
+                    target_id=target_id,
+                    relation_type=edge.relation_type,
+                    weight=edge.weight,
+                    owner_id=edge.owner_id,
+                    metadata=dict(edge.metadata),
+                    scope=edge.scope,
+                    origin=edge.origin,
                 )
+                if copied.scope is None or copied.origin is None:
+                    layer_scope, layer_origin = default_edge_layer(copied)
+                    if copied.scope is None:
+                        copied.scope = layer_scope
+                    if copied.origin is None:
+                        copied.origin = layer_origin
+                self.storage.save_edge(copied)
                 triples.add(triple)
             self.storage.delete_edge(edge.id)
         self.storage.delete_node(duplicate.id)
@@ -261,6 +276,8 @@ class UserDirectory:
             node_type=NodeType.USER,
             owner_id=user.id,
             metadata={"user_id": str(user.id), "user_name": user.name},
+            scope=SCOPE_USER if user.id is not None else SCOPE_GLOBAL,
+            origin=ORIGIN_SYSTEM,
         )
         saved = self.storage.save_node(node)
         node.id = saved

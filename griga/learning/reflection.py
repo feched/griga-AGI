@@ -41,6 +41,9 @@ from datetime import datetime
 from typing import Any
 
 from griga.graph.edge import (
+    ORIGIN_INFERRED,
+    SCOPE_GLOBAL,
+    SCOPE_USER,
     STATUS_ASSERTED,
     STATUS_CONFIRMED,
     STATUS_STALE,
@@ -739,6 +742,8 @@ class Reflection:
             NodeType.EVENT,
             metadata=metadata,
             owner_id=episode.owner_id,
+            scope=SCOPE_USER if episode.owner_id else SCOPE_GLOBAL,
+            origin=ORIGIN_INFERRED,
         )
         return self.kg.add_node(node, session_id=episode.session_id)
 
