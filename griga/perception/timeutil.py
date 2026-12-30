@@ -24,7 +24,9 @@ _WORD_RE = re.compile(r"[А-Яа-яЁё]+")
 
 
 def _today(now: datetime | None = None) -> date:
-    return (now or datetime.now()).date()
+    from griga.session.time_provider import SystemTimeProvider
+
+    return (now or SystemTimeProvider().now()).date()
 
 
 def find_date_expression(

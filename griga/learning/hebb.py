@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from griga.config import Config, LearningConfig, load_config
 from griga.graph.edge import Edge
+from griga.graph.edge_service import EdgeService
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.relations import RelationType
 from griga.thinking.spreader import WorkingMemory
@@ -53,6 +54,9 @@ class HebbLearner:
     ) -> None:
         self.graph = graph
         self.config = _learning_config(config)
+        self.edge_service = EdgeService(
+            self.graph, config if isinstance(config, Config) else None
+        )
 
     def reinforce(self, memory: WorkingMemory) -> tuple[EdgeChange, ...]:
         activations = memory.as_dict()
@@ -75,7 +79,7 @@ class HebbLearner:
                 continue
 
             before = edge.weight
-            self.graph.update_edge_weight(edge, after)
+            self.edge_service.update_weight(edge, after)
             changes.append(self._change(edge, before, edge.weight))
 
         return tuple(changes)

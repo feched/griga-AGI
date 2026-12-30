@@ -138,7 +138,12 @@ def test_what_can_you_do(graph, parser):
 
     assert turn.intent == "answer_abilities"
     assert turn.construction_id == "answer_abilities"
-    assert turn.response == "Я Гриша. Я умею запоминать факты."
+    # DEBT-259 (блок 0.2): перечисляются все CAN, а не только первый.
+    assert (
+        turn.response
+        == "Я Гриша. Я умею запоминать факты, отвечать по графу, "
+        "искать причины."
+    )
 
 
 def test_what_can_you_do_variant(graph, parser):
@@ -147,7 +152,11 @@ def test_what_can_you_do_variant(graph, parser):
     turn = dialogue.turn("Что ты можешь?")
 
     assert turn.intent == "answer_abilities"
-    assert turn.response == "Я Гриша. Я умею запоминать факты."
+    assert (
+        turn.response
+        == "Я Гриша. Я умею запоминать факты, отвечать по графу, "
+        "искать причины."
+    )
 
 
 def test_what_cannot_you_do(graph, parser):
@@ -159,7 +168,7 @@ def test_what_cannot_you_do(graph, parser):
     assert turn.construction_id == "answer_abilities_cannot"
     assert (
         turn.response
-        == "Я пока не умею писать код, я ведь модель мира."
+        == "Я пока не умею писать код, ходить, я ведь модель мира."
     )
 
 

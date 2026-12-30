@@ -10,6 +10,7 @@ import uuid
 
 from griga.config import Config, LearningConfig
 from griga.graph.edge import Edge
+from griga.graph.edge_service import EdgeService
 from griga.graph.graph import KnowledgeGraph
 
 from griga.learning.hebb import EdgeChange, _learning_config
@@ -25,6 +26,9 @@ class SupervisedLearner:
     ) -> None:
         self.graph = graph
         self.config = _learning_config(config)
+        self.edge_service = EdgeService(
+            self.graph, config if isinstance(config, Config) else None
+        )
 
     def confirm(
         self,
@@ -54,7 +58,7 @@ class SupervisedLearner:
         target = self.graph._resolve_edge(edge)
         before = target.weight
         after = target.weight + direction * step
-        self.graph.update_edge_weight(target, after)
+        self.edge_service.update_weight(target, after)
 
         source = self.graph.nodes.get(target.source_id)
         dest = self.graph.nodes.get(target.target_id)

@@ -26,6 +26,7 @@ from griga.perception.models import (
     USER_LEMMA,
     USER_NAME_LABEL,
     EventInfo,
+    Mention,
     ParseError,
     ParseResult,
     Statement,
@@ -935,18 +936,21 @@ class Generator:
             self_node, RelationType.CANNOT
         )
         values: dict[str, SlotValue] = {}
+        # DEBT-259: перечисляем все CAN/CANNOT, а не только первые.
         if can_nodes:
+            names = [node.name for node in can_nodes]
             values["X"] = SlotValue(
-                lemma=can_nodes[0].name,
+                lemma=", ".join(names),
                 pos="NOUN",
-                text=can_nodes[0].name,
+                text=", ".join(names),
                 node_id=can_nodes[0].id,
             )
         if cannot_nodes:
+            names = [node.name for node in cannot_nodes]
             values["Y"] = SlotValue(
-                lemma=cannot_nodes[0].name,
+                lemma=", ".join(names),
                 pos="NOUN",
-                text=cannot_nodes[0].name,
+                text=", ".join(names),
                 node_id=cannot_nodes[0].id,
             )
 
@@ -1109,11 +1113,19 @@ class Generator:
         self,
         context: TurnContext,
     ) -> tuple[str, int] | None:
-        """Самый частый объект последних событий и фактов (M21)."""
-        counts: dict[str, int] = {}
+        """Самый частый объект последних событий и фактов (M21).
+
+        DEBT-260: при наличии событий факты того же диалога больше не
+        отбрасываются — источники учитываются вместе. Тема, попавшая и
+        в событие, и в факт одного хода, не удваивается (берётся
+        максимум по источникам), чтобы счётчик reflect_topic/reflect_single
+        оставался по числу упоминаний темы в диалоге.
+        """
+        event_counts: dict[str, int] = {}
+        fact_counts: dict[str, int] = {}
         display: dict[str, str] = {}
 
-        def add(lemma: str | None, node_type) -> None:
+        def add(bucket: dict[str, int], lemma: str | None, node_type) -> None:
             if not lemma:
                 return
             key = lemma.casefold()
@@ -1125,25 +1137,27 @@ class Generator:
                 NodeType.EVENT,
             }:
                 return
-            counts[key] = counts.get(key, 0) + 1
+            bucket[key] = bucket.get(key, 0) + 1
             # Лемма, а не словоформа: шаблон сам поставит нужный падеж.
             display.setdefault(key, lemma)
 
-        # События точнее передают тему беседы; факты — запасной путь,
-        # когда событий в контексте нет (M21).
         for event in context.recent_events[-10:]:
             if event.object:
-                add(event.object, NodeType.CONCEPT)
-        if not counts:
-            for statement in context.recent_facts[-10:]:
-                if not statement.is_fact:
-                    continue
-                add(statement.object.lemma, statement.object.node_type)
-                add(statement.subject.lemma, statement.subject.node_type)
+                add(event_counts, event.object, NodeType.CONCEPT)
+        for statement in context.recent_facts[-10:]:
+            if not statement.is_fact:
+                continue
+            add(fact_counts, statement.object.lemma, statement.object.node_type)
+            add(fact_counts, statement.subject.lemma, statement.subject.node_type)
 
-        if not counts:
+        keys = set(event_counts) | set(fact_counts)
+        if not keys:
             return None
-        key = max(counts, key=lambda item: (counts[item], display[item]))
+        counts = {
+            key: max(event_counts.get(key, 0), fact_counts.get(key, 0))
+            for key in keys
+        }
+        key = max(keys, key=lambda item: (counts[item], display[item]))
         return display[key], counts[key]
 
     def _reflection_candidates(
@@ -2431,7 +2445,11 @@ class Generator:
             node_type=node.node_type,
             node_id=node.id,
             pos=str(node.metadata.get("pos") or "NOUN"),
-            is_user=node.name.casefold() == USER_LEMMA,
+            # Профильный USER-узел может называться «пользователь <имя>».
+            is_user=(
+                node.node_type is NodeType.USER
+                or node.name.casefold() == USER_LEMMA
+            ),
             proper=self._is_proper_name(node),
             text=text,
         )

@@ -35,6 +35,73 @@ DYNAMIC_PATTERNS = ["__import__", "importlib", "getattr", "globals", "eval",
                     "exec", "runpy", "pkgutil", "import_module"]
 FRAMEWORK_CALLBACKS = {"do_GET", "do_POST", "do_PUT", "do_DELETE", "log_message"}
 
+# Явные вердикты архитектора (pre0.2/10-stepa-decisions.md §5, §7, 29.12.2026).
+# Ключ: (file, line, symbol) -> (status, причина/обоснование).
+# Нужны там, где методика static_refs/vulture даёт ложное исключение из-за
+# упоминаний в docs/vendor/продолжениях импорта или где требуется протокольный вердикт.
+OVERRIDES = {
+    ("griga/speech/generator.py", 38, "GraphPattern"): (
+        "candidate",
+        "оверрайд: неиспользуемый импорт именно в generator.py; static_refs=1 — продолжение многострочного импорта в том же файле (ложное исключение), удалить импорт в 0.9",
+    ),
+    ("griga/graph/azbuka.py", 395, "azbuka_case_sensitive_words"): (
+        "candidate",
+        "оверрайд: static_refs=1 — только упоминание в docs/adr/0048-azbuka.md (docs ≠ код), вызовов в коде/тестах нет; решить в 0.9",
+    ),
+    ("griga/graph/graph.py", 86, "for_owner"): (
+        "candidate",
+        "оверрайд: static_refs=1 — только docs/ARCHITECTURE.md (docs ≠ код), вызовов в коде/тестах нет; проверить/удалить в 0.9",
+    ),
+    ("griga/graph/graph.py", 317, "neighbors"): (
+        "candidate",
+        "оверрайд: static_refs=1 — совпадение в vendor d3.min.js (vendor ≠ код), вызовов нет; кандидат в мёртвый код",
+    ),
+    ("griga/config.py", 58, "working_ttl_turns"): (
+        "needs_manual",
+        "оверрайд: настройка не используется (нет чтений поля в коде/тестах); проверить в 0.9 — подключить к WorkingMemory TTL или удалить поле и ключ",
+    ),
+    ("griga/perception/syntax.py", 33, "xpos"): (
+        "needs_manual",
+        "оверрайд: поле-данные UDPipe (только присваивание xpos=fields[4]); решить в 0.9, оставлять ли как часть публичной структуры токена",
+    ),
+    ("griga/storage/postgres.py", 276, "tb"): (
+        "excluded_dynamic",
+        "не мёртвый: параметр протокола `__exit__`, требуется сигнатурой менеджера контекста",
+    ),
+    ("griga/visualization/server.py", 274, "format"): (
+        "excluded_dynamic",
+        "не мёртвый: параметр callback фреймворка `log_message`",
+    ),
+    ("griga/graph/node.py", 17, "CONSTRUCTION"): (
+        "excluded_dynamic",
+        "не мёртвый: член публичного `NodeType(str, Enum)`, зарезервирован под будущие конструкции (решение архитектора 29.12.2026)",
+    ),
+    ("griga/storage/postgres.py", 276, "exc_type"): (
+        "excluded_dynamic",
+        "не мёртвый: параметр протокола `__exit__(self, exc_type, exc, tb)` менеджера контекста, требуется сигнатурой `with` (решение архитектора 29.12.2026)",
+    ),
+    ("griga/visualization/server.py", 258, "daemon_threads"): (
+        "excluded_dynamic",
+        "не мёртвый: атрибут класса `ThreadingHTTPServer`, читается `socketserver`/`http.server` (решение архитектора 29.12.2026)",
+    ),
+    ("griga/visualization/server.py", 259, "allow_reuse_address"): (
+        "excluded_dynamic",
+        "не мёртвый: атрибут класса `HTTPServer`, читается стандартной библиотекой при bind (решение архитектора 29.12.2026)",
+    ),
+    ("griga/visualization/server.py", 274, "log_message"): (
+        "excluded_dynamic",
+        "не мёртвый: переопределение callback `BaseHTTPRequestHandler.log_message`, вызывается фреймворком (решение архитектора 29.12.2026)",
+    ),
+    ("griga/visualization/server.py", 280, "do_GET"): (
+        "excluded_dynamic",
+        "не мёртвый: callback `BaseHTTPRequestHandler.handle_one_request`, вызывается фреймворком (решение архитектора 29.12.2026)",
+    ),
+    ("griga/visualization/server.py", 332, "do_POST"): (
+        "excluded_dynamic",
+        "не мёртвый: callback `BaseHTTPRequestHandler.handle_one_request`, вызывается фреймворком (решение архитектора 29.12.2026)",
+    ),
+}
+
 VULTURE_RE = re.compile(
     r"^(?P<file>[^:]+):(?P<line>\d+): unused (?P<what>\w+) '(?P<sym>[^']+)' "
     r"\((?P<conf>\d+)% confidence, (?P<size>\d+) lines?\)\s*$"
@@ -283,6 +350,10 @@ def build_items() -> tuple[list[dict], list[dict], list[str]]:
             status = "needs_manual"
             note = "контекст AST не определён (например, имя в except ... as) — проверить вручную"
 
+        override = OVERRIDES.get((file, line_no, sym))
+        if override is not None:
+            status, note = override
+
         evidence.insert(0, "vulture.txt: %s:%d unused %s '%s' (%d%%)" % (file, line_no, what, sym, conf))
         if coverage_percent is not None:
             evidence.append("coverage.txt: %s %d%%" % (file, coverage_percent))
@@ -327,6 +398,9 @@ def build_items() -> tuple[list[dict], list[dict], list[str]]:
         else:
             status = "candidate"
             note = "неиспользуемый импорт (pyflakes); локальных использований нет"
+        override = OVERRIDES.get((file, line_no, sym))
+        if override is not None:
+            status, note = override
         evidence = "pyflakes.txt: %s:%d unused import '%s'; %s" % (file, line_no, p["sym"], note)
         if refs_sample:
             evidence += "; refs: " + "; ".join(refs_sample[:2])
@@ -437,6 +511,7 @@ def md_bytes(doc: dict) -> bytes:
     out.append("   - **Границы поиска для импортов (`kind=import`):** для них `static_refs=0` означает «0 ссылок в области файла» — поиск идёт командой `git grep -n -w \"<symbol>\" %s -- <file>`. Глобально то же имя может встречаться в других файлах как класс или импорт (пример: `Edge` в `griga/learning/forgetting.py:14`). Для не-import кандидатов поиск идёт по всему дереву коммита." % doc["commit"])
     out.append("5. **Правила статусов:** `candidate` — мёртвый кандидат (статических и динамических ссылок нет); `excluded_dynamic` — «не мёртвый» (есть статические или динамические ссылки); `needs_manual` — требует ручной проверки (framework-callback, Enum, атрибут/поле класса, локальная переменная).")
     out.append("6. **Ограничения:** vulture/pyflakes/coverage установлены в локальное `.venv` (не в `requirements.txt`); полный `/` выбора покрытия не используется как приговор; модули, подключаемые только по имени файла/CLI, могут не учитываться статикой — помечено `needs_manual`.")
+    out.append("7. **`static_refs`:** считается по всему дереву; упоминания в `docs/`, `CHANGELOG.md`, vendor JS и продолжения многострочных импортов не доказывают использование — при 0.9 пересчитать ссылки по `griga/`, `scripts/`, `tests/`. Вердикты архитектора по спорным записям (29.12.2026, `pre0.2/10-stepa-decisions.md` §5/§7) применены явными `OVERRIDES` в генераторе.")
     out.append("")
     out.append("## Сводка")
     out.append("")
@@ -520,7 +595,9 @@ def main(argv: list[str]) -> int:
             errors.append("%s:%d недопустимый status" % (i["file"], i["line"]))
         p = i["proof"]
         if i["status"] == "candidate":
-            if p["static_refs"] != 0:
+            key = (i["file"], i["line"], i["symbol"])
+            override_candidate = key in OVERRIDES and OVERRIDES[key][0] == "candidate"
+            if p["static_refs"] != 0 and not override_candidate:
                 errors.append("%s: candidate со static_refs=%d" % (i["symbol"], p["static_refs"]))
             if p["dynamic_hits"]:
                 errors.append("%s: candidate с dynamic_hits" % i["symbol"])

@@ -71,3 +71,28 @@ max_new_edges_per_turn = 20
 max_conflicts_per_turn = 1
 # После стольких запрещённых действий shell закрывается до перезапуска.
 max_forbidden_attempts = 3
+
+[trust]
+# Блок 0.2: простая доверительная политика промоушена (полная — 0.8).
+trust_threshold = 0.7
+min_distinct_owners = 2
+distinct_owner_weight = 0.5
+conflict_penalty = 0.5
+
+[promotion]
+# Блок 0.2: авто-промоушен quarantine → global по trust и distinct owners.
+auto_promote = true
+require_manual_confirm = false
+# Признаки системного происхождения (origin='system') при записи/миграции.
+system_sources = ["self_model", "azbuka", "synonyms", "seed"]
+
+[sessions]
+# Блок 0.3: порог простоя и период проверки (сек).
+idle_threshold_seconds = 1800.0
+idle_check_interval_seconds = 60.0
+# Блок 0.3: дефолтная персональная квота (слоты потоков/диска, MB).
+default_slots_limit = 4
+default_disk_limit_mb = 512.0
+# Блок 0.3: глобальный пул инстанса.
+global_slots_limit = 16
+global_disk_limit_mb = 4096.0

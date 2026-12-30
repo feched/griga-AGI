@@ -127,8 +127,8 @@ DECISIONS = {
     "DEBT-228": ("Phase 1", "1",
                  "Отдельный лексикон определений/толкований для метаязыковых объяснений — развитие восприятия после Phase 0 (Phase 1).",
                  "griga/perception/parser.py; griga/graph/relations.py"),
-    "DEBT-229": ("Phase 1", "1",
-                 "Разбор разговорных объяснений («типа», «как бы», «в смысле») — развитие парсера после Phase 0 (Phase 1).",
+    "DEBT-229": ("выкинуть", "—",
+                 "P3: разговорные маркеры «типа/как бы/в смысле» — краевой случай; текущая честная граница приемлема, в план Phase 0/1 не входит.",
                  "griga/perception/parser.py"),
     "DEBT-326": ("Phase 0.5", "0.5",
                  "Гранулярность Верификатора (уровень предложения, вырезание claim'ов) определяет пропуск LLM-ответов — блок LLM/Верификатор/арбитр 0.5.",
@@ -152,9 +152,9 @@ DECISIONS = {
     "DEBT-204": ("выкинуть", "—",
                  "Интерфейсы Telegram/VK/Discord/web — внешние каналы, продуктовый скоуп после Phase 0.",
                  "ADR-015"),
-    "DEBT-205": ("Phase 1", "1",
-                 "Качество en/zh и мультиязычный парсер/шаблоны — развитие мультиязычности после Phase 0 (Phase 1).",
-                 "ADR-041; griga/perception/parser.py"),
+    "DEBT-205": ("выкинуть", "—",
+                 "Остаток по тексту DEBT-205 совпадает с DEBT-328 (русские UDPipe/шаблоны); поглощено DEBT-328.",
+                 "docs/DEBT.md; ADR-041"),
     "DEBT-328": ("Phase 1", "1",
                  "Локализация символического генератора/конструкций/азбуки — развитие мультиязычности после Phase 0 (Phase 1).",
                  "griga/speech/generator.py; griga/perception/"),
@@ -165,24 +165,24 @@ DECISIONS = {
                  "Синтез/распознавание речи и видео — продуктовая возможность вне Phase 0.",
                  "ADR-002"),
     # --- C3. Дыры M20 (причинность) ---
-    "DEBT-253": ("Phase 1", "1",
-                 "Извлечение нескольких причин из реплики — развитие семантики парсера после Phase 0 (Phase 1).",
+    "DEBT-253": ("выкинуть", "—",
+                 "P3: несколько причин в одном предложении — узкий случай; текущего извлечения достаточно, не в план Phase 1.",
                  "griga/perception/parser.py"),
-    "DEBT-254": ("Phase 1", "1",
-                 "Проверка циклов и необходимо_для/предшествует в причинном выводе — семантика графа после Phase 0 (Phase 1).",
-                 "ADR-013; griga/thinking/"),
-    "DEBT-255": ("Phase 1", "1",
-                 "Полный набор фактов причины для отрицаний/третьего лица — развитие материализации после Phase 0 (Phase 1).",
+    "DEBT-254": ("выкинуть", "—",
+                 "Часть DEBT-003 (указано в DEBT.md); объединено с DEBT-003.",
+                 "griga/thinking; ADR-013"),
+    "DEBT-255": ("выкинуть", "—",
+                 "P3: полный набор фактов причины для отрицаний/третьего лица; metadata.phrase приемлемо, не в план Phase 1.",
                  "griga/perception/materialize.py"),
-    "DEBT-256": ("Phase 1", "1",
-                 "«Почему?» о негативном событии в эвристическом режиме — краевой случай парсера/интентов после Phase 0 (Phase 1).",
+    "DEBT-256": ("выкинуть", "—",
+                 "P3: эвристический краевой случай «Почему?» о негативном событии; syntax-режим работает, не в план Phase 1.",
                  "griga/speech/intents.py"),
     # --- C4. Дыры M21 (самосознание и рефлексия) ---
     "DEBT-257": ("Phase 0.2", "0.2",
                  "Изоляция self-model по owner_id в мультипользовательском режиме — проектируется в блоке self/ACL/trust 0.2 (см. 16-self-model-note.md).",
                  "griga/dialogue.py; griga/graph/graph.py; 16-self-model-note.md"),
-    "DEBT-258": ("Phase 1", "1",
-                 "Ветвление цепочки причин и выбор сильнейшей связи — развитие вывода после Phase 0 (Phase 1).",
+    "DEBT-258": ("выкинуть", "—",
+                 "Ветвление причин и сильнейшая связь — часть причинного вывода; объединено с DEBT-003.",
                  "griga/speech/intents.py"),
     "DEBT-259": ("Phase 0.2", "0.2",
                  "Полный список умений (все CAN/CANNOT и группировка) относится к self-model — блок 0.2 (см. 16-self-model-note.md).",
@@ -191,18 +191,18 @@ DECISIONS = {
                  "Баланс событий и фактов в рефлексии, сохранение тона — self-model, блок 0.2 (см. 16-self-model-note.md).",
                  "griga/speech/generator.py; griga/dialogue.py; 16-self-model-note.md"),
     # --- C5. Дыры M22 (ФИО, дискурс, кореференция) ---
-    "DEBT-272": ("Phase 1", "1",
-                 "Полноценная кореференция «это» (род/число, цепочка упоминаний) — развитие диалога после Phase 0 (Phase 1).",
-                 "griga/dialogue.py"),
-    "DEBT-273": ("Phase 1", "1",
-                 "Расширенная коррекция редких имён вне словаря pymorphy2 — развитие морфологии после Phase 0 (Phase 1).",
+    "DEBT-272": ("выкинуть", "—",
+                 "Дубль/часть DEBT-106 (кореференция «это» и анафора); поглощено DEBT-106.",
+                 "griga/dialogue.py; griga/perception/"),
+    "DEBT-273": ("выкинуть", "—",
+                 "P3: редкие имена вне словаря pymorphy2 — низкая ценность, не в план Phase 1.",
                  "griga/perception/morphology.py"),
     # --- C6. Дыры M45 ---
-    "DEBT-311": ("Phase 1", "1",
-                 "«Ты понял?» по всей истории с явного подтверждения — развитие диалога после Phase 0 (Phase 1).",
+    "DEBT-311": ("выкинуть", "—",
+                 "P3: «Ты понял?» по всей истории — узкий нюанс; текущее поведение приемлемо, не в план Phase 1.",
                  "griga/dialogue.py; griga/speech/generator.py"),
-    "DEBT-312": ("Phase 1", "1",
-                 "Оценочные прилагательные различаются только по субъекту; эллипсис — развитие парсера после Phase 0 (Phase 1).",
+    "DEBT-312": ("выкинуть", "—",
+                 "P3: оценочные прилагательные и эллипсис — краевой случай парсера; не в план Phase 1.",
                  "griga/perception/parser.py"),
     # --- D. Документация ---
     "DEBT-301": ("Phase 0.9", "0.9",
@@ -291,8 +291,8 @@ def build_rows(items: OrderedDict) -> list[dict]:
     for debt_id, it in items.items():
         status = it["status"]
         if status == "closed":
-            decision, phase = "архив", "—"
-            rationale = "закрыто (ссылка на ADR/коммит из DEBT.md); в 0.1 не переоткрывается."
+            decision, phase = "выкинуть", "—"
+            rationale = "закрыто ранее (status closed в docs/DEBT.md): не переоткрывается и не входит в план Phase 0/1."
             evidence = clean(it["where"]) or "—"
         else:
             dec = DECISIONS.get(debt_id)
@@ -354,7 +354,7 @@ def md_bytes(rows: list[dict], duplicates: list[dict], csv_sha: str, total_debt_
     out.append("1. Таблицы `docs/DEBT.md` разбираются скриптом из коммита `518569c`: разделы `A`, `B`, `C`, `C2`–`C8`, `D`, `Закрытые долги`.")
     out.append("2. Строк с ID в исходном файле: %d; уникальных ID: %d; дублей (закрытые пункты повторяются в разделе «Закрытые долги»): %d — в CSV каждая уникальная запись ровно один раз (берётся первое вхождение)." % (total_debt_rows, len(rows), len(duplicates)))
     out.append("3. Решения — по правилам §1-В6 плана Стёпы: LLM/стилист/промпты/роутер/Верификатор/арбитр → `Phase 0.5`; Postgres/транзакции/миграции/безопасность данных → `Phase 0.3`/`0.4`; ACL/self/trust → `Phase 0.2`/`0.8`; мёртвый код, чистка, устаревшие документы → `Phase 0.9`; продуктовые/семантические вопросы вне Phase 0 → `Phase 1` (с конкретной фазой) или `выкинуть` с обоснованием.")
-    out.append("4. Статус `closed` → решение `архив` (для `phase` — `—`); «позже» без фазы запрещено: все отложенные пункты имеют фазу `1` (`Phase 1`).")
+    out.append("4. `выкинуть` — закрытые ранее (status `closed`) и решённые не делать; `архив` не используется.")
     out.append("5. Порядок строк — как в `docs/DEBT.md`; кодировка UTF-8 без BOM; CSV RFC 4180.")
     out.append("")
     out.append("## Сводка")
@@ -365,6 +365,10 @@ def md_bytes(rows: list[dict], duplicates: list[dict], csv_sha: str, total_debt_
     for k in sorted(st["by_decision"]):
         out.append("| Решение `%s` | %d |" % (k, st["by_decision"][k]))
     out.append("| Доля `выкинуть` | %.1f%% |" % (100.0 * st["by_decision"].get("выкинуть", 0) / max(len(rows), 1)))
+    closed = sum(1 for r in rows if r["decision"] == "выкинуть" and r["status_before"] == "closed")
+    open_partial = sum(1 for r in rows if r["decision"] == "выкинуть" and r["status_before"] in ("open", "partial"))
+    out.append("| — из них закрыто ранее (closed) | %d |" % closed)
+    out.append("| — из них не делаем/объединено (open/partial) | %d |" % open_partial)
     out.append("")
     out.append("### По фазам")
     out.append("")
@@ -398,7 +402,7 @@ def md_bytes(rows: list[dict], duplicates: list[dict], csv_sha: str, total_debt_
     out.append("## Дубли в исходном `docs/DEBT.md`")
     out.append("")
     if duplicates:
-        out.append("Закрытые пункты, продублированные в разделе «Закрытые долги» (в CSV не дублируются, статус `closed` → `архив`): %s." % ", ".join(d["id"] for d in duplicates))
+        out.append("Закрытые пункты, продублированные в разделе «Закрытые долги» (в CSV не дублируются, статус `closed` → `выкинуть`): %s." % ", ".join(d["id"] for d in duplicates))
     else:
         out.append("Нет.")
     out.append("")
@@ -414,10 +418,14 @@ def validate(rows: list[dict], items: OrderedDict) -> list[str]:
         errors.append("повторяющиеся ID в CSV")
     if set(ids) != set(items.keys()):
         errors.append("множество ID не совпадает с DEBT.md")
+    allowed_decisions = {"Phase 0.2", "Phase 0.3", "Phase 0.4", "Phase 0.5",
+                         "Phase 0.6", "Phase 0.7", "Phase 0.8", "Phase 0.9", "Phase 1", "выкинуть"}
     for r in rows:
-        if not r["decision"] or not r["rationale"]:
-            errors.append("%s: пустое decision/rationale" % r["id"])
-        if r["decision"] not in ("выкинуть", "архив") and not re.match(r"^Phase \d+(\.\d+)?$", r["decision"]):
+        if not r["decision"] or not r["rationale"] or not r["evidence"]:
+            errors.append("%s: пустое decision/rationale/evidence" % r["id"])
+        if r["decision"] == "архив":
+            errors.append("%s: decision=архив упразднён; используйте выкинуть" % r["id"])
+        if r["decision"] not in allowed_decisions and not re.match(r"^Phase \d+(\.\d+)?$", r["decision"]):
             errors.append("%s: недопустимое decision=%s" % (r["id"], r["decision"]))
         if "needs_architect" in r["decision"] or "needs_architect" in r["rationale"]:
             errors.append("%s: needs_architect в финале" % r["id"])
@@ -433,10 +441,10 @@ def validate(rows: list[dict], items: OrderedDict) -> list[str]:
                 errors.append("%s: phase должен быть — при decision=%s" % (r["id"], r["decision"]))
         if "позже" in r["rationale"].lower() and r["phase"] == "—":
             errors.append("%s: «позже» без фазы" % r["id"])
-        if r["status_before"] == "closed" and r["decision"] != "архив":
-            errors.append("%s: closed должен быть архив" % r["id"])
-        if r["status_before"] != "closed" and r["decision"] == "архив":
-            errors.append("%s: архив только для closed" % r["id"])
+        if r["status_before"] == "closed" and r["decision"] != "выкинуть":
+            errors.append("%s: closed должен быть выкинуть" % r["id"])
+        if r["status_before"] != "closed" and r["decision"] == "выкинуть" and r["status_before"] not in ("open", "partial"):
+            errors.append("%s: выкинуть допустим только для closed/open/partial" % r["id"])
         src = items[r["id"]]
         if r["status_before"] != src["status"] or r["priority"] != src["priority"]:
             errors.append("%s: status/priority не совпадает с DEBT.md" % r["id"])

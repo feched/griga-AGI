@@ -193,12 +193,14 @@ class DeepParser(PerceptionParser):
         morph: Morphology | None = None,
         syntax: DependencyParser | None = None,
         clock=None,
+        session_meta: object | None = None,
     ) -> None:
         super().__init__(
             config,
             morph=morph,
             syntax=syntax,
             clock=clock,
+            session_meta=session_meta,
         )
         if self.syntax is not None:
             self.syntax = _CachingSyntax(self.syntax)

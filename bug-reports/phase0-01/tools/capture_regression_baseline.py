@@ -147,13 +147,20 @@ def check_assertions(index: int, intent: str, response: str, allowed: bool,
     return failed
 
 
-def run_turns() -> list[dict]:
+def run_turns(fixed_dt: datetime | None = None) -> list[dict]:
+    """Прогоняет 25 реплик M45.
+
+    Если передан ``fixed_dt``, часы парсера замораживаются на этом моменте:
+    так ``--check`` воспроизводит относительные даты («сегодня»/«вчера») из
+    даты снятия сохранённого снимка, не завися от системного времени.
+    """
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     os.chdir(str(ROOT))
     from griga.config import Config, MemoryConfig
     from griga.dialogue import Dialogue
     from griga.graph.graph import KnowledgeGraph
+    from griga.perception.parser import PerceptionParser
     from griga.storage.memory import MemoryStorage
     from griga.speech.verifier import Verifier
     from tests.test_m45_dialog_regression import TEXTS
@@ -162,7 +169,14 @@ def run_turns() -> list[dict]:
         raise RuntimeError("ожидалось 25 реплик в TEXTS, получено %d" % len(TEXTS))
 
     config = Config(memory=MemoryConfig(top_k=8))
-    dialogue = Dialogue(KnowledgeGraph(MemoryStorage()), config, learning=False)
+    parser = (
+        PerceptionParser(config, clock=lambda: fixed_dt)
+        if fixed_dt is not None
+        else None
+    )
+    dialogue = Dialogue(
+        KnowledgeGraph(MemoryStorage()), config, parser=parser, learning=False
+    )
     verifier = Verifier(parser=dialogue.parser, graph=dialogue.graph, language="ru")
 
     turns = []
@@ -401,7 +415,28 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
 
-    turns = run_turns()
+    out_path = Path(args.out)
+    md_path = Path(args.md)
+    stored: dict | None = None
+    fixed_dt: datetime | None = None
+    if args.check:
+        # При --check сначала читаем сохранённый снимок и берём дату из его
+        # created_at: относительные даты («сегодня»/«вчера») должны считаться
+        # от даты снятия, а не от системного времени текущего прогона.
+        if not out_path.exists() or not md_path.exists():
+            print("CHECK FAIL: снимок отсутствует, сначала запустите без --check")
+            return 1
+        stored = json.loads(out_path.read_text(encoding="utf-8"))
+        created_raw = stored.get("created_at")
+        try:
+            fixed_dt = datetime.fromisoformat(str(created_raw))
+        except (TypeError, ValueError):
+            print("CHECK FAIL: в снимке некорректный created_at: %r" % (created_raw,))
+            return 1
+        if fixed_dt.tzinfo is None:
+            fixed_dt = fixed_dt.replace(tzinfo=timezone.utc)
+
+    turns = run_turns(fixed_dt=fixed_dt)
     pytest_info, pytest_out = run_pytest()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     doc = build_document(turns, pytest_info, created_at=now)
@@ -420,8 +455,6 @@ def main(argv: list[str]) -> int:
             print("  %d FAIL: %s" % (t["index"], t["reason"]))
 
     if not args.check:
-        out_path = Path(args.out)
-        md_path = Path(args.md)
         out_path.write_bytes(raw_json)
         md_path.write_bytes(raw_md)
         print("written: %s" % out_path)
@@ -429,13 +462,8 @@ def main(argv: list[str]) -> int:
         return 0
 
     # --check: сравнить новый прогон с сохранённым снимком.
-    out_path = Path(args.out)
-    md_path = Path(args.md)
     failures = []
-    if not out_path.exists() or not md_path.exists():
-        print("CHECK FAIL: снимок отсутствует, сначала запустите без --check")
-        return 1
-    stored = json.loads(out_path.read_text(encoding="utf-8"))
+    assert stored is not None
     if normalise(stored) != normalise(doc):
         st_turns = {t["index"]: t for t in stored.get("turns", [])}
         for t in doc["turns"]:

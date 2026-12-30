@@ -12,7 +12,10 @@ from dataclasses import dataclass
 
 from griga.graph.azbuka import azbuka_ancestors, azbuka_incompatibilities
 from griga.graph.edge import (
+    ORIGIN_LEGACY,
+    ORIGIN_USER,
     SCOPE_GLOBAL,
+    SCOPE_QUARANTINE,
     SCOPE_SESSION,
     SCOPE_USER,
     STATUS_CONFIRMED,
@@ -146,6 +149,8 @@ def _ensure_node(
     *,
     source: str | None = None,
     session_id: str | None = None,
+    scope: str | None = None,
+    origin: str | None = None,
 ) -> tuple[Node | None, bool]:
     description = mention.features.get("description")
     if mention.node_type is NodeType.USER:
@@ -196,12 +201,16 @@ def _ensure_node(
         if value:
             metadata[key] = str(value)
 
+    if origin:
+        metadata.setdefault("origin", origin)
     node = Node(
         name=mention.lemma,
         node_type=mention.node_type,
         owner_id=owner_id,
         confidence=confidence,
         metadata=metadata,
+        scope=scope,
+        origin=origin,
     )
     graph.add_node(node, session_id=session_id)
     return node, True
@@ -303,13 +312,17 @@ def _apply_scope(
     metadata: dict,
     statement: Statement,
     session_id: str | None,
+    *,
+    user_context: bool = False,
 ) -> None:
-    """M47.3 (ADR-047 §5): вычисляет scope и видимость ребра при записи.
+    """M47.3 + 0.2: вычисляет scope и видимость ребра при записи.
 
     Без ``session_id`` (старые тесты/eval) метаданные не меняются —
-    поведение прежнее. Мировые факты глобальны; идентичность и состояние
-    пользователя сессионны, пока не подтверждены (состояние — навсегда);
-    остальные личные факты принадлежат пользователю.
+    поведение прежнее. В пользовательском контексте (ACL-03) мировые
+    утверждения уходят в карантин (owner NULL) до промоушена; в
+    легаси-контексте без владельца мир остаётся global. Идентичность и
+    состояние пользователя сессионны, пока не подтверждены; остальные
+    личные факты принадлежат пользователю.
     """
     if session_id is None:
         return
@@ -320,7 +333,9 @@ def _apply_scope(
             metadata["scope"] = SCOPE_USER
             metadata["session_id"] = None
         else:
-            metadata["scope"] = SCOPE_GLOBAL
+            metadata["scope"] = (
+                SCOPE_QUARANTINE if user_context else SCOPE_GLOBAL
+            )
             metadata["session_id"] = None
         return
     if _is_identity_statement(statement):
@@ -345,6 +360,8 @@ def _statement_metadata(
     turn_index: int | None,
     asserted_by: str,
     session_id: str | None = None,
+    *,
+    user_context: bool = False,
 ) -> dict:
     metadata = {
         "label": statement.label,
@@ -360,7 +377,13 @@ def _statement_metadata(
     metadata.setdefault("asserted_by", asserted_by)
     if turn_index is not None:
         metadata["asserted_turn"] = turn_index
-    _apply_scope(metadata, statement, session_id)
+    _apply_scope(
+        metadata, statement, session_id, user_context=user_context
+    )
+    # Блок 0.2: origin проставляется при записи.
+    metadata.setdefault(
+        "origin", ORIGIN_USER if session_id is not None else ORIGIN_LEGACY
+    )
     if metadata_extra:
         metadata.update(metadata_extra)
     return metadata
@@ -374,6 +397,9 @@ def _new_edge(
     weight: float | None,
     metadata: dict,
 ) -> Edge:
+    edge_owner = (
+        None if metadata.get("scope") == SCOPE_QUARANTINE else owner_id
+    )
     return Edge(
         source_id=subject.id,
         target_id=obj.id,
@@ -382,8 +408,10 @@ def _new_edge(
             0.05,
             min(1.0, statement.weight if weight is None else weight),
         ),
-        owner_id=owner_id,
+        owner_id=edge_owner,
         metadata=metadata,
+        scope=metadata.get("scope"),
+        origin=metadata.get("origin"),
     )
 
 
@@ -397,22 +425,40 @@ def _apply_statement(
     turn_index: int | None = None,
     asserted_by: str = "user",
     session_id: str | None = None,
+    service=None,
 ) -> tuple[Node | None, Node | None, Edge | None, bool]:
+    # ACL-03 применяется к пользовательской сессии (граф с session_id);
+    # легаси-диалоги без явной сессии сохраняют прежнюю семантику.
+    user_context = owner_id is not None and getattr(graph, "session_id", None) is not None
+    legacy_personal = owner_id is not None and getattr(graph, "session_id", None) is None
+    quarantine = (
+        session_id is not None
+        and user_context
+        and not _is_user_subject(statement)
+        and not _is_user_mention(statement.object)
+    )
+    node_owner = None if quarantine else owner_id
+    node_scope = SCOPE_QUARANTINE if quarantine else None
+    node_origin = ORIGIN_USER if session_id is not None else ORIGIN_LEGACY
     subject, subject_created = _ensure_node(
         graph,
         statement.subject,
-        owner_id,
+        node_owner,
         statement.confidence,
         source=statement.source_text,
         session_id=session_id,
+        scope=node_scope,
+        origin=node_origin if quarantine else None,
     )
     obj, object_created = _ensure_node(
         graph,
         statement.object,
-        owner_id,
+        node_owner,
         statement.confidence,
         source=statement.source_text,
         session_id=session_id,
+        scope=node_scope,
+        origin=node_origin if quarantine else None,
     )
     if subject is None or obj is None or subject.id == obj.id:
         return subject, obj, None, False
@@ -464,14 +510,23 @@ def _apply_statement(
                 metadata_extra,
                 turn_index,
                 asserted_by,
-                session_id,
+                session_id if not legacy_personal else None,
+                user_context=user_context,
             ),
         )
-        graph.add_edge(candidate, session_id=session_id)
+        if service is not None:
+            service.add_edge(candidate, session_id=session_id)
+        else:
+            graph.add_edge(candidate, session_id=session_id)
         return subject, obj, None, False
 
     metadata = _statement_metadata(
-        statement, metadata_extra, turn_index, asserted_by, session_id
+        statement,
+        metadata_extra,
+        turn_index,
+        asserted_by,
+        session_id if not legacy_personal else None,
+        user_context=user_context,
     )
     if incompatible is not None and metadata.get("status") == "asserted":
         metadata["status"] = STATUS_STRANGE
@@ -479,7 +534,10 @@ def _apply_statement(
         metadata["type_rule"] = incompatible
         weight = Edge.MIN_WEIGHT
     edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
-    graph.add_edge(edge, session_id=session_id)
+    if service is not None:
+        service.add_edge(edge, session_id=session_id)
+    else:
+        graph.add_edge(edge, session_id=session_id)
     return subject, obj, edge, subject_created or object_created
 
 
@@ -797,6 +855,7 @@ def apply_parse(
     turn_index: int | None = None,
     asserted_by: str = "user",
     session_id: str | None = None,
+    service=None,
 ) -> AppliedParse:
     """Переносит факты из ``ParseResult`` в ``KnowledgeGraph``.
 
@@ -917,6 +976,7 @@ def apply_parse(
             turn_index=turn_index,
             asserted_by=asserted_by,
             session_id=session_id,
+            service=service,
         )
         if edge is None:
             duplicates += 1

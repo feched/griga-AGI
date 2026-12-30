@@ -95,6 +95,57 @@ class SafetyConfig:
 
 
 @dataclass(frozen=True)
+class TrustPolicy:
+    """Блок 0.2: простая доверительная политика промоушена (полная — 0.8)."""
+
+    trust_threshold: float = 0.7
+    min_distinct_owners: int = 2
+    distinct_owner_weight: float = 0.5
+    conflict_penalty: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.distinct_owner_weight <= 1.0:
+            raise ValueError("distinct_owner_weight must be in (0, 1]")
+        if not 0.0 < self.conflict_penalty <= 1.0:
+            raise ValueError("conflict_penalty must be in (0, 1]")
+        if not 0.0 <= self.trust_threshold <= 1.0:
+            raise ValueError("trust_threshold must be in [0, 1]")
+        if self.min_distinct_owners < 2:
+            raise ValueError(
+                "min_distinct_owners must be >= 2: one owner cannot promote"
+            )
+
+
+@dataclass(frozen=True)
+class PromotionConfig:
+    """Блок 0.2: правила промоушена quarantine → global."""
+
+    auto_promote: bool = True
+    require_manual_confirm: bool = False
+    system_sources: tuple[str, ...] = (
+        "self_model",
+        "azbuka",
+        "synonyms",
+        "seed",
+    )
+
+
+DEFAULT_SYSTEM_SOURCES = ("self_model", "azbuka", "synonyms", "seed")
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    """Блок 0.3: порог простоя, дефолтные квоты и глобальный пул."""
+
+    idle_threshold_seconds: float = 1800.0
+    idle_check_interval_seconds: float = 60.0
+    default_slots_limit: int = 4
+    default_disk_limit_mb: float = 512.0
+    global_slots_limit: int = 16
+    global_disk_limit_mb: float = 4096.0
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
@@ -104,6 +155,9 @@ class Config:
     perception: PerceptionConfig = PerceptionConfig()
     safety: SafetyConfig = SafetyConfig()
     llm: LLMConfig = LLMConfig()
+    trust: TrustPolicy = TrustPolicy()
+    promotion: PromotionConfig = PromotionConfig()
+    sessions: SessionConfig = SessionConfig()
 
 
 def _section(data: dict, name: str) -> dict:
@@ -141,6 +195,15 @@ def load_config(path: str | Path | None = None) -> Config:
     perception = _section(data, "perception")
     safety = _section(data, "safety")
     llm = _section(data, "llm")
+    trust = _section(data, "trust")
+    promotion = _section(data, "promotion")
+    sessions = _section(data, "sessions")
+
+    raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
+    if not isinstance(raw_sources, (list, tuple)) or not all(
+        isinstance(item, str) and item.strip() for item in raw_sources
+    ):
+        raise ValueError("promotion.system_sources must be a list of strings")
 
     cfg = Config(
         activation=ActivationConfig(
@@ -211,6 +274,43 @@ def load_config(path: str | Path | None = None) -> Config:
             url=str(llm.get("url", "http://localhost:11434")),
             timeout=_number(llm, "timeout", 20.0),
         ),
+        trust=TrustPolicy(
+            trust_threshold=_number(trust, "trust_threshold", 0.7),
+            min_distinct_owners=_integer(
+                trust, "min_distinct_owners", 2
+            ),
+            distinct_owner_weight=_number(
+                trust, "distinct_owner_weight", 0.5
+            ),
+            conflict_penalty=_number(trust, "conflict_penalty", 0.5),
+        ),
+        promotion=PromotionConfig(
+            auto_promote=bool(promotion.get("auto_promote", True)),
+            require_manual_confirm=bool(
+                promotion.get("require_manual_confirm", False)
+            ),
+            system_sources=tuple(str(item).strip() for item in raw_sources),
+        ),
+        sessions=SessionConfig(
+            idle_threshold_seconds=_number(
+                sessions, "idle_threshold_seconds", 1800.0
+            ),
+            idle_check_interval_seconds=_number(
+                sessions, "idle_check_interval_seconds", 60.0
+            ),
+            default_slots_limit=_integer(
+                sessions, "default_slots_limit", 4
+            ),
+            default_disk_limit_mb=_number(
+                sessions, "default_disk_limit_mb", 512.0
+            ),
+            global_slots_limit=_integer(
+                sessions, "global_slots_limit", 16
+            ),
+            global_disk_limit_mb=_number(
+                sessions, "global_disk_limit_mb", 4096.0
+            ),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -259,3 +359,25 @@ def _validate(cfg: Config) -> None:
         )
     if not cfg.llm.url.strip():
         raise ValueError("llm.url must be non-empty")
+    if cfg.sessions.idle_threshold_seconds <= 0.0:
+        raise ValueError("sessions.idle_threshold_seconds must be > 0")
+    if cfg.sessions.idle_check_interval_seconds <= 0.0:
+        raise ValueError("sessions.idle_check_interval_seconds must be > 0")
+    if cfg.sessions.default_slots_limit < 1:
+        raise ValueError("sessions.default_slots_limit must be >= 1")
+    if cfg.sessions.default_disk_limit_mb <= 0.0:
+        raise ValueError("sessions.default_disk_limit_mb must be > 0")
+    if (
+        cfg.sessions.global_slots_limit
+        < cfg.sessions.default_slots_limit
+    ):
+        raise ValueError(
+            "sessions.global_slots_limit must be >= default_slots_limit"
+        )
+    if (
+        cfg.sessions.global_disk_limit_mb
+        < cfg.sessions.default_disk_limit_mb
+    ):
+        raise ValueError(
+            "sessions.global_disk_limit_mb must be >= default_disk_limit_mb"
+        )
