@@ -32,7 +32,11 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
-from griga.learning.episode import EpisodeJournal, is_session_end_text
+from griga.learning.episode import (
+    EpisodeJournal,
+    SessionEpisode,
+    is_session_end_text,
+)
 from griga.learning.reflection import (
     Reflection,
     ReflectionReport,
@@ -40,7 +44,8 @@ from griga.learning.reflection import (
     reflection_edge_ids,
     reflection_seed_nodes,
 )
-from griga.logger import TraceLogger
+from griga.logger import SessionLogger, TraceLogger
+from griga.session.time_provider import SystemTimeProvider
 from griga.perception import (
     AppliedParse,
     DeepParser,
@@ -393,6 +398,7 @@ class Dialogue:
         language: str = DEFAULT_LANGUAGE,
         session_meta: SessionMeta | None = None,
         registry: object | None = None,
+        resume_episode: SessionEpisode | None = None,
     ) -> None:
         # Блок 0.3: расхождение явного session_id/owner_id с метой — ошибка.
         if session_meta is not None:
@@ -413,6 +419,8 @@ class Dialogue:
                 session_id if session_id is not None else graph.session_id
             )
         self.session_id = resolved_session or uuid.uuid4().hex
+        if resume_episode is not None and resume_episode.session_id != self.session_id:
+            raise ValueError("resume_episode mismatch")
         if resolved_session is not None and graph.session_id != resolved_session:
             if graph.session_id is None:
                 graph.session_id = resolved_session
@@ -505,9 +513,13 @@ class Dialogue:
         # M30.2: трассировка хода в logs/. По умолчанию выключена, чтобы
         # тесты и библиотечный запуск не плодили файлы с личными репликами.
         if trace_logger is not None:
-            self.logger: TraceLogger | None = trace_logger
+            self.logger: TraceLogger | SessionLogger | None = trace_logger
         elif trace:
-            self.logger = TraceLogger()
+            self.logger = SessionLogger(
+                clock=SystemTimeProvider(),
+                include_text=self.config.logging.include_text,
+                max_event_chars=self.config.logging.max_event_chars,
+            )
         else:
             self.logger = None
         self.learning_enabled = learning
@@ -535,12 +547,34 @@ class Dialogue:
         # Последний объект прошлого хода для «Нет, это …» (M22).
         self._last_object_id: uuid.UUID | None = None
         # M51 (ADR-051): журнал эпизода и пост-сессионная рефлексия.
-        self.episode_journal = EpisodeJournal(
-            self.session_id,
-            self.owner_id,
-            started_at=self.session_meta.timestamp,
-        )
+        if resume_episode is not None:
+            self.episode_journal = EpisodeJournal(
+                self.session_id,
+                self.owner_id,
+                started_at=self.session_meta.timestamp,
+                episode=resume_episode,
+            )
+        else:
+            self.episode_journal = EpisodeJournal(
+                self.session_id,
+                self.owner_id,
+                started_at=self.session_meta.timestamp,
+            )
         self.episode = self.episode_journal.episode
+        self.resumed = resume_episode is not None
+        if resume_episode is not None:
+            self.history = [
+                (turn.user_text, turn.assistant_text)
+                for turn in resume_episode.turns
+            ]
+            self.turn_index = len(resume_episode.turns)
+            self.last_response = (
+                resume_episode.turns[-1].assistant_text
+                if resume_episode.turns
+                else None
+            )
+            # Активация прошлых ходов не восстанавливается (M50).
+            self.session_history = []
         self.reflection: ReflectionReport | None = None
         self._session_closed = False
         # Событие рефлексии, чьи рёбра поднимаются в следующем ходе.

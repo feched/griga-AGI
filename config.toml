@@ -96,3 +96,13 @@ default_disk_limit_mb = 512.0
 # Блок 0.3: глобальный пул инстанса.
 global_slots_limit = 16
 global_disk_limit_mb = 4096.0
+
+[visualization]
+# Блок 0.4: предел узлов в снимке D3-визуализатора (защита браузера/JSON).
+max_nodes = 500
+
+[logging]
+# Блок 0.4: структурированный JSONL-лог (logs/session_*.jsonl);
+# сырые тексты — только в txt-трейсе.
+include_text = false
+max_event_chars = 8192

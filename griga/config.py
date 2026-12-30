@@ -146,6 +146,21 @@ class SessionConfig:
 
 
 @dataclass(frozen=True)
+class VisualizationConfig:
+    """Блок 0.4: предел узлов в снимке D3-визуализатора."""
+
+    max_nodes: int = 500
+
+
+@dataclass(frozen=True)
+class LoggingConfig:
+    """Блок 0.4: структурированный JSONL-лог (без сырых текстов по умолчанию)."""
+
+    include_text: bool = False
+    max_event_chars: int = 8192
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
@@ -158,6 +173,8 @@ class Config:
     trust: TrustPolicy = TrustPolicy()
     promotion: PromotionConfig = PromotionConfig()
     sessions: SessionConfig = SessionConfig()
+    visualization: VisualizationConfig = VisualizationConfig()
+    logging: LoggingConfig = LoggingConfig()
 
 
 def _section(data: dict, name: str) -> dict:
@@ -198,6 +215,8 @@ def load_config(path: str | Path | None = None) -> Config:
     trust = _section(data, "trust")
     promotion = _section(data, "promotion")
     sessions = _section(data, "sessions")
+    visualization = _section(data, "visualization")
+    logging_section = _section(data, "logging")
 
     raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
     if not isinstance(raw_sources, (list, tuple)) or not all(
@@ -311,6 +330,15 @@ def load_config(path: str | Path | None = None) -> Config:
                 sessions, "global_disk_limit_mb", 4096.0
             ),
         ),
+        visualization=VisualizationConfig(
+            max_nodes=_integer(visualization, "max_nodes", 500),
+        ),
+        logging=LoggingConfig(
+            include_text=bool(logging_section.get("include_text", False)),
+            max_event_chars=_integer(
+                logging_section, "max_event_chars", 8192
+            ),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -381,3 +409,7 @@ def _validate(cfg: Config) -> None:
         raise ValueError(
             "sessions.global_disk_limit_mb must be >= default_disk_limit_mb"
         )
+    if cfg.visualization.max_nodes < 1:
+        raise ValueError("visualization.max_nodes must be >= 1")
+    if cfg.logging.max_event_chars < 256:
+        raise ValueError("logging.max_event_chars must be >= 256")
