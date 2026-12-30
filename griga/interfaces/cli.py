@@ -174,6 +174,14 @@ def _run_chat(
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
     from griga.memory import UserDirectory
+    from griga.session import (
+        Channel,
+        QuotaExceededError,
+        ResourceManager,
+        SessionMeta,
+        SessionRegistry,
+        SystemTimeProvider,
+    )
     from griga.storage.postgres import PostgresStorage
     import uuid as uuid_module
 
@@ -194,57 +202,99 @@ def _run_chat(
             except ValueError as exc:
                 print(f"Не удалось сменить язык: {exc}")
                 return 2
-        graph = KnowledgeGraph(storage, owner_id=user.id)
-        dialogue = Dialogue(
-            graph,
-            cfg,
-            owner_id=user.id,
-            session_id=uuid_module.uuid4().hex,
-            use_llm_stylist=use_llm_stylist,
-            trace=True,
-            language=user.language,
-        )
-        if dialogue.logger is not None:
-            print(
-                f"Трассировка: {dialogue.logger.filepath}",
-                file=sys.stderr,
+        clock = SystemTimeProvider()
+        registry = SessionRegistry(storage, cfg, clock)
+        resources = ResourceManager(storage, cfg, clock)
+        try:
+            budget = resources.acquire(
+                user.id, Channel.CLI, slots=1, disk_mb=0.0
             )
-
-        if once_text:
-            turn = dialogue.turn(once_text)
-            _report_turn(turn)
-            # M51: одноразовый запуск — тоже завершённая сессия.
-            dialogue.close_session()
-            return 0
-
-        print(f"Пользователь: {user.name}")
-        print(f"Сессия: {dialogue.session_id}")
-        print(
-            "Гриша v0.3. Пиши факты или вопросы. "
-            "Выход: «выход»; рефлексия: python -m griga reflect "
-            f"--session {dialogue.session_id}."
+        except QuotaExceededError as exc:
+            print(f"Недоступно: {exc}")
+            return 2
+        now = clock.now()
+        meta = SessionMeta(
+            user_id=user.id,
+            session_id=uuid_module.uuid4().hex,
+            channel=Channel.CLI,
+            timestamp=now,
+            language=user.language,
+            budget=budget,
+            last_activity_at=now,
+            idle_threshold_seconds=cfg.sessions.idle_threshold_seconds,
         )
-        while True:
+        meta = registry.register(meta)
+        try:
+            graph = KnowledgeGraph(
+                storage, owner_id=user.id, session_meta=meta
+            )
+            dialogue = Dialogue(
+                graph,
+                cfg,
+                owner_id=user.id,
+                session_id=meta.session_id,
+                session_meta=meta,
+                registry=registry,
+                use_llm_stylist=use_llm_stylist,
+                trace=True,
+                language=user.language,
+            )
+            if dialogue.logger is not None:
+                print(
+                    f"Трассировка: {dialogue.logger.filepath}",
+                    file=sys.stderr,
+                )
+
+            if once_text:
+                turn = dialogue.turn(once_text)
+                _report_turn(turn)
+                # M51: одноразовый запуск — тоже завершённая сессия.
+                dialogue.close_session()
+                return 0
+
+            print(f"Пользователь: {user.name}")
+            print(f"Сессия: {dialogue.session_id}")
+            print(
+                "Гриша v0.3. Пиши факты или вопросы. "
+                "Выход: «выход»; рефлексия: python -m griga reflect "
+                f"--session {dialogue.session_id}."
+            )
+            while True:
+                try:
+                    raw = input("Вы: ")
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    break
+
+                text = raw.strip()
+                if not text:
+                    continue
+                if text.lower() in {
+                    "выход",
+                    "exit",
+                    "quit",
+                    "пока",
+                    "спать",
+                }:
+                    print("Гриша: До встречи.")
+                    break
+
+                turn = dialogue.turn(text)
+                _report_turn(turn)
+
+            # M51 (ADR-051): закрытие сессии сохраняет эпизод и запускает
+            # пост-сессионную рефлексию (идемпотентно, если «пока» уже закрыло).
+            if dialogue.episode.turns:
+                dialogue.close_session()
+        finally:
             try:
-                raw = input("Вы: ")
-            except (EOFError, KeyboardInterrupt):
-                print()
-                break
-
-            text = raw.strip()
-            if not text:
-                continue
-            if text.lower() in {"выход", "exit", "quit", "пока", "спать"}:
-                print("Гриша: До встречи.")
-                break
-
-            turn = dialogue.turn(text)
-            _report_turn(turn)
-
-        # M51 (ADR-051): закрытие сессии сохраняет эпизод и запускает
-        # пост-сессионную рефлексию (идемпотентно, если «пока» уже закрыло).
-        if dialogue.episode.turns:
-            dialogue.close_session()
+                registry.close(meta.session_id)
+            except Exception:  # noqa: BLE001 - выход не должен падать
+                pass
+            try:
+                resources.release(user.id, slots=1, disk_mb=0.0)
+            except Exception:  # noqa: BLE001 - выход не должен падать
+                pass
 
     return 0
 

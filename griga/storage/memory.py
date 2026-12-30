@@ -14,10 +14,34 @@ from typing import Any
 
 from griga.graph.edge import Edge
 from griga.graph.node import Node
+from griga.session.models import SessionBudget, SessionMeta
 
 
 def _as_uuid(value: uuid.UUID | str) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
+def _row_to_meta(row: dict[str, Any]) -> SessionMeta:
+    metadata = row.get("metadata") or {}
+    raw_budget = metadata.get("budget")
+    budget = (
+        SessionBudget.from_dict(raw_budget)
+        if isinstance(raw_budget, dict)
+        else SessionBudget(0, 0, 0.0, 0.0)
+    )
+    activity = row["last_activity_at"]
+    return SessionMeta(
+        user_id=row.get("owner_id"),
+        session_id=row["session_id"],
+        channel=row["channel"],
+        timestamp=activity,
+        language=str(metadata.get("language", "ru")),
+        budget=budget,
+        last_activity_at=activity,
+        idle_threshold_seconds=float(
+            metadata.get("idle_threshold_seconds", 1800.0)
+        ),
+    )
 
 
 class MemoryStorage:
@@ -28,6 +52,9 @@ class MemoryStorage:
         self.edges: dict[uuid.UUID, Edge] = {}
         self.users: dict[uuid.UUID, dict[str, Any]] = {}
         self.events: list[dict[str, Any]] = []
+        self.sessions: dict[str, dict[str, Any]] = {}
+        self.user_quotas: dict[uuid.UUID, dict[str, Any]] = {}
+        self.resource_pool: dict[str, dict[str, Any]] = {}
         self._events_seq = 0
 
     # --- users ---------------------------------------------------------
@@ -195,6 +222,197 @@ class MemoryStorage:
             raise ValueError("limit must be >= 1")
         return list(reversed(self.events[-limit:]))
 
+    # --- sessions (блок 0.3) ------------------------------------------
+
+    def save_session(self, meta: SessionMeta) -> SessionMeta:
+        existing = self.sessions.get(meta.session_id)
+        activity = meta.last_activity_at or meta.timestamp
+        if existing is not None:
+            if existing["last_activity_at"] > activity:
+                activity = existing["last_activity_at"]
+        metadata = meta.to_metadata()
+        started_at = existing["started_at"] if existing else meta.timestamp
+        metadata["started_at"] = started_at.isoformat()
+        row = {
+            "session_id": meta.session_id,
+            "owner_id": meta.user_id,
+            "channel": meta.channel.value,
+            "started_at": started_at,
+            "last_activity_at": activity,
+            "closed_at": existing["closed_at"] if existing else None,
+            "status": existing["status"] if existing else "open",
+            "metadata": metadata,
+        }
+        self.sessions[meta.session_id] = row
+        return _row_to_meta(row)
+
+    def load_session(self, session_id: str) -> SessionMeta | None:
+        row = self.sessions.get(session_id)
+        return _row_to_meta(row) if row is not None else None
+
+    def load_sessions(
+        self,
+        owner_id: uuid.UUID | str | None = None,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[SessionMeta]:
+        rows = list(self.sessions.values())
+        if owner_id is not None:
+            owner = _as_uuid(owner_id)
+            rows = [row for row in rows if row.get("owner_id") == owner]
+        if status is not None:
+            rows = [row for row in rows if row.get("status") == status]
+        rows.sort(
+            key=lambda row: (row["started_at"], row["session_id"]),
+            reverse=True,
+        )
+        return [_row_to_meta(row) for row in rows[:limit]]
+
+    def touch_session(
+        self, session_id: str, at: datetime
+    ) -> SessionMeta | None:
+        row = self.sessions.get(session_id)
+        if row is None or row.get("status") != "open":
+            return None
+        if at > row["last_activity_at"]:
+            row["last_activity_at"] = at
+        return _row_to_meta(row)
+
+    def close_session(
+        self, session_id: str, at: datetime
+    ) -> SessionMeta | None:
+        row = self.sessions.get(session_id)
+        if row is None:
+            return None
+        if row.get("closed_at") is None:
+            row["closed_at"] = at
+        row["status"] = "closed"
+        return _row_to_meta(row)
+
+    # --- quotas / pool (блок 0.3) -------------------------------------
+
+    def ensure_quota(
+        self,
+        owner_id: uuid.UUID | str,
+        slots_limit: int,
+        disk_limit_mb: float,
+    ) -> None:
+        uid = _as_uuid(owner_id)
+        if uid not in self.user_quotas:
+            self.user_quotas[uid] = {
+                "slots_limit": int(slots_limit),
+                "slots_used": 0,
+                "disk_limit_mb": float(disk_limit_mb),
+                "disk_used_mb": 0.0,
+            }
+
+    def save_quota(
+        self,
+        owner_id: uuid.UUID | str,
+        *,
+        slots_limit: int,
+        slots_used: int = 0,
+        disk_limit_mb: float,
+        disk_used_mb: float = 0.0,
+    ) -> dict[str, Any]:
+        uid = _as_uuid(owner_id)
+        self.user_quotas[uid] = {
+            "slots_limit": int(slots_limit),
+            "slots_used": int(slots_used),
+            "disk_limit_mb": float(disk_limit_mb),
+            "disk_used_mb": float(disk_used_mb),
+        }
+        return dict(self.user_quotas[uid])
+
+    def load_quota(self, owner_id: uuid.UUID | str) -> dict[str, Any] | None:
+        row = self.user_quotas.get(_as_uuid(owner_id))
+        return dict(row) if row is not None else None
+
+    def reserve_quota(
+        self,
+        owner_id: uuid.UUID | str,
+        slots: int,
+        disk_mb: float,
+    ) -> dict[str, Any] | None:
+        row = self.user_quotas.get(_as_uuid(owner_id))
+        if row is None:
+            return None
+        if (
+            row["slots_used"] + slots <= row["slots_limit"]
+            and row["disk_used_mb"] + disk_mb <= row["disk_limit_mb"]
+        ):
+            row["slots_used"] += slots
+            row["disk_used_mb"] += disk_mb
+            return dict(row)
+        return None
+
+    def release_quota(
+        self,
+        owner_id: uuid.UUID | str,
+        slots: int,
+        disk_mb: float,
+    ) -> dict[str, Any] | None:
+        row = self.user_quotas.get(_as_uuid(owner_id))
+        if row is None:
+            return None
+        row["slots_used"] = max(0, row["slots_used"] - slots)
+        row["disk_used_mb"] = max(0.0, row["disk_used_mb"] - disk_mb)
+        return dict(row)
+
+    def sync_pool(
+        self,
+        pool_id: str,
+        slots_limit: int,
+        disk_limit_mb: float,
+    ) -> None:
+        row = self.resource_pool.get(pool_id)
+        if row is None:
+            self.resource_pool[pool_id] = {
+                "slots_limit": int(slots_limit),
+                "slots_used": 0,
+                "disk_limit_mb": float(disk_limit_mb),
+                "disk_used_mb": 0.0,
+            }
+        else:
+            row["slots_limit"] = int(slots_limit)
+            row["disk_limit_mb"] = float(disk_limit_mb)
+
+    def load_pool(self, pool_id: str = "global") -> dict[str, Any] | None:
+        row = self.resource_pool.get(pool_id)
+        return dict(row) if row is not None else None
+
+    def reserve_pool(
+        self,
+        pool_id: str,
+        slots: int,
+        disk_mb: float,
+    ) -> dict[str, Any] | None:
+        row = self.resource_pool.get(pool_id)
+        if row is None:
+            return None
+        if (
+            row["slots_used"] + slots <= row["slots_limit"]
+            and row["disk_used_mb"] + disk_mb <= row["disk_limit_mb"]
+        ):
+            row["slots_used"] += slots
+            row["disk_used_mb"] += disk_mb
+            return dict(row)
+        return None
+
+    def release_pool(
+        self,
+        pool_id: str,
+        slots: int,
+        disk_mb: float,
+    ) -> dict[str, Any] | None:
+        row = self.resource_pool.get(pool_id)
+        if row is None:
+            return None
+        row["slots_used"] = max(0, row["slots_used"] - slots)
+        row["disk_used_mb"] = max(0.0, row["disk_used_mb"] - disk_mb)
+        return dict(row)
+
     # --- helpers -------------------------------------------------------
 
     def truncate_all(self) -> None:
@@ -202,4 +420,7 @@ class MemoryStorage:
         self.edges.clear()
         self.users.clear()
         self.events.clear()
+        self.sessions.clear()
+        self.user_quotas.clear()
+        self.resource_pool.clear()
         self._events_seq = 0

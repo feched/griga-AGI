@@ -271,6 +271,8 @@ def _new_dialogue(
     *,
     learning: bool,
     use_llm_stylist: bool | None,
+    session_meta=None,
+    registry=None,
 ):
     """M47.3: каждая сессия agent CLI получает явный ``session_id``.
 
@@ -284,7 +286,13 @@ def _new_dialogue(
         graph,
         cfg,
         owner_id=user.id,
-        session_id=uuid.uuid4().hex,
+        session_id=(
+            session_meta.session_id
+            if session_meta is not None
+            else uuid.uuid4().hex
+        ),
+        session_meta=session_meta,
+        registry=registry,
         learning=learning,
         use_llm_stylist=use_llm_stylist,
         trace=True,
@@ -320,6 +328,14 @@ def main(argv: list[str] | None = None) -> int:
     from griga.env import load_dotenv
     from griga.graph.graph import KnowledgeGraph
     from griga.memory import UserDirectory
+    from griga.session import (
+        Channel,
+        QuotaExceededError,
+        ResourceManager,
+        SessionMeta,
+        SessionRegistry,
+        SystemTimeProvider,
+    )
     from griga.storage.postgres import PostgresStorage
 
     args = build_parser().parse_args(argv)
@@ -342,8 +358,29 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as exc:
                 print(f"Не удалось сменить язык: {exc}")
                 return 2
-        graph = KnowledgeGraph(storage, owner_id=user.id)
         cfg = load_config()
+        clock = SystemTimeProvider()
+        registry = SessionRegistry(storage, cfg, clock)
+        resources = ResourceManager(storage, cfg, clock)
+        try:
+            budget = resources.acquire(
+                user.id, Channel.AGENT, slots=1, disk_mb=0.0
+            )
+        except QuotaExceededError as exc:
+            print(f"Недоступно: {exc}")
+            return 2
+        meta = SessionMeta(
+            user_id=user.id,
+            session_id=uuid.uuid4().hex,
+            channel=Channel.AGENT,
+            timestamp=clock.now(),
+            language=user.language,
+            budget=budget,
+            last_activity_at=clock.now(),
+            idle_threshold_seconds=cfg.sessions.idle_threshold_seconds,
+        )
+        meta = registry.register(meta)
+        graph = KnowledgeGraph(storage, owner_id=user.id, session_meta=meta)
         use_llm = (
             None
             if args.llm_stylist is None
@@ -355,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
             user,
             learning=not args.no_learning,
             use_llm_stylist=use_llm,
+            session_meta=meta,
+            registry=registry,
         )
 
         verbose = True
@@ -437,15 +476,48 @@ def main(argv: list[str] | None = None) -> int:
                 if not command.argument:
                     print("Укажи имя: /user Алиса")
                     continue
+                new_user = directory.ensure(command.argument)
+                try:
+                    new_budget = resources.acquire(
+                        new_user.id, Channel.AGENT, slots=1, disk_mb=0.0
+                    )
+                except QuotaExceededError as exc:
+                    print(f"Недоступно: {exc}")
+                    continue
                 _finish_session(dialogue)
-                user = directory.ensure(command.argument)
-                graph = KnowledgeGraph(storage, owner_id=user.id)
+                try:
+                    registry.close(meta.session_id)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    resources.release(user.id, slots=1, disk_mb=0.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                user = new_user
+                meta = SessionMeta(
+                    user_id=user.id,
+                    session_id=uuid.uuid4().hex,
+                    channel=Channel.AGENT,
+                    timestamp=clock.now(),
+                    language=user.language,
+                    budget=new_budget,
+                    last_activity_at=clock.now(),
+                    idle_threshold_seconds=(
+                        cfg.sessions.idle_threshold_seconds
+                    ),
+                )
+                meta = registry.register(meta)
+                graph = KnowledgeGraph(
+                    storage, owner_id=user.id, session_meta=meta
+                )
                 dialogue = _new_dialogue(
                     graph,
                     cfg,
                     user,
                     learning=not args.no_learning,
                     use_llm_stylist=use_llm,
+                    session_meta=meta,
+                    registry=registry,
                 )
                 conflicts = 0
                 anomalies = 0
@@ -489,6 +561,15 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             print(f"Неизвестная команда: {name}. /help — список.")
+
+        try:
+            registry.close(meta.session_id)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            resources.release(user.id, slots=1, disk_mb=0.0)
+        except Exception:  # noqa: BLE001
+            pass
 
     return 0
 

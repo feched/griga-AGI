@@ -91,7 +91,9 @@ class Spreader:
         *,
         top_k: int | None = None,
         on_activate: Callable[[Node, Mapping[str, Any]], None] | None = None,
+        session_meta: Any = None,
     ) -> None:
+        self.session_meta = session_meta
         if config is None:
             config = load_config()
 

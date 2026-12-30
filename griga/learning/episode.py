@@ -22,6 +22,12 @@ from typing import Any, Iterable
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 
+
+def _system_now() -> datetime:
+    from griga.session.time_provider import SystemTimeProvider
+
+    return SystemTimeProvider().now()
+
 # Метка kind для узла-эпизода; рефлексия использует kind="reflection".
 EPISODE_KIND = "session_episode"
 
@@ -74,7 +80,7 @@ class SessionEpisode:
 
     session_id: str
     owner_id: uuid.UUID | None = None
-    started_at: datetime = field(default_factory=datetime.now)
+    started_at: datetime = field(default_factory=_system_now)
     ended_at: datetime | None = None
     turns: list[TurnRecord] = field(default_factory=list)
     episode_id: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -86,7 +92,7 @@ class SessionEpisode:
     def close(self, now: datetime | None = None) -> "SessionEpisode":
         """Закрывает эпизод: фиксирует ``ended_at`` (идемпотентно)."""
         if self.ended_at is None:
-            self.ended_at = now or datetime.now()
+            self.ended_at = now or _system_now()
         return self
 
     @property
@@ -161,7 +167,7 @@ class SessionEpisode:
             started_at=(
                 datetime.fromisoformat(str(started_raw))
                 if started_raw
-                else datetime.now()
+                else _system_now()
             ),
             ended_at=(
                 datetime.fromisoformat(str(ended_raw)) if ended_raw else None
@@ -185,7 +191,7 @@ class EpisodeJournal:
         self.episode = SessionEpisode(
             session_id=session_id,
             owner_id=owner_id,
-            started_at=started_at or datetime.now(),
+            started_at=started_at or _system_now(),
             ended_at=None,
             turns=[],
             episode_id=episode_id or uuid.uuid4().hex,

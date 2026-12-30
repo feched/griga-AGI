@@ -53,6 +53,10 @@ from griga.perception.materialize import (
     statement_is_active,
 )
 from griga.perception.morphology import Morphology, normalize_word
+from griga.session.models import (
+    SessionMeta,
+    legacy_session_meta,
+)
 from griga.perception.parser import _EMOTION_LEXICON
 from griga.perception.models import (
     SELF_LEMMA,
@@ -387,13 +391,27 @@ class Dialogue:
         trace_logger: TraceLogger | None = None,
         deep_parser: DeepParser | None = None,
         language: str = DEFAULT_LANGUAGE,
+        session_meta: SessionMeta | None = None,
+        registry: object | None = None,
     ) -> None:
+        # Блок 0.3: расхождение явного session_id/owner_id с метой — ошибка.
+        if session_meta is not None:
+            if session_id is not None and session_id != session_meta.session_id:
+                raise ValueError("session_id mismatch")
+            if owner_id is not None and session_meta.user_id is not None:
+                if owner_id != session_meta.user_id:
+                    raise ValueError("owner_id mismatch")
+            if owner_id is None and session_meta.user_id is not None:
+                owner_id = session_meta.user_id
         # M47.3 (ADR-047 §5): сессия — один Dialogue/запуск CLI.
         # Явный session_id включает фильтрацию session-рёбер графа;
         # без него (тесты/eval) граф видит всё, как раньше.
-        resolved_session = (
-            session_id if session_id is not None else graph.session_id
-        )
+        if session_meta is not None:
+            resolved_session: str | None = session_meta.session_id
+        else:
+            resolved_session = (
+                session_id if session_id is not None else graph.session_id
+            )
         self.session_id = resolved_session or uuid.uuid4().hex
         if resolved_session is not None and graph.session_id != resolved_session:
             if graph.session_id is None:
@@ -404,6 +422,8 @@ class Dialogue:
         self.graph = graph
         self.config = config or load_config()
         self.owner_id = owner_id
+        self.registry = registry
+        self.session_meta: SessionMeta | None = session_meta
         # Блок 0.2: единая точка мутаций рёбер (канон+зеркало, карантин).
         from griga.graph.edge_service import EdgeService
         from griga.graph.self_view import SelfFactsProvider
@@ -416,6 +436,19 @@ class Dialogue:
         # M41/M49: язык сессии. Пользователь может говорить на другом языке;
         # Верификатор и промпт стилиста читают именно это значение.
         self._language = coerce_language(language)
+        if self.session_meta is None:
+            self.session_meta = legacy_session_meta(
+                owner_id=self.owner_id,
+                session_id=self.session_id,
+                language=self._language,
+                idle_threshold_seconds=(
+                    self.config.sessions.idle_threshold_seconds
+                ),
+            )
+        else:
+            self.session_meta = self.session_meta.with_budget(
+                self.session_meta.budget
+            )
         self._ensure_self_node()
         # M48 (ADR-048): азбука — доверенные факты о типах и служебных
         # словах. Загрузчик идемпотентен и не трогает факты пользователя.
@@ -503,7 +536,9 @@ class Dialogue:
         self._last_object_id: uuid.UUID | None = None
         # M51 (ADR-051): журнал эпизода и пост-сессионная рефлексия.
         self.episode_journal = EpisodeJournal(
-            self.session_id, self.owner_id
+            self.session_id,
+            self.owner_id,
+            started_at=self.session_meta.timestamp,
         )
         self.episode = self.episode_journal.episode
         self.reflection: ReflectionReport | None = None
@@ -760,7 +795,28 @@ class Dialogue:
                 restored[node_id] = fallback
         return restored
 
+    def _touch_session(self) -> None:
+        """Блок 0.3: обновляет ``last_activity_at`` в реестре (no-op без него)."""
+        if self.registry is None or self.session_meta is None:
+            return
+        try:
+            meta = self.registry.touch(self.session_meta.session_id)
+        except Exception:  # noqa: BLE001 - сбой реестра не должен ронять ход
+            logging.getLogger(__name__).debug(
+                "session touch failed", exc_info=True
+            )
+            return
+        moment = meta.last_activity_at or meta.timestamp
+        self.session_meta = self.session_meta.touched(moment)
+
     def turn(self, text: str) -> TurnResult:
+        self._touch_session()
+        try:
+            return self._turn_body(text)
+        finally:
+            self._touch_session()
+
+    def _turn_body(self, text: str) -> TurnResult:
         self.last_llm_text = None
         self.last_llm_verification = None
         self._turn_reflection_event = None
@@ -2126,6 +2182,15 @@ class Dialogue:
             return self.reflection
         self.episode_journal.close(now)
         self.episode_journal.persist(self.graph)
+        if self.registry is not None and self.session_meta is not None:
+            try:
+                closed = self.registry.close(self.session_meta.session_id)
+                moment = closed.last_activity_at or closed.timestamp
+                self.session_meta = self.session_meta.touched(moment)
+            except Exception:  # noqa: BLE001 - рефлексия важнее реестра
+                logging.getLogger(__name__).debug(
+                    "session close failed", exc_info=True
+                )
         report = Reflection(self.graph).run(self.episode)
         self.reflection = report
         self._session_closed = True

@@ -2,3 +2,6 @@
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["."]
+markers = [
+    "pg: tests that require a live PostgreSQL database (skipped without it)",
+]

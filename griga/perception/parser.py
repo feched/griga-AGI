@@ -1130,10 +1130,14 @@ class PerceptionParser:
         morph: Morphology | None = None,
         syntax: DependencyParser | None = None,
         clock: Callable[[], datetime] | None = None,
+        session_meta: object | None = None,
     ) -> None:
+        from griga.session.time_provider import SystemTimeProvider
+
         self.config = config or load_config()
         self.morph = morph or Morphology()
-        self.clock = clock or datetime.now
+        self.clock = clock or SystemTimeProvider().now
+        self.session_meta = session_meta
 
         if syntax is not None:
             self.syntax = syntax

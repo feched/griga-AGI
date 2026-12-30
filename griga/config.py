@@ -134,6 +134,18 @@ DEFAULT_SYSTEM_SOURCES = ("self_model", "azbuka", "synonyms", "seed")
 
 
 @dataclass(frozen=True)
+class SessionConfig:
+    """Блок 0.3: порог простоя, дефолтные квоты и глобальный пул."""
+
+    idle_threshold_seconds: float = 1800.0
+    idle_check_interval_seconds: float = 60.0
+    default_slots_limit: int = 4
+    default_disk_limit_mb: float = 512.0
+    global_slots_limit: int = 16
+    global_disk_limit_mb: float = 4096.0
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
@@ -145,6 +157,7 @@ class Config:
     llm: LLMConfig = LLMConfig()
     trust: TrustPolicy = TrustPolicy()
     promotion: PromotionConfig = PromotionConfig()
+    sessions: SessionConfig = SessionConfig()
 
 
 def _section(data: dict, name: str) -> dict:
@@ -184,6 +197,7 @@ def load_config(path: str | Path | None = None) -> Config:
     llm = _section(data, "llm")
     trust = _section(data, "trust")
     promotion = _section(data, "promotion")
+    sessions = _section(data, "sessions")
 
     raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
     if not isinstance(raw_sources, (list, tuple)) or not all(
@@ -277,6 +291,26 @@ def load_config(path: str | Path | None = None) -> Config:
             ),
             system_sources=tuple(str(item).strip() for item in raw_sources),
         ),
+        sessions=SessionConfig(
+            idle_threshold_seconds=_number(
+                sessions, "idle_threshold_seconds", 1800.0
+            ),
+            idle_check_interval_seconds=_number(
+                sessions, "idle_check_interval_seconds", 60.0
+            ),
+            default_slots_limit=_integer(
+                sessions, "default_slots_limit", 4
+            ),
+            default_disk_limit_mb=_number(
+                sessions, "default_disk_limit_mb", 512.0
+            ),
+            global_slots_limit=_integer(
+                sessions, "global_slots_limit", 16
+            ),
+            global_disk_limit_mb=_number(
+                sessions, "global_disk_limit_mb", 4096.0
+            ),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -325,3 +359,25 @@ def _validate(cfg: Config) -> None:
         )
     if not cfg.llm.url.strip():
         raise ValueError("llm.url must be non-empty")
+    if cfg.sessions.idle_threshold_seconds <= 0.0:
+        raise ValueError("sessions.idle_threshold_seconds must be > 0")
+    if cfg.sessions.idle_check_interval_seconds <= 0.0:
+        raise ValueError("sessions.idle_check_interval_seconds must be > 0")
+    if cfg.sessions.default_slots_limit < 1:
+        raise ValueError("sessions.default_slots_limit must be >= 1")
+    if cfg.sessions.default_disk_limit_mb <= 0.0:
+        raise ValueError("sessions.default_disk_limit_mb must be > 0")
+    if (
+        cfg.sessions.global_slots_limit
+        < cfg.sessions.default_slots_limit
+    ):
+        raise ValueError(
+            "sessions.global_slots_limit must be >= default_slots_limit"
+        )
+    if (
+        cfg.sessions.global_disk_limit_mb
+        < cfg.sessions.default_disk_limit_mb
+    ):
+        raise ValueError(
+            "sessions.global_disk_limit_mb must be >= default_disk_limit_mb"
+        )

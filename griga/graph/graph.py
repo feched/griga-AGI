@@ -24,6 +24,7 @@ from griga.graph.edge import (
 )
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
+from griga.session.models import SessionMeta
 from griga.storage.postgres import PostgresStorage
 
 _AZBUKA_SERVICE_SECTIONS = frozenset({"service_word", "meta_lexicon"})
@@ -57,8 +58,10 @@ class KnowledgeGraph:
         include_self: bool = False,
         include_quarantine: bool = False,
         enforce_acl: bool = True,
+        session_meta: SessionMeta | None = None,
     ) -> None:
         self.storage = storage
+        self.session_meta = session_meta
         self.owner_id = owner_id
         self.include_global = include_global
         # M47.3 (ADR-047 §5): при заданной сессии session-рёбра чужих
@@ -120,6 +123,7 @@ class KnowledgeGraph:
             session_id=self.session_id,
             include_quarantine=self.include_quarantine,
             enforce_acl=self.enforce_acl,
+            session_meta=self.session_meta,
         )
 
     def for_session(self, session_id: str | None) -> "KnowledgeGraph":
@@ -132,6 +136,7 @@ class KnowledgeGraph:
             include_self=self.include_self,
             include_quarantine=self.include_quarantine,
             enforce_acl=self.enforce_acl,
+            session_meta=self.session_meta,
         )
 
     def clear(self) -> None:
