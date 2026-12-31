@@ -23,7 +23,7 @@ USER_LEMMA = "пользователь"
 USER_NAME_LABEL = "имя"
 # BUG-014: признаки онтологического вида и слабости связи в metadata.
 # Слабые связи остаются RELATED_TO для совместимости схемы, но
-# помечаются ``weak=True``, чтобы BUG-012 исключал их из контекста LLM
+# помечаются ``weak=True``, чтобы BUG-012 исключал их из контекста ответа
 # и из зародышей активации.
 RELATION_METADATA_KIND = "kind"
 RELATION_METADATA_WEAK = "weak"
@@ -260,7 +260,7 @@ class ParseResult:
     nodes: tuple[Mention, ...] = ()
     statements: tuple[Statement, ...] = ()
     # M30.3: слова, которых нет в словаре pymorphy2 и которые не удалось
-    # исправить как опечатку. Идут в промпт LLM как «чего я не знаю».
+    # исправить как опечатку. Идут в план ответа как «чего я не знаю».
     unknown_words: tuple[str, ...] = ()
     markers: Markers = Markers()
     sentences: tuple[str, ...] = ()

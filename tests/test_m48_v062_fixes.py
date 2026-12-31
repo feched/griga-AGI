@@ -40,7 +40,7 @@ def make_dialogue() -> Dialogue:
         KnowledgeGraph(MemoryStorage()),
         Config(),
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
 

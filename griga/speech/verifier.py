@@ -1,10 +1,10 @@
-"""Верификатор ответов LLM — «щит» перед показом пользователю (M29/M40).
+"""Верификатор ответов realizer'а — «щит» перед показом пользователю (M29/M40).
 
 Модуль проверяет три слоя:
 
 - **Safety:** в тексте нет запрещённых тем из ``data/safety_rules.json``;
 - **язык:** язык ответа совпадает с языком сессии (``Verifier.language``);
-- **факты:** каждая тройка (субъект, отношение, объект) из ответа LLM
+- **факты:** каждая тройка (субъект, отношение, объект) из ответа realizer'а
   есть в графе. Подмена числа или субъекта — галлюцинация.
 
 Служебные обороты («Понимаю, что…», «Извини…») вырезаются
@@ -76,7 +76,7 @@ CLAIM_UNSUPPORTED = "unsupported"
 CLAIM_STALE = "stale"
 CLAIM_SOFT = "soft"
 
-# M43: интенты, в которых LLM рассказывает о себе. В них свойства и
+# M43: интенты, в которых realizer рассказывает о себе. В них свойства и
 # умения — самоописание, а не факт о мире, поэтому проверяются мягко.
 SELF_INTENTS = frozenset(
     {
@@ -141,7 +141,7 @@ _SUMMARY_NOUNS = frozenset({"факт", "тема", "текст", "слово", 
 
 # M47.2: предложения помощи и модально-оценочные состояния — не факты
 # о мире. «Если есть вопросы или нужна помощь» не должно блокировать
-# ответ LLM как галлюцинация.
+# ответ realizer'а как галлюцинация.
 _SERVICE_NOUNS = frozenset({"вопрос", "помощь", "просьба"})
 _SOFT_EVALUATIVE_PREDICATES = frozenset(
     {
@@ -262,7 +262,7 @@ _NEGATED_CAUSE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# M47.4: границы предложений ответа LLM и токены для группировки claim'ов.
+# M47.4: границы предложений ответа realizer'а и токены для группировки claim'ов.
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 _WORD_TOKEN_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
 # M44: развёрнутое определение — не подмена понятия. «Сон — это период
@@ -299,7 +299,7 @@ _STALE_SECOND_PERSON_RE = re.compile(
     re.IGNORECASE,
 )
 
-# «Миллион» и «миллион лет» — одна и та же длительность в ответе LLM:
+# «Миллион» и «миллион лет» — одна и та же длительность в ответе realizer'а:
 # граф хранит фразу целиком, а парсер ответа оставляет число (M43).
 _TIME_UNIT_WORDS = frozenset(
     {
@@ -358,7 +358,7 @@ def _number_value(raw: str) -> str | None:
 
 
 def _split_sentences(text: str) -> list[str]:
-    """Предложения ответа LLM для claim-level вырезания (M47.4)."""
+    """Предложения ответа realizer'а для claim-level вырезания (M47.4)."""
     stripped = (text or "").strip()
     if not stripped:
         return []
@@ -375,7 +375,7 @@ def _token_set(text: str) -> set[str]:
 
 @dataclass(frozen=True)
 class ClaimVerdict:
-    """Вердикт по одному claim'у ответа LLM (M47.4, ADR-047 §6)."""
+    """Вердикт по одному claim'у ответа realizer'а (M47.4, ADR-047 §6)."""
 
     claim: Statement
     verdict: str
@@ -423,7 +423,7 @@ class _ClaimJudgment:
 
 @dataclass(frozen=True)
 class _HardViolation:
-    """Нарушение, привязанное к предложению ответа LLM."""
+    """Нарушение, привязанное к предложению ответа realizer'а."""
 
     sentence_index: int
     reason: str
@@ -488,15 +488,15 @@ class Verifier:
                 patterns.append(normalized)
         return tuple(patterns)
 
-    def check_safety(self, llm_text: str) -> bool:
+    def check_safety(self, candidate_text: str) -> bool:
         """True, если в тексте нет запрещённых тем."""
-        text = _normalize_text(llm_text)
+        text = _normalize_text(candidate_text)
         if not text:
             return True
         return not any(pattern in text for pattern in self.safety_patterns)
 
-    def _safety_result(self, llm_text: str) -> VerificationResult | None:
-        text = _normalize_text(llm_text)
+    def _safety_result(self, candidate_text: str) -> VerificationResult | None:
+        text = _normalize_text(candidate_text)
         matched = [
             pattern for pattern in self.safety_patterns if pattern in text
         ]
@@ -922,7 +922,7 @@ class Verifier:
 
         «Мне известно, что ты Саша», «ПО — сокращение», «по — предлог»
         описывают язык или источник знания, а не явление мира. Такие
-        тройки не должны блокировать ответ LLM как галлюцинация.
+        тройки не должны блокировать ответ realizer'а как галлюцинация.
         """
         lemmas: set[str] = {
             normalize_word(claim.subject.lemma),
@@ -1020,7 +1020,7 @@ class Verifier:
         """«Сочувствую, что ты устал» — эмпатия, а не новый факт.
 
         Если объект — событие, а такое же событие уже есть среди
-        разрешённых фактов, неважно, кто его субъект: LLM говорит об
+        разрешённых фактов, неважно, кто его субъект: ответ говорит об
         известном состоянии пользователя.
         """
         if claim.relation is not RelationType.RELATED_TO:
@@ -1353,7 +1353,7 @@ class Verifier:
     ) -> tuple[list[_ClaimJudgment], list[_HardViolation]]:
         """Мягкая сверка объяснения «почему» (M44 + M47.4).
 
-        Если в графе есть базовая связь ``CAUSES``, объяснение LLM
+        Если в графе есть базовая связь ``CAUSES``, объяснение realizer'а
         считается пересказом и не блокируется за синонимы. Но отрицание
         базовой причины по-прежнему запрещено.
         """
@@ -1363,7 +1363,7 @@ class Verifier:
         if not causes:
             # M44: без базовой CAUSES объяснение — это общие слова, а не
             # проверяемый факт. Не блокируем его; Fallback уже выбран
-            # генератором, но LLM может ответить содержательнее.
+            # генератором, но ответ может быть содержательнее.
             return [_ClaimJudgment(CLAIM_SOFT) for _ in claims], []
 
         cause_terms: set[str] = set()
@@ -1515,7 +1515,7 @@ class Verifier:
 
     @staticmethod
     def _finalize_verification(
-        llm_text: str,
+        candidate_text: str,
         sentences: list[str],
         verdicts: list[ClaimVerdict],
         hard: list[_HardViolation],
@@ -1525,7 +1525,7 @@ class Verifier:
             return VerificationResult(
                 allowed=True,
                 claims=tuple(verdicts),
-                text=llm_text.strip(),
+                text=candidate_text.strip(),
             )
 
         dropped_indices = {item.sentence_index for item in hard}
@@ -1688,7 +1688,7 @@ class Verifier:
 
     def verify_facts(
         self,
-        llm_text: str,
+        candidate_text: str,
         allowed_facts: Iterable[Statement],
         *,
         intent: str | None = None,
@@ -1696,7 +1696,7 @@ class Verifier:
         mode: str | None = None,
         stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
-        """Сверяет тройки из ответа LLM с разрешёнными фактами графа.
+        """Сверяет тройки из ответа realizer'а с разрешёнными фактами графа.
 
         Служебные обороты и перечисления «как X, так и Y» вырезаются до
         разбора. В self-интентах свойства и умения Гриши — самоописание,
@@ -1713,13 +1713,13 @@ class Verifier:
         вырезаются; если текст остался — ``partial=True`` и
         ``reason="partial_drop"``.
         """
-        sentences = _split_sentences(llm_text)
+        sentences = _split_sentences(candidate_text)
         verdicts: list[ClaimVerdict] = []
         hard: list[_HardViolation] = []
 
         # M47.6 (ADR-047): эмпатия и служебные слова снимаются раздельно.
         # Финальный текст пользователя это не трогает (M46.2).
-        text = strip_empathy_clauses(llm_text)
+        text = strip_empathy_clauses(candidate_text)
         text = strip_discourse_markers(text)
         text = strip_conj_flip(text)
         self_intent = self._is_self_intent(intent)
@@ -1737,7 +1737,7 @@ class Verifier:
             # Болтовня и метаразговор о диалоге не утверждают факт о
             # мире (M44/M45).
             return VerificationResult(
-                allowed=True, text=(llm_text or "").strip()
+                allowed=True, text=(candidate_text or "").strip()
             )
         if self_intent:
             text = rewrite_self_pronouns(text)
@@ -1745,7 +1745,7 @@ class Verifier:
         if _HYPOTHETICAL_RE.search(text):
             # Гипотетический ответ не утверждает факт о мире (M43).
             return VerificationResult(
-                allowed=True, text=(llm_text or "").strip()
+                allowed=True, text=(candidate_text or "").strip()
             )
         parsed = self.parser.parse(text, source="llm")
         aliases = self._user_name_aliases()
@@ -1841,7 +1841,7 @@ class Verifier:
                     claim, judgment, sentences, verdicts, hard
                 )
             return self._finalize_verification(
-                llm_text, sentences, verdicts, hard
+                candidate_text, sentences, verdicts, hard
             )
 
         if not self_intent and soft_mode == MODE_ANSWER_WHY:
@@ -1860,7 +1860,7 @@ class Verifier:
                 )
             hard.extend(extra)
             return self._finalize_verification(
-                llm_text, sentences, verdicts, hard
+                candidate_text, sentences, verdicts, hard
             )
 
         for claim in claims:
@@ -1921,19 +1921,19 @@ class Verifier:
             )
 
         return self._finalize_verification(
-            llm_text, sentences, verdicts, hard
+            candidate_text, sentences, verdicts, hard
         )
 
     # --- общий вход -----------------------------------------------------
 
-    def _language_result(self, llm_text: str) -> VerificationResult | None:
+    def _language_result(self, candidate_text: str) -> VerificationResult | None:
         """Сверяет язык ответа с языком текущей сессии (M41).
 
         Раньше здесь был хардкод «иероглифы запрещены». Теперь русский —
         лишь значение по умолчанию: если пользователь говорит на ``zh``,
         ответ на китайском разрешён.
         """
-        text = llm_text.strip()
+        text = candidate_text.strip()
         if not text:
             return None
 
@@ -1945,7 +1945,7 @@ class Verifier:
             allowed=False,
             reason=REASON_LANGUAGE,
             message=(
-                f"Ответ LLM на другом языке ({detected}), "
+                f"Ответ на другом языке ({detected}), "
                 f"ожидался {self.language}."
             ),
             violations=(
@@ -1955,7 +1955,7 @@ class Verifier:
 
     def verify(
         self,
-        llm_text: str,
+        candidate_text: str,
         allowed_facts: Iterable[Statement] | None = None,
         *,
         intent: str | None = None,
@@ -1964,14 +1964,14 @@ class Verifier:
         stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
         """Полная проверка: Safety → язык → факты."""
-        safety = self._safety_result(llm_text)
+        safety = self._safety_result(candidate_text)
         if safety is not None:
             return safety
-        language = self._language_result(llm_text)
+        language = self._language_result(candidate_text)
         if language is not None:
             return language
         return self.verify_facts(
-            llm_text,
+            candidate_text,
             allowed_facts or (),
             intent=intent,
             focus=focus,
@@ -1981,7 +1981,7 @@ class Verifier:
 
     def generate_and_verify(
         self,
-        llm_text: str,
+        candidate_text: str,
         allowed_facts: Iterable[Statement] | None = None,
         *,
         intent: str | None = None,
@@ -1989,9 +1989,9 @@ class Verifier:
         mode: str | None = None,
         stale_facts: Iterable[Statement] = (),
     ) -> VerificationResult:
-        """Проверяет «ответ LLM» по тому же контракту."""
+        """Проверяет «ответ realizer'а» по тому же контракту."""
         return self.verify(
-            llm_text,
+            candidate_text,
             allowed_facts,
             intent=intent,
             focus=focus,

@@ -177,8 +177,10 @@ def test_entry_points_declare_channels_in_source():
     assert "Channel.AGENT" in agent_source
     assert "SystemTimeProvider" in cli_source
     assert "SystemTimeProvider" in agent_source
-    assert "resources.release" in cli_source
-    assert "resources.release" in agent_source
+    # Блок 0.4: точки входа освобождают слот через BodyStub (фасад
+    # ResourceManager); смысл проверки — освобождение слота при выходе.
+    assert "body.release" in cli_source
+    assert "body.release" in agent_source
 
 
 def test_config_has_sessions_section_without_breaking_loader():

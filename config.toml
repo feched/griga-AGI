@@ -31,6 +31,16 @@ forgetting_every_turns = 1000
 # ADR-004: максимум попыток подобрать намерение/конструкцию.
 max_attempts = 3
 
+[generator]
+# Блок 0.5: backend ответа — только symbolic realizer v0
+# (план ответа + epistemic status + graph fallback).
+backend = "realizer"
+
+[epistemic]
+# Блок 0.5: пороги эпистемического статуса claim'ов (доли уверенности ребра/утверждения).
+know_threshold = 0.7
+suppose_threshold = 0.3
+
 [storage]
 # ADR-015: v0.1 — только PostgreSQL.
 backend = "postgres"
@@ -47,22 +57,6 @@ working_ttl_turns = 20
 use_syntax = true
 # Путь относительно корня проекта. Если файла нет — включается эвристический fallback.
 udpipe_model = "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
-
-[llm]
-# M30: оформление ответа локальной моделью через Ollama.
-# Выключено по умолчанию; включается флагом `--llm-stylist` или здесь.
-use_llm_stylist = false
-# M42 (ADR-042): живой собеседник. Saiga точнее держит факты и эмпатию.
-model = "ilyagusev/saiga_llama3:latest"
-# M42: быстрый ответ на «почему». Qwen 2.5 в ~10 раз быстрее при том же
-# качестве причинного объяснения.
-reasoning_model = "qwen2.5:7b"
-# Выключить, чтобы всегда отвечала только model.
-router = true
-url = "http://localhost:11434"
-# BUG-012: 20 s — предел ожидания локальной модели; раньше 60 s
-# вешало длинный ход, если Ollama не успевала ответить.
-timeout = 20.0
 
 [safety]
 # ADR-010: пороги аномалий одного хода. Превышение пишется в audit-log.
@@ -96,3 +90,13 @@ default_disk_limit_mb = 512.0
 # Блок 0.3: глобальный пул инстанса.
 global_slots_limit = 16
 global_disk_limit_mb = 4096.0
+
+[visualization]
+# Блок 0.4: предел узлов в снимке D3-визуализатора (защита браузера/JSON).
+max_nodes = 500
+
+[logging]
+# Блок 0.4: структурированный JSONL-лог (logs/session_*.jsonl);
+# сырые тексты — только в txt-трейсе.
+include_text = false
+max_event_chars = 8192

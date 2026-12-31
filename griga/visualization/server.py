@@ -75,6 +75,12 @@ class VisualizerServer:
         self.reload_error: str | None = None
         # Полный граф (все владельцы) для админ-режима (M28).
         self._all_graph_cache: KnowledgeGraph | None = None
+        # Фоновый HTTP-сервер (для /graph в чате и тестов).
+        self._httpd = None
+
+    def set_memory(self, memory: WorkingMemory | None) -> None:
+        """Поток-безопасная замена подсветки активации (блок 0.4)."""
+        self.memory = memory
 
     def _reload(self) -> None:
         if not self.live:
@@ -115,10 +121,33 @@ class VisualizerServer:
         self._reload()
         nodes, edges = self._scope_data(scope)
         meta: dict[str, Any] = {"scope": scope or "global"}
+        if scope == "live" and self.memory is not None:
+            meta["source"] = "dialogue"
+        session_meta = getattr(self.graph, "session_meta", None)
+        if session_meta is not None:
+            meta["session_id"] = session_meta.session_id
         if self.last_query is not None:
             meta["last_query"] = self.last_query
         if self.reload_error is not None:
             meta["reload_error"] = self.reload_error
+        # Блок 0.4: ограничение снимка (защита браузера/JSON).
+        total_nodes = len(nodes)
+        total_edges = len(edges)
+        max_nodes = max(1, int(self.config.visualization.max_nodes))
+        truncated = total_nodes > max_nodes
+        if truncated:
+            nodes = sorted(
+                nodes, key=lambda node: node.name.casefold()
+            )[:max_nodes]
+            keep_ids = {node.id for node in nodes}
+            edges = [
+                edge
+                for edge in edges
+                if edge.source_id in keep_ids and edge.target_id in keep_ids
+            ]
+        meta["total_node_count"] = total_nodes
+        meta["total_edge_count"] = total_edges
+        meta["truncated"] = truncated
         return build_snapshot_from(nodes, edges, self.memory, meta=meta)
 
     def activate(
@@ -128,7 +157,7 @@ class VisualizerServer:
         node = self._find_scope_node(name, scope)
         if node is None:
             return None
-        graph = self._all_graph()
+        graph = self.graph if scope == "live" else self._all_graph()
         self.memory = Spreader(graph, self.config).activate(
             [node], top_k=self.config.memory.top_k
         )
@@ -145,6 +174,12 @@ class VisualizerServer:
     def _scope_data(
         self, scope: str | None
     ) -> tuple[list[Node], list[Edge]]:
+        if scope == "live":
+            # Видимый срез KnowledgeGraph текущей сессии (global+user+session).
+            return (
+                list(self.graph.nodes.values()),
+                list(self.graph.edges.values()),
+            )
         graph = self._all_graph()
         nodes = list(graph.nodes.values())
         edges = list(graph.edges.values())
@@ -244,11 +279,24 @@ class VisualizerServer:
         """Запускает сервер в фоне (для тестов и скриптов)."""
         httpd = self.make_httpd()
         self.port = httpd.server_address[1]
+        self._httpd = httpd
         thread = threading.Thread(
             target=httpd.serve_forever, name="griga-visualizer", daemon=True
         )
         thread.start()
         return httpd, thread
+
+    def shutdown(self) -> None:
+        """Останавливает фоновый сервер (идемпотентно)."""
+        httpd = self._httpd
+        if httpd is None:
+            return
+        self._httpd = None
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:  # noqa: BLE001 - остановка не должна падать
+            pass
 
     def make_httpd(self) -> "_VisualizerHTTPServer":
         return _VisualizerHTTPServer((self.host, self.port), _Handler, self)

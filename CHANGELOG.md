@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Блок 0.5 — realizer v0 без LLM
+
+- **Добавлено:** `ResponsePlan`/`PlanClaim`/`EpistemicStatus` (`griga/speech/plan.py`),
+  `Realizer` (`griga/speech/realizer.py`), системный in-memory граф `construction`-узлов
+  (`griga/speech/construction_nodes.py`), `[generator] backend = "realizer"`, `[epistemic]`,
+  `TurnResult.plan`/`TurnSnapshot.plan`, логи `RESPONSE_PLAN`/`REALIZER_FALLBACK`;
+  регрессия 25 с realizer'ом — `allowed=25`, `failed=0`, `response_sha256` 25/25 = baseline.
+- **Удалено:** `griga/speech/stylist.py`, `LLMConfig`/`[llm]`, `--llm-stylist`, переходный
+  `--generator`, LLM-ветки `Dialogue`/`logger`/`cli`/`agent`, `requests` из `requirements.txt`,
+  `en`-ветки `relative_time.py`, LLM-специализированные тесты; закрыты `DEBT-326/327/329`.
+
 ## [0.10.1] — 2026-12-27
 
 ### Исправлено

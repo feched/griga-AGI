@@ -3,7 +3,7 @@
 Эпизод — это упорядоченная последовательность ходов одной сессии:
 какие рёбра созданы, какие существующие рёбра затронуты (и как менялся
 вес), что сказал пользователь, что ответил Гриша и с каким интентом.
-Данных достаточно, чтобы пересмотреть веса/статусы графа без LLM и без
+Данных достаточно, чтобы пересмотреть веса/статусы графа без внешних сервисов и без
 повторного разбора реплик.
 
 Эпизод хранится как обычный узел ``NodeType.EVENT`` с
@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Iterable
 
+from griga.graph.edge import ORIGIN_INFERRED, SCOPE_GLOBAL, SCOPE_USER
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 
@@ -187,7 +188,14 @@ class EpisodeJournal:
         *,
         started_at: datetime | None = None,
         episode_id: str | None = None,
+        episode: SessionEpisode | None = None,
     ) -> None:
+        if episode is not None:
+            if episode.session_id != session_id:
+                raise ValueError("episode session_id mismatch")
+            self.episode = episode
+            self.episode.ended_at = None
+            return
         self.episode = SessionEpisode(
             session_id=session_id,
             owner_id=owner_id,
@@ -246,6 +254,8 @@ def save_episode(graph: KnowledgeGraph, episode: SessionEpisode) -> Node:
             NodeType.EVENT,
             metadata=metadata,
             owner_id=episode.owner_id,
+            scope=SCOPE_USER if episode.owner_id else SCOPE_GLOBAL,
+            origin=ORIGIN_INFERRED,
         )
         return graph.add_node(node)
     existing.metadata.clear()

@@ -290,7 +290,7 @@ def test_session_scoped_facts_and_activation_do_not_leak_between_sessions():
         owner_id=user_id,
         session_id="s1",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     turn1 = first.turn("Я усталый")
     assert "усталый" in turn1.memory.names()
@@ -304,7 +304,7 @@ def test_session_scoped_facts_and_activation_do_not_leak_between_sessions():
         owner_id=user_id,
         session_id="s2",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     assert second.activation_state == {}
     second.turn("Привет")
@@ -335,7 +335,7 @@ def test_user_scoped_facts_do_not_leak_between_users():
         owner_id=user_a,
         session_id="s1",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     dialogue_a.turn("Я люблю кофе")
     coffee_edges = [
@@ -356,7 +356,7 @@ def test_user_scoped_facts_do_not_leak_between_users():
         owner_id=user_b,
         session_id="s2",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     visible_coffee = [
         edge

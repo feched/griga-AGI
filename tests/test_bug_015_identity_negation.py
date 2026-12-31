@@ -153,7 +153,7 @@ def test_negation_without_existing_edge_does_not_crash(parser):
     assert applied.edge_count == 0
 
 
-def test_retracted_creator_absent_from_next_llm_context(parser):
+def test_retracted_creator_absent_from_next_plan_claims(parser):
     graph = KnowledgeGraph(MemoryStorage())
     creator_edge = seed_user_edge(
         graph,
@@ -178,16 +178,14 @@ def test_retracted_creator_absent_from_next_llm_context(parser):
     assert creator_edge.weight == pytest.approx(0.8)
     assert turn.applied.retracted_edges
 
-    # Прямой вызов контекста следующего хода на рабочей памяти хода 2.
+    # Claims следующего хода на рабочей памяти хода 2: отменённого нет.
     next_parse = parser.parse("обращайся ко мне просто саша")
-    statements, facts = dialogue._llm_context(next_parse, turn.memory)
-
-    assert "пользователь — создатель" not in facts
-    assert not any(
-        statement.object.lemma == "создатель"
-        for statement in statements
+    claims = dialogue.realizer.build_claims(
+        next_parse, turn.memory, "Ты — Саша.", intent="answer_identity"
     )
-    assert "пользователь — саша" in facts
+
+    assert not any(claim.object == "создатель" for claim in claims)
+    assert any(claim.object == "саша" for claim in claims)
 
 
 # --- 2. регрессии узкого правила -----------------------------------------

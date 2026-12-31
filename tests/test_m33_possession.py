@@ -182,7 +182,7 @@ def test_kakie_sputniki_otvechaet_imenami(parser):
         Config(),
         parser=PerceptionParser(Config()),
         deep_parser=parser,
-        use_llm_stylist=False,
+        
     )
     dialogue.turn(
         "Марс имеет два маленьких спутника, которые называются "
@@ -207,7 +207,7 @@ def test_live_text_iz_chata_uhodit_v_ingest(parser):
         Config(),
         parser=PerceptionParser(Config()),
         deep_parser=parser,
-        use_llm_stylist=False,
+        
     )
 
     turn = dialogue.turn(text)

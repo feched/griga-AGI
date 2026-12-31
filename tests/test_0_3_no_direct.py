@@ -132,6 +132,45 @@ def test_no_global_session_meta_in_dialogue_graph_spreader_parser():
         assert not re.search(r"^[A-Z_]*SESSION_META\s*=", source, re.M)
 
 
+def test_0_4_new_packages_have_no_upward_imports():
+    checks = {
+        "griga/environment": (
+            "griga.dialogue",
+            "griga.graph",
+            "griga.storage",
+            "griga.learning",
+            "griga.perception",
+            "griga.thinking",
+        ),
+        "griga/body": (
+            "griga.dialogue",
+            "griga.graph",
+            "griga.storage",
+            "griga.learning",
+            "griga.perception",
+            "griga.thinking",
+        ),
+    }
+    for folder, forbidden in checks.items():
+        for path in sorted((ROOT / folder).glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            for target in forbidden:
+                assert target not in source, f"{path.name} imports {target}"
+    relative = (GRIGA / "session" / "relative_time.py").read_text(
+        encoding="utf-8"
+    )
+    for target in (
+        "griga.dialogue",
+        "griga.graph",
+        "griga.storage",
+        "griga.learning",
+        "griga.perception",
+        "griga.thinking",
+        "griga.interfaces",
+    ):
+        assert target not in relative
+
+
 def test_runtime_no_disk_or_clock_reads_and_fake_time(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("direct disk/time read is forbidden")
@@ -177,3 +216,23 @@ def test_runtime_no_disk_or_clock_reads_and_fake_time(monkeypatch):
     assert dialogue.session_meta.last_activity_at == clock.now()
     assert dialogue.session_meta.timestamp == clock.now()
     dialogue.close_session()
+
+    # Блок 0.4: BodyStub/ManualEnvironment/NoopBackgroundLoop не читают
+    # диск/время напрямую (только переданный clock).
+    from griga.body import BodyStub
+    from griga.environment import ManualEnvironment, NoopBackgroundLoop
+
+    environment = ManualEnvironment(clock)
+    loop = NoopBackgroundLoop(environment)
+    body = BodyStub(manager, environment)
+    try:
+        acquired = body.acquire(owner_id, Channel.CLI, slots=1)
+        assert acquired.slots_used >= 1
+        body.release(owner_id, slots=1)
+        assert loop.tick(now=clock.now()).ticks == 0
+        assert environment.now() == clock.now()
+    finally:
+        # Слоты ResourceManager — один экземпляр; вернуть в ноль.
+        current = manager.available(owner_id)
+        if current.slots_used:
+            manager.release(owner_id, slots=current.slots_used)

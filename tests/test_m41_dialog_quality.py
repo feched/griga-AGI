@@ -61,7 +61,7 @@ def make_dialogue(graph=None, learning=False):
         config,
         parser=PerceptionParser(config),
         learning=learning,
-        use_llm_stylist=False,
+        
     )
 
 
@@ -118,14 +118,14 @@ def test_negated_known_fact_is_blocked():
 
 def test_fallback_uses_current_reply_not_memory():
     graph = KnowledgeGraph(MemoryStorage())
-    graph.add_node(Node("LLM"))
+    graph.add_node(Node("вулкан"))
     graph.add_node(Node("колледж"))
     dialogue = make_dialogue(graph)
 
-    turn = dialogue.turn("то есть без LLM?")
+    turn = dialogue.turn("то есть без вулкана?")
 
     assert turn.intent == "признать_незнание"
-    assert "llm" in turn.response.casefold()
+    assert "вулкан" in turn.response.casefold()
     assert "колледж" not in turn.response.casefold()
 
 

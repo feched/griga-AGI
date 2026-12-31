@@ -34,7 +34,7 @@ def make_dialogue(*, with_friendship: bool = False) -> Dialogue:
         config,
         parser=PerceptionParser(config),
         learning=False,
-        use_llm_stylist=False,
+        
         language="ru",
     )
 

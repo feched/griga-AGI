@@ -661,7 +661,7 @@ _FIRST_PERSON_POSSESSIVES = frozenset(
 
 # Притяжательные определения для приложения «Твоя девушка Ульяна» (M29).
 # Первое лицо уже покрыто _FIRST_PERSON_POSSESSIVES; здесь — остальные
-# формы, которые встречаются в ответах LLM.
+# формы, которые встречаются в ответах realizer'а.
 _POSSESSIVE_DETERMINERS = _FIRST_PERSON_POSSESSIVES | frozenset(
     {
         "твой",
@@ -755,10 +755,10 @@ _EVALUATIVE_PROPERTIES = frozenset(
     }
 )
 
-# M46: мета-действия в ответе LLM — речевой акт, а не факт о мире.
+# M46: мета-действия в ответе — речевой акт, а не факт о мире.
 # «Ты правильно определил», «удалось настроиться»: субъект — не тот,
 # кто действовал, а сам разговор (ADR-046).
-_LLM_META_ACTIONS = frozenset(
+_GENERATED_META_ACTIONS = frozenset(
     {
         "понять",
         "определить",
@@ -1431,11 +1431,11 @@ class PerceptionParser:
                     [*deduped_statements, *identity]
                 )
         if source == "llm":
-            # ADR-046: ответ LLM — стиль, а не знание. Мета-действия,
+            # ADR-046: ответ — стиль, а не знание. Мета-действия,
             # события и утверждения от первого лица не становятся рёбрами;
             # «ты» в ответе — пользователь. Свойства остаются: их сверяет
             # Верификатор, иначе «трава красная» пройдёт как факт.
-            deduped_statements = self._filter_llm_statements(
+            deduped_statements = self._filter_generated_statements(
                 deduped_statements
             )
         elif source == "ingest":
@@ -1468,7 +1468,7 @@ class PerceptionParser:
         )
         if rejected_events:
             # «мелено» вместо «медленно»: слово известно словарю как редкая
-            # форма, но событием быть не может. Отдаём его LLM как
+            # форма, но событием быть не может. Отдаём его как
             # непонятое, а не пишем в граф (M36).
             # M48: известные служебные слова/классы («предлог») не
             # становятся непонятыми из-за ложной глагольной омонимии.
@@ -1512,23 +1512,23 @@ class PerceptionParser:
             events=tuple(events),
         )
 
-    def _filter_llm_statements(
+    def _filter_generated_statements(
         self, statements: list[Statement]
     ) -> list[Statement]:
-        """Чистит statements из ответа LLM (ADR-046).
+        """Чистит statements из ответа realizer'а (ADR-046).
 
         Первое лицо проверяется до замены SELF → USER, иначе «ты» тоже
-        получило бы ``person="1"``. Второе лицо в ответе LLM — пользователь,
+        получило бы ``person="1"``. Второе лицо в ответе — пользователь,
         поэтому SELF-упоминания заменяются на USER.
         """
         kept = [
             statement
             for statement in statements
-            if not self._is_llm_meta_action(statement.subject)
-            and not self._is_llm_meta_action(statement.object)
+            if not self._is_generated_meta_action(statement.subject)
+            and not self._is_generated_meta_action(statement.object)
             and not (
                 statement.label
-                and normalize_word(statement.label) in _LLM_META_ACTIONS
+                and normalize_word(statement.label) in _GENERATED_META_ACTIONS
             )
             and not self._is_event_mention(statement.subject)
             and not self._is_event_mention(statement.object)
@@ -1586,14 +1586,14 @@ class PerceptionParser:
     def _is_event_mention(mention: Mention) -> bool:
         return mention.node_type is NodeType.EVENT
 
-    def _is_llm_meta_action(self, mention: Mention) -> bool:
+    def _is_generated_meta_action(self, mention: Mention) -> bool:
         """Мета-действие («понял», «определил», «удалось») — не факт."""
         action = mention.features.get("action")
         if isinstance(action, str) and action:
-            return self.morph.normal_form(action) in _LLM_META_ACTIONS
+            return self.morph.normal_form(action) in _GENERATED_META_ACTIONS
         if mention.node_type is NodeType.EVENT:
             base = mention.lemma.split("_", 1)[0]
-            return self.morph.normal_form(base) in _LLM_META_ACTIONS
+            return self.morph.normal_form(base) in _GENERATED_META_ACTIONS
         return False
 
     # --- маркеры -------------------------------------------------------
@@ -2019,7 +2019,7 @@ class PerceptionParser:
     def _collect_unknown_words(self, text: str) -> tuple[str, ...]:
         """Слова вне словаря pymorphy2, которые не являются опечатками.
 
-        Они не мешают разбору (если факт собрался), но LLM полезно знать,
+        Они не мешают разбору (если факт собрался), но полезно знать,
         что именно в реплике осталось непонятым.
         """
         unknown: list[str] = []
@@ -2317,7 +2317,7 @@ class PerceptionParser:
 
         Возвращает ``kind`` из закрытой онтологии типовых конструкций.
         Нераспознанный паттерн остаётся ``RELATED_TO``, но получает
-        ``weak=True``: BUG-012 не должен тащить его в контекст LLM и в
+        ``weak=True``: BUG-012 не должен тащить его в контекст ответа и в
         зародыши активации.
         """
         normalized_lemma = normalize_word(lemma)
@@ -2975,7 +2975,7 @@ class PerceptionParser:
         """Убирает события из не-глаголов и их рёбра из фактов.
 
         Возвращает оставшиеся события, факты, узлы и слова, которые
-        нужно показать LLM как непонятые.
+        нужно показать как непонятые.
         """
         kept: list[EventInfo] = []
         rejected_actions: set[str] = set()
@@ -5533,8 +5533,9 @@ class PerceptionParser:
         text = form.strip()
         if len(text) < 2:
             return False
+        match = _ABBREVIATION_RE.match(text)
         return text in azbuka_abbreviations() or bool(
-            _ABBREVIATION_RE.fullmatch(text)
+            match is not None and match.end() == len(text)
         )
 
     def _is_service_lexicon_word(self, word: str) -> bool:
@@ -5829,7 +5830,12 @@ class PerceptionParser:
             return self._concept(form, pos, {})
         if pos in _PROPERTY_POS:
             return self._property(form, pos, {})
-        if _LATIN_WORD_RE.fullmatch(form) and len(form) >= 3:
+        latin_match = _LATIN_WORD_RE.match(form)
+        if (
+            latin_match is not None
+            and latin_match.end() == len(form)
+            and len(form) >= 3
+        ):
             # M45: латиница без лемматизации. «Bioshock» — термин, а не
             # опечатка и не повод искать похожее русское слово.
             lemma = normalize_word(form)

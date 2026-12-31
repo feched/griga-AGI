@@ -34,7 +34,7 @@ def dialogue():
         KnowledgeGraph(MemoryStorage()),
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
 
@@ -56,7 +56,7 @@ def test_long_emotional_monologue_traces_dialogue_mode():
         KnowledgeGraph(MemoryStorage()),
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
         trace_logger=logger,
     )
     turn = traced.turn(SLOT_MONOLOGUE + " " + "Я очень переживаю за них. " * 8)

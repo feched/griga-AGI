@@ -1,4 +1,4 @@
-# Creates desktop shortcuts: Griga Chat (LLM), Griga Graph (admin), Griga Docs.
+# Creates desktop shortcuts: Griga Chat, Griga Graph (admin), Griga Docs.
 # ASCII-only on purpose: Windows PowerShell 5 reads .ps1 as ANSI.
 $ErrorActionPreference = 'Stop'
 
@@ -27,10 +27,10 @@ function New-GrigaShortcut {
     Write-Host "Shortcut: $path"
 }
 
-# --- Griga Chat (LLM) --------------------------------------------------
-New-GrigaShortcut -Name 'Griga Chat (LLM).lnk' `
+# --- Griga Chat --------------------------------------------------------
+New-GrigaShortcut -Name 'Griga Chat.lnk' `
     -Script 'interfaces\start-cli.ps1' `
-    -Description 'Griga AGI - chat with LLM stylist (Ollama + Verifier)'
+    -Description 'Griga AGI - symbolic chat (realizer + Verifier)'
 
 # --- Griga Graph (admin) -----------------------------------------------
 New-GrigaShortcut -Name 'Griga Graph (admin).lnk' `

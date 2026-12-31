@@ -22,6 +22,7 @@ from griga.graph.edge import (
     Edge,
     ScopeViolationError,
 )
+from griga.graph.layers import default_edge_layer, default_node_layer
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.session.models import SessionMeta
@@ -416,6 +417,13 @@ class KnowledgeGraph:
             self._check_acl_write(
                 scope=scope, origin=origin, session_id=session_id
             )
+        # Блок 0.4: новые узлы не должны получать NULL scope/origin.
+        if node.scope is None or node.origin is None:
+            default_scope, default_origin = default_node_layer(node)
+            if node.scope is None:
+                node.scope = default_scope
+            if node.origin is None:
+                node.origin = default_origin
         existing = self.find_node(node.name, node.node_type, node.owner_id)
         if existing is not None:
             return existing
@@ -456,6 +464,13 @@ class KnowledgeGraph:
 
         if edge.owner_id is None:
             edge.owner_id = source.owner_id or target.owner_id
+        # Блок 0.4: новые рёбра не должны получать NULL scope/origin.
+        if edge.scope is None or edge.origin is None:
+            default_scope, default_origin = default_edge_layer(edge)
+            if edge.scope is None:
+                edge.scope = default_scope
+            if edge.origin is None:
+                edge.origin = default_origin
 
         existing = self.find_edge(
             edge.source_id, edge.target_id, edge.relation_type

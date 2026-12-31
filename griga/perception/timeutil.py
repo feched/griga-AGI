@@ -8,9 +8,9 @@ ISO-дату, чтобы события разных дней не переза�
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timezone
 
-# Насколько дней относительно сегодняшнего дня.
+# Насколько дней относительно сегодняшнего дня (оставлено для совместимости).
 RELATIVE_DAYS: dict[str, int] = {
     "сегодня": 0,
     "вчера": -1,
@@ -29,39 +29,34 @@ def _today(now: datetime | None = None) -> date:
     return (now or SystemTimeProvider().now()).date()
 
 
+def _aware(now: datetime | None) -> datetime:
+    """Легаси-вызовы передают naive ``now`` — трактуем его как UTC."""
+    from griga.session.time_provider import SystemTimeProvider
+
+    moment = now or SystemTimeProvider().now()
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
 def find_date_expression(
     text: str | None,
     now: datetime | None = None,
 ) -> tuple[str | None, str | None]:
     """Возвращает ``(ISO-дата, подпись)`` для явного времени в тексте.
 
-    Если даты в тексте нет, возвращает ``(None, None)`` — вызывающий код
-    сам решает, подставлять ли сегодняшний день.
+    Блок 0.4: относительные дни, длительности и дни недели разбирает
+    ``griga.session.relative_time``; явная ISO-дата сохраняет приоритет.
+    Если даты в тексте нет, возвращает ``(None, None)``.
     """
     if not text:
         return None, None
 
-    match = _DATE_RE.search(text)
-    if match is not None:
-        try:
-            value = date(
-                int(match.group(1)),
-                int(match.group(2)),
-                int(match.group(3)),
-            )
-        except ValueError:
-            pass
-        else:
-            return value.isoformat(), None
+    from griga.session.relative_time import resolve_relative
 
-    words = {
-        word.lower().replace("ё", "е")
-        for word in _WORD_RE.findall(text)
-    }
-    for word, delta in RELATIVE_DAYS.items():
-        if word in words:
-            value = _today(now) + timedelta(days=delta)
-            return value.isoformat(), word
+    result = resolve_relative(text, _aware(now))
+    if result.kind in {"date", "datetime"} and result.iso:
+        return result.iso[:10], result.label
     return None, None
 
 

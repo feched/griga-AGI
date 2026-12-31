@@ -201,16 +201,32 @@ def _ensure_node(
         if value:
             metadata[key] = str(value)
 
-    if origin:
-        metadata.setdefault("origin", origin)
+    # Блок 0.4: новый узел никогда не получает NULL scope/origin.
+    resolved_scope = scope or (
+        str(metadata.get("scope")) if metadata.get("scope") else None
+    )
+    resolved_origin = origin or (
+        str(metadata.get("origin")) if metadata.get("origin") else None
+    )
+    if not resolved_scope:
+        resolved_scope = (
+            SCOPE_USER if owner_id is not None else SCOPE_GLOBAL
+        )
+    if not resolved_origin:
+        if resolved_scope in {SCOPE_QUARANTINE, SCOPE_USER}:
+            resolved_origin = ORIGIN_USER
+        else:
+            resolved_origin = ORIGIN_LEGACY
+    metadata.setdefault("scope", resolved_scope)
+    metadata.setdefault("origin", resolved_origin)
     node = Node(
         name=mention.lemma,
         node_type=mention.node_type,
         owner_id=owner_id,
         confidence=confidence,
         metadata=metadata,
-        scope=scope,
-        origin=origin,
+        scope=resolved_scope,
+        origin=resolved_origin,
     )
     graph.add_node(node, session_id=session_id)
     return node, True
@@ -397,9 +413,17 @@ def _new_edge(
     weight: float | None,
     metadata: dict,
 ) -> Edge:
-    edge_owner = (
-        None if metadata.get("scope") == SCOPE_QUARANTINE else owner_id
-    )
+    # Блок 0.4: ребро всегда получает непустой слой/происхождение.
+    scope = metadata.get("scope")
+    origin = metadata.get("origin")
+    if not scope:
+        scope = SCOPE_USER if owner_id is not None else SCOPE_GLOBAL
+    if not origin:
+        if scope in {SCOPE_QUARANTINE, SCOPE_USER}:
+            origin = ORIGIN_USER
+        else:
+            origin = ORIGIN_LEGACY
+    edge_owner = None if scope == SCOPE_QUARANTINE else owner_id
     return Edge(
         source_id=subject.id,
         target_id=obj.id,
@@ -410,8 +434,8 @@ def _new_edge(
         ),
         owner_id=edge_owner,
         metadata=metadata,
-        scope=metadata.get("scope"),
-        origin=metadata.get("origin"),
+        scope=scope,
+        origin=origin,
     )
 
 

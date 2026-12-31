@@ -110,7 +110,7 @@ def test_chat_ingest_does_not_write_user_fiction():
         graph,
         Config(memory=MemoryConfig(top_k=8)),
         learning=False,
-        use_llm_stylist=False,
+        
     )
     turn = dialogue.turn(FIRST_PERSON + " " + FRIENDSHIP)
     assert turn.intent == "ingest"

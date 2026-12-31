@@ -26,7 +26,7 @@ def make_dialogue(
         CONFIG,
         learning=False,
         session_id=session_id,
-        use_llm_stylist=False,
+        
     )
 
 

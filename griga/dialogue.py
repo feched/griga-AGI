@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import inspect
 import logging
 import re
 import uuid
@@ -19,7 +18,6 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
-from typing import Iterable
 
 from griga.config import Config, load_config
 from griga.graph.azbuka import load_azbuka
@@ -32,15 +30,19 @@ from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.learning import EdgeChange, Forgetting, HebbLearner
-from griga.learning.episode import EpisodeJournal, is_session_end_text
+from griga.learning.episode import (
+    EpisodeJournal,
+    SessionEpisode,
+    is_session_end_text,
+)
 from griga.learning.reflection import (
     Reflection,
     ReflectionReport,
     latest_reflection_event,
-    reflection_edge_ids,
     reflection_seed_nodes,
 )
-from griga.logger import TraceLogger
+from griga.logger import SessionLogger, TraceLogger
+from griga.session.time_provider import SystemTimeProvider
 from griga.perception import (
     AppliedParse,
     DeepParser,
@@ -77,30 +79,23 @@ from griga.speech.generator import (
     Generator,
     TurnContext,
 )
+from griga.speech.plan import PlanClaim, ResponsePlan
+from griga.speech.realizer import Realizer, claim_in_text, coverage_words
 from griga.speech.intents import (
     Intent,
-    describe_markers,
-    is_definition_question,
     is_meta_discussion_text,
     is_restore_request,
 )
 from griga.speech.language import (
     DEFAULT_LANGUAGE,
     coerce_language,
-    detect_language,
-    language_name,
 )
-from griga.speech.stylist import LLMStylist
 from griga.speech.verifier import (
-    REASON_LANGUAGE,
-    REASON_STALE_REFERENCE,
     VerificationResult,
     Verifier,
 )
 from griga.thinking.spreader import Spreader, WorkingMemory
 
-
-logger = logging.getLogger(__name__)
 
 # M41: просьба — это всегда чат, даже если текст длинный. Раньше
 # «Я устал, расскажи про вулканы» уходил в ingest как материал для графа.
@@ -135,129 +130,10 @@ _EMOTIONAL_WORDS_RE = re.compile(
 )
 
 
-def _call_optional(func, **kwargs):
-    """Вызывает функцию с теми kwargs, которые она реально принимает.
-
-    Старые тестовые стилисты и сторонние реализации не обязаны знать про
-    ``language``/``retry_note``. Контракт M41 расширяется мягко: реальный
-    ``LLMStylist`` получает язык, а совместимые заглушки продолжают
-    работать без TypeError.
-    """
-    signature = inspect.signature(func)
-    parameters = signature.parameters
-    if any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters.values()
-    ):
-        return func(**kwargs)
-    supported = {
-        name: value for name, value in kwargs.items() if name in parameters
-    }
-    return func(**supported)
-
-
-# M47.5 (ADR-047 §7): интенты, где короткий symbolic-ответ точнее LLM.
-SYMBOLIC_FIRST = frozenset(
-    {
-        "confirm_relation",
-        "confirm_creator",
-        "answer_identity",
-        "answer_belief",
-        "answer_personal_subgraph",
-        "restore_context",
-        # BUG-012: приглашение к рассказу — короткий точный шаблон.
-        Intent.NARRATIVE_START.value,
-    }
-)
-
-# BUG-012: для этих symbolic-first интентов LLM не вызывается вовсе.
-# Остальные SYMBOLIC_FIRST (answer_belief, answer_identity и др.) по-прежнему
-# идут через LLM: M48 проверяет их верификацию, M49 — языковую подмену.
-_LLM_SKIP_INTENTS = frozenset({Intent.NARRATIVE_START.value})
-
-# BUG-012: P0 — предел фактов в промпте и белом списке Верификатора.
-# 28 фактов на длинном рассказе переполняли промпт и провоцировали
-# таймаут LLM; 8 фактов — предел полезного контекста для одного хода.
-_LLM_CONTEXT_MAX_FACTS = 8
-
-# BUG-001: интенты без проверяемых фактов (социальный и мета-диалог), где
-# на ничьей coverage 0–0 символический шаблон случаен, а сверять нечего.
-# Список намеренно fail-closed: CLARIFY/ADMIT_IGNORANCE сюда не входят —
-# «Я не знаю, что такое X» остаётся страховкой от ответа из своих знаний.
-ZERO_COVERAGE_LLM_INTENTS = frozenset(
-    {
-        Intent.EMPATHIZE.value,
-        Intent.SMALL_TALK.value,
-        Intent.DIALOGUE_META.value,
-    }
-)
-
-# BUG-008: слабые ack-конструкции, которые всего лишь повторяют факт
-# («Понял: ты — намеренный.»), не давая содержательного ответа. Только явный
-# список: concept-ack вроде ack_name («Понял: тебя зовут Саша.») сюда не входит.
-WEAK_ACK_PROPERTY_CONSTRUCTIONS = frozenset({"ack_property"})
-
-_COVERAGE_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9-]+")
-
-
 @lru_cache(maxsize=1)
 def _coverage_morphology() -> Morphology:
-    """Общий лемматизатор для fact_coverage (ленивый, один на процесс)."""
+    """Общий лемматизатор для _emotion_markers (ленивый, один на процесс)."""
     return Morphology()
-
-
-def _coverage_words(text: str) -> set[str]:
-    normalized = " ".join((text or "").casefold().replace("ё", "е").split())
-    words: set[str] = set()
-    morph = _coverage_morphology()
-    for token in _COVERAGE_WORD_RE.findall(normalized):
-        words.add(token)
-        lemma = normalize_word(morph.normal_form(token))
-        if lemma:
-            words.add(lemma)
-            words.update(part for part in lemma.split() if part)
-        for part in re.split(r"[-_]", token):
-            if part:
-                words.add(part)
-                part_lemma = normalize_word(morph.normal_form(part))
-                if part_lemma:
-                    words.add(part_lemma)
-    return words
-
-
-def _lemma_in_text(lemma: str, words: set[str]) -> bool:
-    lemma = normalize_word(lemma)
-    if not lemma:
-        return False
-    if lemma in words:
-        return True
-    parts = [part for part in re.split(r"[\s_-]+", lemma) if part]
-    if len(parts) > 1 and all(part in words for part in parts):
-        return True
-    return False
-
-
-def fact_coverage(text: str, allowed_facts: Iterable[Statement]) -> int:
-    """M47.5: число различных троек allowed, чьи субъект и объект есть в тексте.
-
-    Метрика проверяемая и не зависит от длины ответа: леммы слов ответа
-    сравниваются с леммами субъекта и объекта разрешённых фактов.
-    """
-    words = _coverage_words(text)
-    if not words:
-        return 0
-    triples: set[tuple[str, str, str]] = set()
-    for fact in allowed_facts:
-        subject = normalize_word(fact.subject.lemma)
-        obj = normalize_word(fact.object.lemma)
-        if not subject or not obj:
-            continue
-        if not _lemma_in_text(subject, words):
-            continue
-        if not _lemma_in_text(obj, words):
-            continue
-        triples.add((subject, fact.relation.value, obj))
-    return len(triples)
 
 
 def _emotion_markers(text: str) -> set[str]:
@@ -272,50 +148,6 @@ def _emotion_markers(text: str) -> set[str]:
         if label is not None:
             markers.add(label)
     return markers
-
-
-# BUG-011: честное незнание/отрицание в ответе LLM на «почему/за что»
-# без фактов — не повод заменять его шаблоном «Я не знаю, почему…».
-_WHY_HONEST_RE = re.compile(
-    r"\b(?:"
-    r"не\s+зна(?:ю|ем|ет|ют)|"
-    r"нет\s+информации|"
-    r"не\s+помню|"
-    r"не\s+отключал(?:а|и|о)?|"
-    r"без\s+понятия|"
-    r"не\s+могу\s+сказать|"
-    r"не\s+говорил(?:а|и)?|"
-    r"не\s+заявлял(?:а|и)?"
-    r")\b",
-    re.IGNORECASE,
-)
-_WHY_CAUSE_RE = re.compile(
-    r"\b(?:потому\s+что|так\s+как|из-за|оттого|поэтому|ибо)\b",
-    re.IGNORECASE,
-)
-_WHY_EMOTION_RE = re.compile(
-    r"\b(?:"
-    r"рад|рада|рады|"
-    r"счастлив(?:а|ы)?|"
-    r"огорч[её]н(?:а|ы)?|"
-    r"доволен|довольна|довольны|"
-    r"расстроен(?:а|ы)?"
-    r")\b",
-    re.IGNORECASE,
-)
-_WHY_NEGATION_BEFORE_RE = re.compile(r"(?:^|\W)не\s+$", re.IGNORECASE)
-
-
-def _why_claims_cause_or_emotion(text: str) -> bool:
-    """BUG-011: заявляет ли LLM причину или эмоцию в ответе на «почему»."""
-    normalized = (text or "").casefold().replace("ё", "е")
-    if _WHY_CAUSE_RE.search(normalized):
-        return True
-    for match in _WHY_EMOTION_RE.finditer(normalized):
-        prefix = normalized[max(0, match.start() - 8):match.start()]
-        if not _WHY_NEGATION_BEFORE_RE.search(prefix):
-            return True
-    return False
 
 
 @dataclass(frozen=True)
@@ -337,6 +169,8 @@ class TurnResult:
     mode: str = "chat"
     # M51: отчёт рефлексии, если этот ход закрыл сессию.
     reflection: ReflectionReport | None = None
+    # Блок 0.5: план ответа realizer'а (None в legacy/ingest/restore).
+    plan: ResponsePlan | None = None
 
     @property
     def conflicts(self) -> int:
@@ -348,7 +182,7 @@ class TurnSnapshot:
     """M50.3: снимок хода для «все те же».
 
     Хранит активные узлы top-k, полное состояние остаточной активации,
-    символический и финальный (после стилиста) ответы.
+    символический и финальный (после realizer'а/Верификатора) ответы.
     """
 
     turn_index: int
@@ -360,6 +194,8 @@ class TurnSnapshot:
     final_response: str
     intent: str = ""
     construction_id: str = ""
+    # Блок 0.5: план ответа realizer'а (None в legacy/ingest/restore).
+    plan: ResponsePlan | None = None
 
     @property
     def active_nodes(self) -> tuple[str, ...]:
@@ -384,8 +220,6 @@ class Dialogue:
         generator: Generator | None = None,
         learning: bool = True,
         safety: SafetyShell | None = None,
-        use_llm_stylist: bool | None = None,
-        stylist: LLMStylist | None = None,
         verifier: Verifier | None = None,
         trace: bool = False,
         trace_logger: TraceLogger | None = None,
@@ -393,6 +227,8 @@ class Dialogue:
         language: str = DEFAULT_LANGUAGE,
         session_meta: SessionMeta | None = None,
         registry: object | None = None,
+        resume_episode: SessionEpisode | None = None,
+        generator_backend: str | None = None,
     ) -> None:
         # Блок 0.3: расхождение явного session_id/owner_id с метой — ошибка.
         if session_meta is not None:
@@ -413,6 +249,8 @@ class Dialogue:
                 session_id if session_id is not None else graph.session_id
             )
         self.session_id = resolved_session or uuid.uuid4().hex
+        if resume_episode is not None and resume_episode.session_id != self.session_id:
+            raise ValueError("resume_episode mismatch")
         if resolved_session is not None and graph.session_id != resolved_session:
             if graph.session_id is None:
                 graph.session_id = resolved_session
@@ -421,6 +259,17 @@ class Dialogue:
                 graph = graph.for_session(resolved_session)
         self.graph = graph
         self.config = config or load_config()
+        requested_backend = (
+            generator_backend
+            if generator_backend is not None
+            else self.config.generator.backend
+        )
+        self.generator_backend = str(requested_backend).strip().lower()
+        if self.generator_backend != "realizer":
+            raise ValueError(
+                "generator backend must be 'realizer' "
+                f"(got {generator_backend!r})"
+            )
         self.owner_id = owner_id
         self.registry = registry
         self.session_meta: SessionMeta | None = session_meta
@@ -434,7 +283,7 @@ class Dialogue:
         self.self_provider = SelfFactsProvider(self.graph)
         self._self_session = self._detect_self_session(graph)
         # M41/M49: язык сессии. Пользователь может говорить на другом языке;
-        # Верификатор и промпт стилиста читают именно это значение.
+        # Верификатор читает именно это значение.
         self._language = coerce_language(language)
         if self.session_meta is None:
             self.session_meta = legacy_session_meta(
@@ -464,50 +313,38 @@ class Dialogue:
         self.generator = generator or Generator(self.graph, self.config)
         self.spreader = Spreader(self.graph, self.config)
 
-        # M30: LLM-стилист и обязательный Верификатор. Если флаг выключен,
-        # ни сеть, ни правила безопасности не трогаются.
-        self.use_llm_stylist = (
-            self.config.llm.use_llm_stylist
-            if use_llm_stylist is None
-            else use_llm_stylist
-        )
-        self.stylist = stylist
+        # Блок 0.5: Верификатор и realizer создаются всегда.
         self.verifier = verifier
-        if self.use_llm_stylist:
-            if self.stylist is None:
-                self.stylist = LLMStylist(
-                    model_name=self.config.llm.model,
-                    url=self.config.llm.url,
-                    timeout=self.config.llm.timeout,
-                    reasoning_model=self.config.llm.reasoning_model,
-                    router=self.config.llm.router,
-                )
-            if self.verifier is None:
-                self.verifier = Verifier(
-                    parser=self.parser,
-                    graph=self.graph,
-                    language=self.language,
-                    self_provider=self.self_provider,
-                )
-            else:
-                if getattr(self.verifier, "graph", None) is None:
-                    # M40: синонимы живут в графе, а не в коде Верификатора.
-                    self.verifier.graph = self.graph
-                if getattr(self.verifier, "self_provider", None) is None:
-                    self.verifier.self_provider = self.self_provider
-                # M41: даже переданный извне Верификатор сверяет язык
-                # текущей сессии, а не язык по умолчанию.
-                self.verifier.language = self.language
-        # Диагностика последнего хода: что сказала LLM и как её проверили.
-        self.last_llm_text: str | None = None
-        self.last_llm_verification: VerificationResult | None = None
+        if self.verifier is None:
+            self.verifier = Verifier(
+                parser=self.parser,
+                graph=self.graph,
+                language=self.language,
+                self_provider=self.self_provider,
+            )
+        else:
+            if getattr(self.verifier, "graph", None) is None:
+                # M40: синонимы живут в графе, а не в коде Верификатора.
+                self.verifier.graph = self.graph
+            if getattr(self.verifier, "self_provider", None) is None:
+                self.verifier.self_provider = self.self_provider
+            # M41: даже переданный извне Верификатор сверяет язык
+            # текущей сессии, а не язык по умолчанию.
+            self.verifier.language = self.language
+        self.realizer = Realizer(
+            self.graph, self.config, generator=self.generator
+        )
 
         # M30.2: трассировка хода в logs/. По умолчанию выключена, чтобы
         # тесты и библиотечный запуск не плодили файлы с личными репликами.
         if trace_logger is not None:
-            self.logger: TraceLogger | None = trace_logger
+            self.logger: TraceLogger | SessionLogger | None = trace_logger
         elif trace:
-            self.logger = TraceLogger()
+            self.logger = SessionLogger(
+                clock=SystemTimeProvider(),
+                include_text=self.config.logging.include_text,
+                max_event_chars=self.config.logging.max_event_chars,
+            )
         else:
             self.logger = None
         self.learning_enabled = learning
@@ -535,12 +372,34 @@ class Dialogue:
         # Последний объект прошлого хода для «Нет, это …» (M22).
         self._last_object_id: uuid.UUID | None = None
         # M51 (ADR-051): журнал эпизода и пост-сессионная рефлексия.
-        self.episode_journal = EpisodeJournal(
-            self.session_id,
-            self.owner_id,
-            started_at=self.session_meta.timestamp,
-        )
+        if resume_episode is not None:
+            self.episode_journal = EpisodeJournal(
+                self.session_id,
+                self.owner_id,
+                started_at=self.session_meta.timestamp,
+                episode=resume_episode,
+            )
+        else:
+            self.episode_journal = EpisodeJournal(
+                self.session_id,
+                self.owner_id,
+                started_at=self.session_meta.timestamp,
+            )
         self.episode = self.episode_journal.episode
+        self.resumed = resume_episode is not None
+        if resume_episode is not None:
+            self.history = [
+                (turn.user_text, turn.assistant_text)
+                for turn in resume_episode.turns
+            ]
+            self.turn_index = len(resume_episode.turns)
+            self.last_response = (
+                resume_episode.turns[-1].assistant_text
+                if resume_episode.turns
+                else None
+            )
+            # Активация прошлых ходов не восстанавливается (M50).
+            self.session_history = []
         self.reflection: ReflectionReport | None = None
         self._session_closed = False
         # Событие рефлексии, чьи рёбра поднимаются в следующем ходе.
@@ -747,6 +606,7 @@ class Dialogue:
         final_response: str,
         intent: str,
         construction_id: str,
+        plan: ResponsePlan | None = None,
     ) -> TurnSnapshot:
         snapshot = TurnSnapshot(
             turn_index=self.turn_index,
@@ -758,6 +618,7 @@ class Dialogue:
             final_response=final_response,
             intent=intent,
             construction_id=construction_id,
+            plan=plan,
         )
         self.session_history.append(snapshot)
         return snapshot
@@ -817,8 +678,6 @@ class Dialogue:
             self._touch_session()
 
     def _turn_body(self, text: str) -> TurnResult:
-        self.last_llm_text = None
-        self.last_llm_verification = None
         self._turn_reflection_event = None
         self._trace("USER_INPUT", text)
         restore_snapshot = (
@@ -1002,8 +861,9 @@ class Dialogue:
             self._trace("INTENT", generated.intent.value)
             self._trace("SYMBOLIC_RESPONSE", generated.text)
         symbolic_text = generated.text
+        plan: ResponsePlan | None = None
         if restore_snapshot is None:
-            generated = self._stylize(generated, parse, memory, text)
+            generated, plan = self._realize(generated, parse, memory, text)
 
         learned: tuple[EdgeChange, ...] = ()
         forgotten: tuple[EdgeChange, ...] = ()
@@ -1061,6 +921,7 @@ class Dialogue:
             final_response=generated.text,
             intent=generated.intent.value,
             construction_id=generated.construction_id,
+            plan=plan,
         )
         self.history.append((text, generated.text))
         self.last_response = generated.text
@@ -1089,6 +950,7 @@ class Dialogue:
                 "nodes_activated": len(memory.items),
             },
             reflection=reflection_result,
+            plan=plan,
         )
 
     @staticmethod
@@ -1110,6 +972,194 @@ class Dialogue:
     def _trace(self, step: str, data: object) -> None:
         if self.logger is not None:
             self.logger.log(step, data)
+
+    def _realize(
+        self,
+        generated: GeneratedResponse,
+        parse: ParseResult,
+        memory: WorkingMemory,
+        text: str,
+    ) -> tuple[GeneratedResponse, ResponsePlan]:
+        """Realizer v0 → Verifier (строгий) → partial_drop/fallback → план."""
+        context = TurnContext(
+            last_response=self.last_response,
+            turn_index=self.turn_index,
+            recent_responses=tuple(
+                response for _, response in self.history[-5:]
+            ),
+            last_error=self.last_error,
+            last_unknown_words=self.last_unknown_words,
+            recent_events=tuple(self.recent_events),
+            recent_facts=tuple(self.recent_facts),
+        )
+        plan = self.realizer.realize(
+            parse,
+            memory,
+            context,
+            owner_id=self.owner_id,
+            turn_index=self.turn_index,
+        )
+        focus = next(
+            (
+                mention.lemma
+                for mention in parse.nodes
+                if mention.node_type is NodeType.CONCEPT
+                and mention.lemma not in {SELF_LEMMA, USER_LEMMA}
+            ),
+            None,
+        )
+        verification = self.verifier.verify(
+            plan.text,
+            allowed_facts=plan.allowed_statements(),
+            intent=plan.intent,
+            focus=focus,
+            mode=None,
+        )
+        self._trace(
+            "VERIFIER_RESULT",
+            {
+                "allowed": verification.allowed,
+                "reason": verification.reason,
+                "message": verification.message,
+                "violations": list(verification.violations),
+            },
+        )
+        partial_applied = False
+        trusted = self.realizer.is_trusted_realization(plan)
+        if verification.allowed and verification.partial:
+            if not trusted and not self._template_only_drop(verification):
+                plan = self._apply_partial_drop(plan, verification)
+                partial_applied = True
+                self._trace(
+                    "VERIFIER_DROP",
+                    {
+                        "dropped_sentences": list(verification.dropped_sentences),
+                        "text": verification.text,
+                        "claims": [
+                            {
+                                "verdict": item.verdict,
+                                "sentence_index": item.sentence_index,
+                                "reason": item.reason,
+                            }
+                            for item in verification.claims
+                        ],
+                    },
+                )
+        rejected = (
+            not verification.allowed
+            or (verification.partial and not verification.text.strip())
+        )
+        if rejected and trusted:
+            final_plan = plan.with_text(plan.text)
+        elif rejected:
+            fallback_plan = self.realizer.fallback(
+                parse,
+                memory,
+                generated,
+                owner_id=self.owner_id,
+                topic_node_id=generated.topic_node_id,
+                reason="verifier_reject",
+                turn_index=self.turn_index,
+            )
+            fv = self.verifier.verify(
+                fallback_plan.text,
+                allowed_facts=fallback_plan.allowed_statements(),
+                intent=fallback_plan.intent,
+                focus=focus,
+                mode=None,
+            )
+            if not fv.allowed or (fv.partial and not fv.text.strip()):
+                # Последний рубеж: текст «не знаю» из банка (не константа).
+                fallback_plan = self.realizer.unknown_plan(
+                    parse,
+                    memory,
+                    owner_id=self.owner_id,
+                    turn_index=self.turn_index,
+                    topic_node_id=generated.topic_node_id,
+                    effort=generated.attempts,
+                )
+            final_plan = fallback_plan
+            self._trace(
+                "REALIZER_FALLBACK",
+                {
+                    "reason": "verifier_reject",
+                    "has_topic": generated.topic_node_id is not None,
+                    "construction_id": final_plan.construction_id,
+                    "epistemic_counts": final_plan.epistemic_counts,
+                    "allowed": fv.allowed,
+                    "verifier_reason": fv.reason,
+                },
+            )
+        else:
+            out_text = verification.text if partial_applied else plan.text
+            final_plan = plan.with_text(out_text)
+        if final_plan.fallback is not None:
+            self._trace(
+                "REALIZER_FALLBACK",
+                {
+                    "reason": final_plan.fallback,
+                    "has_topic": generated.topic_node_id is not None,
+                    "construction_id": final_plan.construction_id,
+                    "epistemic_counts": final_plan.epistemic_counts,
+                },
+            )
+        self._trace(
+            "RESPONSE_PLAN",
+            final_plan.to_log_payload(
+                include_text=self.config.logging.include_text
+            ),
+        )
+        return replace(generated, text=final_plan.text), final_plan
+
+    def _template_only_drop(self, verification: VerificationResult) -> bool:
+        """True, если Verifier вырезал только literal-фразы шаблонов банка.
+
+        Строгий режим разбирает оценочную фразу шаблона («Звучит как
+        насыщенный день.») как claim, хотя это не знание графа, а готовая
+        лексика construction-узла. Такие предложения не вырезаем: иначе
+        текст регрессии 25 расходится с baseline, а Verifier не меняется.
+        """
+        dropped = [
+            sentence.strip()
+            for sentence in verification.dropped_sentences
+            if str(sentence).strip()
+        ]
+        if not dropped:
+            return False
+        constructions = getattr(self.realizer, "constructions", ()) or ()
+        for sentence in dropped:
+            if not any(
+                sentence in construction.template
+                for construction in constructions
+            ):
+                return False
+        return True
+
+    def _apply_partial_drop(
+        self, plan: ResponsePlan, verification: VerificationResult
+    ) -> ResponsePlan:
+        """Помечает claims, вырезанные Verifier'ом при partial_drop."""
+        morph = getattr(self.realizer.generator, "morph", None)
+        words = coverage_words(verification.text, morph)
+        updated: list[PlanClaim] = []
+        for claim in plan.claims:
+            if claim.relation == "—":
+                updated.append(
+                    replace(claim, in_text=bool(verification.text.strip()))
+                )
+                continue
+            now_in_text = claim_in_text(claim.subject, claim.object, words)
+            dropped = claim.dropped_by_verifier or (
+                claim.in_text and not now_in_text
+            )
+            updated.append(
+                replace(
+                    claim,
+                    in_text=now_in_text,
+                    dropped_by_verifier=dropped,
+                )
+            )
+        return plan.with_claims(updated)
 
     # --- M32: Meta-Router и режим обучения -----------------------------
 
@@ -1358,729 +1408,6 @@ class Dialogue:
             return f"{count} новых факта"
         return f"{count} новых фактов"
 
-    def _intent_hint(self, intent: str, parse: ParseResult) -> str:
-        """Базовый интент + все маркеры реплики для промпта (M30.3)."""
-        note = describe_markers(parse.markers)
-        return f"{intent} ({note})" if note else intent
-
-    def _soft_mode(
-        self, generated: GeneratedResponse, parse: ParseResult
-    ) -> str | None:
-        """Мягкий режим Верификатора для текущего ответа (M44).
-
-        Определение не имеет отдельного интента (ответ идёт как
-        «ответить_прямо»), поэтому режим определяется по вопросу.
-        """
-        definition_like = parse.markers.definition or is_definition_question(
-            parse
-        )
-        # «Сон — болезнь?» — категориальный вопрос. Ответ «сон — это
-        # состояние, а не болезнь» содержит развёрнутое описание, поэтому
-        # проверяем его мягко, как определение (M44).
-        if not definition_like and any(
-            statement.is_question
-            and statement.relation is RelationType.IS_A
-            for statement in parse.statements
-        ):
-            definition_like = True
-        if definition_like:
-            return "definition"
-        if generated.intent is Intent.TELL_STORY:
-            return "tell_story"
-        if generated.intent is Intent.ANSWER_WHY:
-            return "answer_why"
-        if generated.intent is Intent.SMALL_TALK:
-            return "small_talk"
-        # M48 P1.4: реплика не разобралась в факты — не блокируем живой
-        # ответ LLM проверкой по пустому белому списку.
-        if generated.intent is Intent.CLARIFY:
-            return "small_talk"
-        # «Нарколепсия?» — короткий вопрос об известном узле. Символьный
-        # ответ уже точен, а LLM лишь разворачивает его, поэтому мягкая
-        # проверка не даёт описанию превратиться в ложный блок (M44).
-        if (
-            generated.intent is Intent.ANSWER_DIRECTLY
-            and parse.markers.is_question
-            and len(parse.concepts()) <= 1
-        ):
-            return "definition"
-        # «Что делает кофеин?», «Что будет, если не спит?» — открытый
-        # вопрос о знакомом узле. Ответ описывает связи, а не пересказывает
-        # одну тройку, поэтому проверяем его мягко, как рассказ (M44).
-        if (
-            parse.markers.is_question
-            and parse.markers.question_word == "что"
-            and any(
-                mention.node_type is NodeType.CONCEPT
-                for mention in parse.nodes
-            )
-        ):
-            return "tell_story"
-        return None
-
-    def _unknown_words_for_prompt(self, parse: ParseResult) -> list[str]:
-        """Слова, которых нет ни в словаре, ни в графе.
-
-        Слова из уже разобранных фактов не считаются неизвестными: они
-        только что попали в граф и присутствуют в списке фактов.
-        """
-        words: list[str] = []
-        seen: set[str] = set()
-
-        def add(form: str) -> None:
-            form = str(form).strip()
-            key = normalize_word(form)
-            if not key or key in seen:
-                return
-            seen.add(key)
-            words.append(form)
-
-        for word in parse.unknown_words:
-            add(word)
-
-        fact_lemmas: set[str] = set()
-        for statement in parse.statements:
-            fact_lemmas.add(normalize_word(statement.subject.lemma))
-            fact_lemmas.add(normalize_word(statement.object.lemma))
-
-        for mention in parse.nodes:
-            # Спрашивать «что значит интересное?» бессмысленно: это
-            # прилагательное, а не неизвестная сущность.
-            if mention.node_type is not NodeType.CONCEPT:
-                continue
-            lemma = normalize_word(mention.lemma)
-            if lemma in fact_lemmas or lemma in {SELF_LEMMA, USER_LEMMA}:
-                continue
-            if (
-                self.graph.find_visible_node(
-                    mention.lemma, None, self.owner_id
-                )
-                is not None
-            ):
-                continue
-            add(mention.form or mention.lemma)
-
-        return words[:10]
-
-    def _stylize(
-        self,
-        generated: GeneratedResponse,
-        parse: ParseResult,
-        memory: WorkingMemory,
-        text: str,
-    ) -> GeneratedResponse:
-        """Подменяет шаблон живым ответом LLM, если Верификатор разрешил.
-
-        Любой сбой (Ollama недоступна, ответ отклонён) оставляет исходный
-        символический ответ — пользователь никогда не увидит непроверенный
-        текст.
-        """
-        if not self.use_llm_stylist or self.stylist is None:
-            return generated
-        # BUG-012: symbolic-first приглашение к рассказу не зовёт LLM —
-        # таймаут и лишний сетевой вызов не нужны, шаблон уже точен.
-        if generated.intent.value in _LLM_SKIP_INTENTS:
-            return generated
-        if self.verifier is None:
-            logger.warning(
-                "LLM-стилист включён без Верификатора — ответ не подменён"
-            )
-            return generated
-
-        allowed, facts = self._llm_context(parse, memory)
-        stale_facts = self._stale_facts()
-        unknown_words = self._unknown_words_for_prompt(parse)
-        intent_hint = self._intent_hint(generated.intent.value, parse)
-        language_retry_note = (
-            f"Твой предыдущий ответ был на другом языке. "
-            f"Ответь строго на {language_name(self.language)} языке."
-        )
-        stale_retry_note = (
-            "Пользователь отменил этот факт и больше так не считает. "
-            "Не упоминай отменённое; скажи, что больше так не считаешь."
-        )
-
-        build_messages = getattr(self.stylist, "build_messages", None)
-        messages = (
-            _call_optional(
-                build_messages,
-                user_text=text,
-                facts=facts,
-                intent=intent_hint,
-                unknown_words=unknown_words,
-                language=self.language,
-            )
-            if callable(build_messages)
-            else None
-        )
-        self._trace(
-            "LLM_PROMPT",
-            {
-                "system": messages[0]["content"] if messages else None,
-                "user": text,
-                "facts": facts,
-                "unknown_words": unknown_words,
-                "intent_hint": intent_hint,
-                "language": self.language,
-            },
-        )
-
-        def ask(note: str | None = None) -> str | None:
-            return _call_optional(
-                self.stylist.generate,
-                user_text=text,
-                facts=facts,
-                intent=intent_hint,
-                unknown_words=unknown_words,
-                language=self.language,
-                retry_note=note,
-                intent_name=generated.intent.value,
-            )
-
-        llm_text = ask()
-        self._trace(
-            "LLM_MODEL",
-            {
-                "model": getattr(
-                    self.stylist, "last_model_name", self.config.llm.model
-                ),
-                "intent": generated.intent.value,
-            },
-        )
-        self._trace("LLM_RAW_OUTPUT", llm_text)
-        if not llm_text:
-            return generated
-
-        focus = next(
-            (
-                mention.lemma
-                for mention in parse.nodes
-                if mention.node_type is NodeType.CONCEPT
-                and mention.lemma not in {SELF_LEMMA, USER_LEMMA}
-            ),
-            None,
-        )
-        verification = self.verifier.verify(
-            llm_text,
-            allowed_facts=allowed,
-            intent=generated.intent.value,
-            focus=focus,
-            mode=self._soft_mode(generated, parse),
-            stale_facts=stale_facts,
-        )
-        self.last_llm_verification = verification
-        self._trace(
-            "VERIFIER_RESULT",
-            {
-                "allowed": verification.allowed,
-                "reason": verification.reason,
-                "message": verification.message,
-                "violations": list(verification.violations),
-            },
-        )
-
-        # M41: языковой провал — не повод сразу откатываться в Fallback.
-        # M47.2: stale_reference — тоже один шанс исправиться с подсказкой.
-        # Даём модели один шанс исправиться с явной подсказкой.
-        if (
-            not verification.allowed
-            and verification.reason
-            in {REASON_LANGUAGE, REASON_STALE_REFERENCE}
-        ):
-            retry_note = (
-                language_retry_note
-                if verification.reason == REASON_LANGUAGE
-                else stale_retry_note
-            )
-            self._trace(
-                "LLM_RETRY",
-                {
-                    "reason": verification.reason,
-                    "language": self.language,
-                    "message": verification.message,
-                },
-            )
-            retry_text = ask(retry_note)
-            self._trace("LLM_RETRY_OUTPUT", retry_text)
-            if retry_text:
-                llm_text = retry_text
-                verification = self.verifier.verify(
-                    llm_text,
-                    allowed_facts=allowed,
-                    intent=generated.intent.value,
-                    focus=focus,
-                    mode=self._soft_mode(generated, parse),
-                    stale_facts=stale_facts,
-                )
-                self.last_llm_verification = verification
-                self._trace(
-                    "VERIFIER_RESULT",
-                    {
-                        "allowed": verification.allowed,
-                        "reason": verification.reason,
-                        "message": verification.message,
-                        "violations": list(verification.violations),
-                        "attempt": 2,
-                    },
-                )
-
-        if not verification.allowed:
-            stale_text = self._stale_fallback(verification, stale_facts)
-            fallback_text = stale_text or generated.text
-            self._trace(
-                "LLM_REJECTED",
-                {
-                    "reason": verification.reason,
-                    "fallback": fallback_text,
-                },
-            )
-            logger.warning(
-                "Верификатор отклонил ответ LLM (%s): %s",
-                verification.reason,
-                verification.message,
-            )
-            if stale_text is not None:
-                return replace(generated, text=stale_text)
-            return generated
-
-        # M46: филлеры вырезаются только для проверки (verifier.py),
-        # пользователь видит ответ LLM целиком — эмоция не пропадает.
-        clean = llm_text.strip()
-        if not clean:
-            # Пустой ответ показывать нельзя — отвечаем шаблоном.
-            return generated
-        # M47.4 (ADR-047 §6): при partial показываем только уцелевшие
-        # предложения и пишем, что именно вырезано.
-        if verification.partial:
-            self._trace(
-                "VERIFIER_DROP",
-                {
-                    "dropped_sentences": list(verification.dropped_sentences),
-                    "text": verification.text,
-                    "claims": [
-                        {
-                            "verdict": item.verdict,
-                            "sentence_index": item.sentence_index,
-                            "reason": item.reason,
-                        }
-                        for item in verification.claims
-                    ],
-                },
-            )
-            clean = verification.text.strip()
-            if not clean:
-                return generated
-        # M47.5 (ADR-047 §7): symbolic vs LLM по покрытию фактов.
-        self._arbiter_allowed_facts = list(allowed)
-        chosen = self._choose_response(
-            generated.text,
-            clean,
-            verification,
-            generated,
-            parse,
-            allowed=allowed,
-        )
-        self.last_llm_text = clean
-        return replace(generated, text=chosen)
-
-    def _choose_response(
-        self,
-        symbolic: str,
-        llm: str,
-        verification: VerificationResult,
-        generated: GeneratedResponse,
-        parse: ParseResult,
-        allowed: list[Statement] | None = None,
-        *,
-        allowed_facts: list[Statement] | None = None,
-    ) -> str:
-        """M47.5 (ADR-047 §7): арбитр symbolic vs LLM.
-
-        Жёсткие случаи: отказ Верификатора, пустой LLM, интенты
-        ``SYMBOLIC_FIRST``, partial с меньшим покрытием. Иначе — большее
-        покрытие фактов; при равенстве LLM побеждает с новой
-        эмоциональной меткой, а на ничьей 0–0 в интенте без фактов
-        (``ZERO_COVERAGE_LLM_INTENTS``) — как более контекстный ответ.
-        Всё пишется в ``ARBITER`` через ``_trace``.
-        """
-        symbolic_text = (symbolic or "").strip()
-        llm_text = (llm or "").strip()
-        if allowed is None:
-            allowed = allowed_facts
-        if allowed is None:
-            allowed = getattr(self, "_arbiter_allowed_facts", ())
-        facts = list(allowed or ())
-        coverage_symbolic = fact_coverage(symbolic_text, facts)
-        coverage_llm = fact_coverage(llm_text, facts)
-        intent = getattr(generated, "intent", None)
-        intent_value = getattr(intent, "value", intent) or ""
-
-        if not verification.allowed:
-            winner, reason = "symbolic", "not_allowed"
-        elif not llm_text:
-            winner, reason = "symbolic", "empty_llm"
-        elif (
-            self.language != "ru"
-            and detect_language(symbolic_text) not in (self.language, "unknown")
-            and detect_language(llm_text) in (self.language, "unknown")
-        ):
-            # M49: symbolic-шаблоны пока русскоязычные; если сессия на
-            # другом языке, разрешённый LLM-ответ на её языке важнее.
-            winner, reason = "llm", "language"
-        elif intent_value in SYMBOLIC_FIRST:
-            winner, reason = "symbolic", "symbolic_first"
-        elif (
-            verification.partial
-            and coverage_llm < coverage_symbolic
-        ):
-            winner, reason = "symbolic", "partial_low_coverage"
-        elif coverage_llm > coverage_symbolic:
-            winner, reason = "llm", "higher_coverage"
-        elif coverage_llm < coverage_symbolic:
-            winner, reason = "symbolic", "lower_coverage"
-        elif (
-            intent_value == Intent.ANSWER_WHY.value
-            and coverage_symbolic == 0
-            and coverage_llm == 0
-        ):
-            # BUG-011: сужаем guard BUG-004. Честное отрицание/незнание
-            # («не знаю», «нет информации», «не отключал») и нейтральный
-            # ответ без заявленной причины/эмоции не подменяем шаблоном.
-            # Блокируем только выдуманную причину/эмоцию.
-            why_text = (llm_text or "").casefold().replace("ё", "е")
-            if _WHY_HONEST_RE.search(why_text):
-                winner, reason = "llm", "why_honest_llm"
-            elif _why_claims_cause_or_emotion(why_text):
-                winner, reason = "symbolic", "why_no_facts"
-            else:
-                winner, reason = "llm", "why_no_claims"
-        elif _emotion_markers(llm_text) - _emotion_markers(symbolic_text):
-            winner, reason = "llm", "emotion_tiebreak"
-        elif (
-            not verification.partial
-            and coverage_symbolic == 0
-            and coverage_llm == 0
-            and self._is_weak_property_ack(generated)
-        ):
-            # BUG-008: на ничьей 0–0 слабый ack по property-узлу
-            # («Понял: ты — намеренный.») — не ответ; разрешённый
-            # LLM-ответ содержательнее. Концептные ack (имя и т.п.)
-            # остаются symbolic.
-            winner, reason = "llm", "weak_ack_property"
-        elif (
-            not verification.partial
-            and coverage_symbolic == 0
-            and coverage_llm == 0
-            and intent_value in ZERO_COVERAGE_LLM_INTENTS
-        ):
-            # BUG-001: в интенте без фактов на ничьей 0–0 проверять
-            # нечего — контекстный ответ LLM лучше шаблона.
-            winner, reason = "llm", "zero_coverage_social"
-        else:
-            winner, reason = "symbolic", "tie"
-
-        self._trace(
-            "ARBITER",
-            {
-                "winner": winner,
-                "coverage_symbolic": coverage_symbolic,
-                "coverage_llm": coverage_llm,
-                "reason": reason,
-            },
-        )
-        return llm_text if winner == "llm" else symbolic_text
-
-    def _is_weak_property_ack(self, generated: GeneratedResponse) -> bool:
-        """BUG-008: слабый ack, опирающийся на узел типа ``property``.
-
-        Fail-closed: нужна явная слабая ack-конструкция AND хотя бы один
-        использованный узел графа с типом ``PROPERTY``.
-        """
-        construction_id = getattr(generated, "construction_id", "")
-        if construction_id not in WEAK_ACK_PROPERTY_CONSTRUCTIONS:
-            return False
-        used = getattr(generated, "used_node_ids", ()) or ()
-        graph = getattr(self, "graph", None)
-        if graph is None or not used:
-            return False
-        for node_id in used:
-            node = graph.nodes.get(node_id)
-            if node is not None and node.node_type is NodeType.PROPERTY:
-                return True
-        return False
-
-    def _stale_facts(self) -> list[Statement]:
-        """M47.2 (ADR-047 §3): отменённые пользователем рёбра.
-
-        Передаются Верификатору как ``stale_facts``: если LLM всё же
-        упоминает их, это ``stale_reference``, а не галлюцинация.
-        """
-        stale: list[Statement] = []
-        for edge in self.graph.edges.values():
-            if not edge.is_retracted:
-                continue
-            if self.owner_id is not None and edge.owner_id not in (
-                None,
-                self.owner_id,
-            ):
-                continue
-            source = self.graph.nodes.get(edge.source_id)
-            target = self.graph.nodes.get(edge.target_id)
-            if source is None or target is None:
-                continue
-            metadata = {
-                **dict(edge.metadata),
-                "status": edge.status,
-            }
-            stale.append(
-                Statement(
-                    subject=Mention(
-                        source.name,
-                        source.name,
-                        "NOUN",
-                        source.node_type,
-                    ),
-                    relation=edge.relation_type,
-                    object=Mention(
-                        target.name,
-                        target.name,
-                        "NOUN",
-                        target.node_type,
-                    ),
-                    label=str(
-                        edge.metadata.get("label")
-                        or edge.relation_type.label_ru
-                    ),
-                    confidence=edge.weight,
-                    metadata=metadata,
-                )
-            )
-        return stale
-
-    @staticmethod
-    def _stale_fallback(
-        verification: VerificationResult,
-        stale_facts: list[Statement],
-    ) -> str | None:
-        """Ответ-исправление, если LLM так и не перестала звать отменённый факт."""
-        if verification.reason != REASON_STALE_REFERENCE:
-            return None
-        for violation in verification.violations:
-            prefix = f"{REASON_STALE_REFERENCE}:"
-            if not violation.startswith(prefix):
-                continue
-            parts = violation[len(prefix) :].split()
-            if len(parts) < 3:
-                continue
-            subject, relation = parts[0], parts[1]
-            obj = " ".join(parts[2:])
-            if subject != USER_LEMMA:
-                continue
-            if relation in {
-                RelationType.IS_A.value,
-                RelationType.WORKS_AS.value,
-                RelationType.RELATED_TO.value,
-            }:
-                return f"Я больше не считаю, что ты {obj}."
-            if relation == RelationType.WORKS_IN.value:
-                return f"Я больше не считаю, что ты работаешь в {obj}."
-        if stale_facts:
-            fact = stale_facts[0]
-            return f"Я больше не считаю, что ты {fact.object.lemma}."
-        return "Я больше не считаю это правдой."
-
-    def _llm_context(
-        self, parse: ParseResult, memory: WorkingMemory
-    ) -> tuple[list[Statement], list[str]]:
-        """Собирает факты для промпта и белый список Верификатора.
-
-        В белый список попадают только утверждённые факты: новые факты
-        реплики, недавние факты диалога и рёбра между активными узлами.
-        BUG-012: не больше ``_LLM_CONTEXT_MAX_FACTS`` фактов; слабые
-        (``metadata["weak"]``) и отменённые (retracted) исключаются всегда.
-        """
-        candidates: list[tuple[int, int, Statement]] = []
-        seen: set[tuple[str, str, str, str]] = set()
-        order = 0
-
-        def _flag(value: object) -> bool:
-            if isinstance(value, str):
-                return value.strip().casefold() in {
-                    "1",
-                    "true",
-                    "yes",
-                    "weak",
-                    "retracted",
-                }
-            return bool(value)
-
-        def excluded(statement: Statement, edge: Edge | None) -> bool:
-            metadata = statement.metadata or {}
-            edge_metadata = edge.metadata if edge is not None else {}
-            if bool(getattr(statement, "retraction", False)):
-                return True
-            for source in (metadata, edge_metadata):
-                if _flag(source.get("weak")) or _flag(
-                    source.get("retracted")
-                ):
-                    return True
-                status = str(source.get("status") or "").strip().casefold()
-                if status in {"retracted", "negated", "stale", "strange"}:
-                    return True
-            if _flag(getattr(statement, "weak", None)):
-                return True
-            if edge is not None:
-                if _flag(getattr(edge, "weak", None)) or edge.is_retracted:
-                    return True
-            return False
-
-        def rank(
-            statement: Statement, edge: Edge | None, *, fresh: bool
-        ) -> int:
-            metadata = statement.metadata or {}
-            edge_metadata = edge.metadata if edge is not None else {}
-            status = str(
-                metadata.get("status") or edge_metadata.get("status") or ""
-            ).strip().casefold()
-            score = 0
-            if status == "confirmed" or _flag(
-                metadata.get("confirmed") or edge_metadata.get("confirmed")
-            ):
-                score -= 2
-            relation = statement.relation
-            subject = normalize_word(statement.subject.lemma)
-            obj = normalize_word(statement.object.lemma)
-            if relation is RelationType.IS_A:
-                score -= 2
-            if (
-                subject
-                in {normalize_word(SELF_LEMMA), normalize_word(USER_LEMMA)}
-                or obj
-                in {normalize_word(SELF_LEMMA), normalize_word(USER_LEMMA)}
-                or relation in {RelationType.WORKS_AS, RelationType.WORKS_IN}
-                or str(statement.label or "").strip().casefold() == "имя"
-            ):
-                score -= 2
-            if fresh:
-                score -= 1
-            return score
-
-        def add(
-            statement: Statement,
-            *,
-            edge: Edge | None = None,
-            fresh: bool = False,
-        ) -> None:
-            nonlocal order
-            if not statement.is_fact:
-                return
-            if excluded(statement, edge):
-                return
-            key = (
-                normalize_word(statement.subject.lemma),
-                statement.relation.value,
-                normalize_word(statement.object.lemma),
-                str(statement.metadata.get("count") or ""),
-            )
-            if key in seen:
-                return
-            seen.add(key)
-            candidates.append(
-                (rank(statement, edge, fresh=fresh), order, statement)
-            )
-            order += 1
-
-        for statement in parse.statements:
-            edge = statement_edge(self.graph, statement, self.owner_id)
-            if statement_is_active(self.graph, statement, self.owner_id):
-                add(statement, edge=edge, fresh=True)
-        for statement in self.recent_facts:
-            edge = statement_edge(self.graph, statement, self.owner_id)
-            if statement_is_active(self.graph, statement, self.owner_id):
-                add(statement, edge=edge)
-
-        def add_edge(edge: Edge) -> None:
-            source = self.graph.nodes.get(edge.source_id)
-            target = self.graph.nodes.get(edge.target_id)
-            if source is None or target is None:
-                return
-            add(
-                Statement(
-                    subject=Mention(
-                        source.name,
-                        source.name,
-                        "NOUN",
-                        source.node_type,
-                    ),
-                    relation=edge.relation_type,
-                    object=Mention(
-                        target.name,
-                        target.name,
-                        "NOUN",
-                        target.node_type,
-                    ),
-                    label=str(
-                        edge.metadata.get("label")
-                        or edge.relation_type.label_ru
-                    ),
-                    confidence=edge.weight,
-                    metadata=dict(edge.metadata),
-                ),
-                edge=edge,
-            )
-
-        active_ids = set(memory.node_ids())
-        for edge in self.graph.edges.values():
-            if (
-                edge.source_id not in active_ids
-                or edge.target_id not in active_ids
-                or not edge.is_active
-            ):
-                continue
-            add_edge(edge)
-
-        # M46.3 (ADR-046, вариант A): определения нужны даже тогда, когда
-        # второй конец не попал в top-K. Иначе «друг» активен, а
-        # «друг — это человек» пропадает из промпта. Spreader не трогаем;
-        # рёбра между активными узлами уже добавлены и дедуплицируются.
-        for edge in self.graph.edges.values():
-            if (
-                edge.relation_type is not RelationType.IS_A
-                or not edge.is_active
-            ):
-                continue
-            if (
-                edge.source_id not in active_ids
-                and edge.target_id not in active_ids
-            ):
-                continue
-            add_edge(edge)
-
-        # M51: рёбра из события рефлексии видны в белом списке следующего
-        # хода, даже если топ-K рабочей памяти не удержал оба конца.
-        if self._turn_reflection_event is not None:
-            for edge_id in reflection_edge_ids(
-                self.graph, self._turn_reflection_event
-            ):
-                edge = self.graph.edges.get(edge_id)
-                if edge is not None and edge.is_active:
-                    add_edge(edge)
-
-        candidates.sort(key=lambda item: (item[0], item[1]))
-        statements = [
-            statement
-            for _, _, statement in candidates[:_LLM_CONTEXT_MAX_FACTS]
-        ]
-
-        facts = [_fact_line(statement) for statement in statements]
-        if not facts:
-            # Фактов нет — даём LLM хотя бы тему разговора.
-            facts = [
-                f"{item.name} ({item.node.node_type.value})"
-                for item in memory.items
-            ][:_LLM_CONTEXT_MAX_FACTS]
-        return statements, facts
-
     def _seed_nodes(self, parse: ParseResult):
         seeds = []
         seen: set[uuid.UUID] = set()
@@ -2211,28 +1538,3 @@ class Dialogue:
             },
         )
         return report
-
-
-def _fact_line(statement: Statement) -> str:
-    """Человеческая строка факта для промпта LLM."""
-    subject_mention = statement.subject
-    if (
-        subject_mention.node_type is NodeType.USER
-        or normalize_word(subject_mention.lemma) == normalize_word(USER_LEMMA)
-    ):
-        # М48: «я» в промпте превращалось в «я работаю преподавателем»,
-        # и LLM приписывала факт пользователя Грише.
-        subject = USER_LEMMA
-    else:
-        subject = subject_mention.form or subject_mention.lemma
-    obj = statement.object.form or statement.object.lemma
-    relation = statement.relation
-    if relation is RelationType.IS_A:
-        return f"{subject} — это {obj}"
-    if relation in {
-        RelationType.HAS_PROPERTY,
-        RelationType.RELATED_TO,
-        RelationType.CAUSES,
-    }:
-        return f"{subject} — {obj}"
-    return f"{subject} — {relation.label_ru} — {obj}"

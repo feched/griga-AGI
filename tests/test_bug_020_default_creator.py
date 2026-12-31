@@ -29,7 +29,7 @@ def make_dialogue(graph: KnowledgeGraph | None = None) -> Dialogue:
         graph if graph is not None else KnowledgeGraph(MemoryStorage()),
         Config(),
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
 

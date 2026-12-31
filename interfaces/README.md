@@ -15,20 +15,15 @@
 
 # сразу с языком профиля (ru | en | zh)
 .\.venv\Scripts\python.exe -m griga.interfaces.agent --user Ann --language en
-
-# с локальной LLM (Ollama) и Верификатором
-.\.venv\Scripts\python.exe -m griga.interfaces.agent --llm-stylist=on
 ```
 
 Каждый запуск пишет трассировку хода в `logs/session_<дата>_<время>.txt`
 (корень репозитория, каталог в `.gitignore`): разбор реплики, интент,
-промпт для LLM, сырой ответ и решение Верификатора. Путь печатается при
-старте. `--llm-stylist` без значения включает LLM; `off` — выключает.
+план ответа realizer'а и решение Верификатора. Путь печатается при
+старте.
 
-Или двойной клик по ярлыку **Griga Chat (LLM)** на рабочем столе
-(создаётся `create-shortcuts.ps1`): ярлык запускает ту же оболочку с
-`--llm-stylist=on` по умолчанию. Передать `--llm-stylist=off` вручную
-можно, если LLM не нужна.
+Или двойной клик по ярлыку **Griga Chat** на рабочем столе
+(создаётся `create-shortcuts.ps1`): ярлык запускает ту же оболочку.
 
 Команды:
 
@@ -65,11 +60,10 @@
 
 ## Файлы
 
-- `start-cli.ps1` — запуск оболочки (проверяет `.venv` и `.env`,
-  включает LLM-стилист по умолчанию).
+- `start-cli.ps1` — запуск оболочки (проверяет `.venv` и `.env`).
 - `start-cli.cmd` — двойной клик для Windows.
 - `start-graph.ps1` — запуск живого визуализатора рядом с чатом
   (сразу с админ-панелью).
 - `start-graph.cmd` — двойной клик для Windows.
-- `create-shortcuts.ps1` — ярлыки «Griga Chat (LLM)»,
+- `create-shortcuts.ps1` — ярлыки «Griga Chat»,
   «Griga Graph (admin)» и «Griga Docs» на рабочем столе.

@@ -3,9 +3,6 @@
 import pytest
 
 from griga.config import Config
-from griga.dialogue import Dialogue
-from griga.graph.graph import KnowledgeGraph
-from griga.perception.materialize import apply_parse
 from griga.perception.parser import PerceptionParser
 from griga.speech.preprocessor import (
     strip_discourse_markers,
@@ -13,18 +10,6 @@ from griga.speech.preprocessor import (
     strip_fillers,
 )
 from griga.speech.verifier import Verifier
-from griga.storage.memory import MemoryStorage
-
-
-class FakeStylist:
-    """Один заранее записанный ответ LLM."""
-
-    def __init__(self, output: str) -> None:
-        self.output = output
-        self.last_model_name = "replay"
-
-    def generate(self, **kwargs):
-        return self.output
 
 
 def test_discourse_markers_do_not_touch_empathy():
@@ -87,20 +72,11 @@ def test_verifier_ignores_empathy_without_blocking():
     assert result.violations == ()
 
 
-def test_dialogue_keeps_empathy_in_final_text():
-    """Эмпатия — не филлер: финальный текст LLM уходит пользователю как есть."""
-    dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
-        Config(),
-        learning=False,
-        use_llm_stylist=True,
-        stylist=FakeStylist("Рад, что ты спрашиваешь! Вулкан — это гора."),
-    )
-    apply_parse(dialogue.parser.parse("Вулкан — это гора."), dialogue.graph)
-
+def test_verifier_keeps_empathy_and_allowed_fact():
+    parser = PerceptionParser(Config())
+    allowed = parser.parse("Вулкан — это гора.").statements
+    verifier = Verifier(parser)
     raw = "Рад, что ты спрашиваешь! Вулкан — это гора."
-    result = dialogue.turn("Вулкан — это гора?")
-
-    assert dialogue.last_llm_verification is not None
-    assert dialogue.last_llm_verification.allowed
-    assert result.response == raw
+    result = verifier.verify(raw, allowed_facts=allowed)
+    assert result.allowed
+    assert result.text == raw

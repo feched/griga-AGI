@@ -5,9 +5,9 @@
 Проверяем, что после правок P0 (BUG-012/014/015/020/013):
 - «Создатель» не подставляется в приветствие без подтверждённого ребра;
 - weak-рёбра (`related_to` без онтологической связи) помечены weak=True
-  и исключены из фактов для LLM;
-- «магазин» не попадает в контекст LLM и не всплывает в ответе хода 4;
-- ход 3 (`narrative_start`) не зовёт LLM и укладывается в < 20 s.
+  и исключены из фактов для плана ответа;
+- «магазин» не попадает в контекст ответа и не всплывает в ответе хода 4;
+- ход 3 (`narrative_start`) не ждёт внешних вызовов и укладывается в < 20 s.
 """
 
 from __future__ import annotations
@@ -58,7 +58,6 @@ def make_dialogue(parser: PerceptionParser) -> Dialogue:
         config,
         parser=parser,
         learning=False,
-        use_llm_stylist=False,
         language="ru",
     )
 
@@ -117,14 +116,14 @@ def test_turn2_retracts_existing_creator_edge(parser):
     assert edge.status == STATUS_RETRACTED
 
 
-def test_turn3_weak_related_to_and_no_llm_timing(parser):
+def test_turn3_weak_related_to_and_fast_turn(parser):
     dialogue, results, timings = run_session(parser)
     narrative = results[2]
 
     assert narrative.intent == "начать_рассказ"
     assert narrative.construction_id == "narrative_start"
     assert narrative.response == "Расскажи, я слушаю."
-    # BUG-012: symbolic-first, ход не ждёт LLM.
+    # BUG-012: symbolic-first, ход не ждёт внешних вызовов.
     assert timings[2] < 20.0
 
     # BUG-014: нераспознанные связи помечены weak=True.
@@ -144,7 +143,7 @@ def test_turn3_weak_related_to_and_no_llm_timing(parser):
     )
 
 
-def test_shop_not_used_as_seed_or_llm_fact(parser):
+def test_shop_not_used_as_seed_or_plan_fact(parser):
     dialogue, results, _ = run_session(parser)
 
     shop_edge = edge_to(dialogue.graph, "магазин")
@@ -158,7 +157,7 @@ def test_shop_not_used_as_seed_or_llm_fact(parser):
     assert "магазин продуктов" not in turn_4.response.casefold()
 
 
-def test_llm_context_has_no_shop_fact(parser):
+def test_plan_context_has_no_shop_fact(parser):
     dialogue, results, _ = run_session(parser)
     turn_4 = results[3]
 

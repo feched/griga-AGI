@@ -47,6 +47,21 @@ class GenerationConfig:
 
 
 @dataclass(frozen=True)
+class GeneratorConfig:
+    """Блок 0.5: backend генератора ответа (после P4 — только realizer)."""
+
+    backend: str = "realizer"
+
+
+@dataclass(frozen=True)
+class EpistemicConfig:
+    """Блок 0.5: пороги know/suppose для плана ответа realizer'а."""
+
+    know_threshold: float = 0.7
+    suppose_threshold: float = 0.3
+
+
+@dataclass(frozen=True)
 class StorageConfig:
     backend: str = "postgres"
     database_url_env: str = "GRIGA_DATABASE_URL"
@@ -64,24 +79,6 @@ class PerceptionConfig:
 
     use_syntax: bool = True
     udpipe_model: str = "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
-
-
-@dataclass(frozen=True)
-class LLMConfig:
-    """M30: локальный LLM-стилист через Ollama.
-
-    M42: две модели. ``model`` — живой собеседник (Saiga): лучше держит
-    факты и эмпатию. ``reasoning_model`` — быстрый ответ на «почему»
-    (Qwen). ``router`` выключает разделение и оставляет одну модель.
-    """
-
-    use_llm_stylist: bool = False
-    model: str = "ilyagusev/saiga_llama3:latest"
-    reasoning_model: str = "qwen2.5:7b"
-    router: bool = True
-    url: str = "http://localhost:11434"
-    # BUG-012: 20 s хватает локальной модели; 60 s вешало ход на таймауте.
-    timeout: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -146,18 +143,56 @@ class SessionConfig:
 
 
 @dataclass(frozen=True)
+class VisualizationConfig:
+    """Блок 0.4: предел узлов в снимке D3-визуализатора."""
+
+    max_nodes: int = 500
+
+
+@dataclass(frozen=True)
+class LoggingConfig:
+    """Блок 0.4: структурированный JSONL-лог (без сырых текстов по умолчанию)."""
+
+    include_text: bool = False
+    max_event_chars: int = 8192
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
     generation: GenerationConfig = GenerationConfig()
+    generator: GeneratorConfig = GeneratorConfig()
+    epistemic: EpistemicConfig = EpistemicConfig()
     storage: StorageConfig = StorageConfig()
     memory: MemoryConfig = MemoryConfig()
     perception: PerceptionConfig = PerceptionConfig()
     safety: SafetyConfig = SafetyConfig()
-    llm: LLMConfig = LLMConfig()
     trust: TrustPolicy = TrustPolicy()
     promotion: PromotionConfig = PromotionConfig()
     sessions: SessionConfig = SessionConfig()
+    visualization: VisualizationConfig = VisualizationConfig()
+    logging: LoggingConfig = LoggingConfig()
+
+
+_KNOWN_SECTIONS = frozenset(
+    {
+        "activation",
+        "learning",
+        "generation",
+        "generator",
+        "epistemic",
+        "storage",
+        "memory",
+        "perception",
+        "safety",
+        "trust",
+        "promotion",
+        "sessions",
+        "visualization",
+        "logging",
+    }
+)
 
 
 def _section(data: dict, name: str) -> dict:
@@ -186,18 +221,26 @@ def load_config(path: str | Path | None = None) -> Config:
     config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
     with config_path.open("rb") as fh:
         data = tomllib.load(fh)
+    unknown_sections = sorted(set(data) - _KNOWN_SECTIONS)
+    if unknown_sections:
+        raise ValueError(
+            f"config: unknown section [{unknown_sections[0]}]"
+        )
 
     activation = _section(data, "activation")
     learning = _section(data, "learning")
     generation = _section(data, "generation")
+    generator_section = _section(data, "generator")
+    epistemic = _section(data, "epistemic")
     storage = _section(data, "storage")
     memory = _section(data, "memory")
     perception = _section(data, "perception")
     safety = _section(data, "safety")
-    llm = _section(data, "llm")
     trust = _section(data, "trust")
     promotion = _section(data, "promotion")
     sessions = _section(data, "sessions")
+    visualization = _section(data, "visualization")
+    logging_section = _section(data, "logging")
 
     raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
     if not isinstance(raw_sources, (list, tuple)) or not all(
@@ -233,6 +276,15 @@ def load_config(path: str | Path | None = None) -> Config:
         generation=GenerationConfig(
             max_attempts=_integer(generation, "max_attempts", 3),
         ),
+        generator=GeneratorConfig(
+            backend=str(generator_section.get("backend", "realizer"))
+            .strip()
+            .lower(),
+        ),
+        epistemic=EpistemicConfig(
+            know_threshold=_number(epistemic, "know_threshold", 0.7),
+            suppose_threshold=_number(epistemic, "suppose_threshold", 0.3),
+        ),
         storage=StorageConfig(
             backend=str(storage.get("backend", "postgres")),
             database_url_env=str(storage.get("database_url_env", "GRIGA_DATABASE_URL")),
@@ -263,16 +315,6 @@ def load_config(path: str | Path | None = None) -> Config:
             max_forbidden_attempts=_integer(
                 safety, "max_forbidden_attempts", 3
             ),
-        ),
-        llm=LLMConfig(
-            use_llm_stylist=bool(llm.get("use_llm_stylist", False)),
-            model=str(
-                llm.get("model", "ilyagusev/saiga_llama3:latest")
-            ),
-            reasoning_model=str(llm.get("reasoning_model", "qwen2.5:7b")),
-            router=bool(llm.get("router", True)),
-            url=str(llm.get("url", "http://localhost:11434")),
-            timeout=_number(llm, "timeout", 20.0),
         ),
         trust=TrustPolicy(
             trust_threshold=_number(trust, "trust_threshold", 0.7),
@@ -311,6 +353,15 @@ def load_config(path: str | Path | None = None) -> Config:
                 sessions, "global_disk_limit_mb", 4096.0
             ),
         ),
+        visualization=VisualizationConfig(
+            max_nodes=_integer(visualization, "max_nodes", 500),
+        ),
+        logging=LoggingConfig(
+            include_text=bool(logging_section.get("include_text", False)),
+            max_event_chars=_integer(
+                logging_section, "max_event_chars", 8192
+            ),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -337,6 +388,21 @@ def _validate(cfg: Config) -> None:
         raise ValueError("learning min_weight must be < max_weight")
     if cfg.generation.max_attempts < 1:
         raise ValueError("generation.max_attempts must be >= 1")
+    if cfg.generator.backend != "realizer":
+        raise ValueError(
+            "generator.backend must be 'realizer' "
+            f"(got {cfg.generator.backend!r}; old backend is no longer supported)"
+        )
+    if not (
+        0.0
+        <= cfg.epistemic.suppose_threshold
+        <= cfg.epistemic.know_threshold
+        <= 1.0
+    ):
+        raise ValueError(
+            "epistemic thresholds must satisfy "
+            "0 <= suppose_threshold <= know_threshold <= 1"
+        )
     if cfg.memory.top_k < 1:
         raise ValueError("memory.top_k must be >= 1")
     if cfg.storage.backend != "postgres":
@@ -349,16 +415,6 @@ def _validate(cfg: Config) -> None:
         raise ValueError("safety.max_conflicts_per_turn must be >= 0")
     if cfg.safety.max_forbidden_attempts < 1:
         raise ValueError("safety.max_forbidden_attempts must be >= 1")
-    if cfg.llm.timeout <= 0.0:
-        raise ValueError("llm.timeout must be > 0")
-    if not cfg.llm.model.strip():
-        raise ValueError("llm.model must be non-empty")
-    if cfg.llm.router and not cfg.llm.reasoning_model.strip():
-        raise ValueError(
-            "llm.reasoning_model must be non-empty when llm.router is on"
-        )
-    if not cfg.llm.url.strip():
-        raise ValueError("llm.url must be non-empty")
     if cfg.sessions.idle_threshold_seconds <= 0.0:
         raise ValueError("sessions.idle_threshold_seconds must be > 0")
     if cfg.sessions.idle_check_interval_seconds <= 0.0:
@@ -381,3 +437,7 @@ def _validate(cfg: Config) -> None:
         raise ValueError(
             "sessions.global_disk_limit_mb must be >= default_disk_limit_mb"
         )
+    if cfg.visualization.max_nodes < 1:
+        raise ValueError("visualization.max_nodes must be >= 1")
+    if cfg.logging.max_event_chars < 256:
+        raise ValueError("logging.max_event_chars must be >= 256")

@@ -39,7 +39,6 @@ def make_dialogue(
         graph if graph is not None else KnowledgeGraph(MemoryStorage()),
         config,
         learning=False,
-        use_llm_stylist=False,
     )
 
 
@@ -151,7 +150,7 @@ def test_restore_skips_restore_snapshots():
     ]
 
 
-def test_restore_uses_snapshot_final_response_and_skips_stylist():
+def test_restore_uses_snapshot_final_response_without_realize():
     graph = KnowledgeGraph(MemoryStorage())
     dialogue = make_dialogue(graph=graph)
     node = graph.add_node(Node("A"))
@@ -170,9 +169,9 @@ def test_restore_uses_snapshot_final_response_and_skips_stylist():
     )
 
     def boom(*args, **kwargs):
-        raise AssertionError("restore must not call stylist")
+        raise AssertionError("restore must not call realizer")
 
-    dialogue._stylize = boom
+    dialogue.realizer.realize = boom
     restored = dialogue.turn("Все те же")
 
     assert restored.intent == "restore_context"

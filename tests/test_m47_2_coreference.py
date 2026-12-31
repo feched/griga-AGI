@@ -108,7 +108,7 @@ def test_verifier_maps_related_to_work_to_works_as(parser):
 
 def test_verifier_allowed_related_to_work_in_maps_to_works_in(parser):
     # «я работаю в колледже» парсер пишет как related_to/работать_в;
-    # белый список должен канонизироваться так же, как ответ LLM.
+    # белый список должен канонизироваться так же, как ответ realizer'а.
     allowed = allowed_from(parser, "я работаю в колледже")
     graph = KnowledgeGraph(MemoryStorage())
     verifier = Verifier(parser=parser, graph=graph, language="ru")
