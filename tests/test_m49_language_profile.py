@@ -67,27 +67,13 @@ class FakeUserStorage:
         return list(self.edges.values())
 
 
-class FakeStylist:
-    def __init__(self, outputs=()):
-        self.outputs = list(outputs)
-        self.calls = []
-
-    def generate(self, **kwargs):
-        self.calls.append(kwargs)
-        if not self.outputs:
-            return None
-        return self.outputs.pop(0)
-
-
-def make_dialogue(*, language="ru", stylist=None):
+def make_dialogue(*, language="ru"):
     config = Config(memory=MemoryConfig(top_k=5))
     return Dialogue(
         KnowledgeGraph(MemoryStorage()),
         config,
         parser=PerceptionParser(config),
         learning=False,
-        use_llm_stylist=stylist is not None,
-        stylist=stylist,
         language=language,
     )
 
@@ -207,9 +193,7 @@ def test_as_user_coerces_broken_profile_language():
 
 
 def test_dialogue_normalizes_language_and_updates_verifier_on_switch():
-    dialogue = make_dialogue(
-        language="en-US", stylist=FakeStylist(["Hello!"])
-    )
+    dialogue = make_dialogue(language="en-US")
 
     assert dialogue.language == "en"
     assert dialogue.verifier is not None
@@ -276,82 +260,12 @@ def test_agent_language_option_and_status(capsys):
     assert any(name == "/language [код]" for name, _ in HELP_LINES)
 
 
-# --- арбитр в не-русской сессии -----------------------------------------
+# --- realizer в не-русской сессии ---------------------------------------
 
 
-def test_arbiter_prefers_allowed_llm_when_symbolic_in_wrong_language():
-    dialogue = make_dialogue(language="en", stylist=FakeStylist(["Hello!"]))
-    trace: list[tuple[str, dict]] = []
-    dialogue._trace = lambda step, payload: trace.append((step, payload))
-    allowed = [fact("grass", RelationType.IS_A, "plant")]
-
-    chosen = dialogue._choose_response(
-        "Я не знаю, что такое трава.",
-        "I don't know what grass is, sorry.",
-        VerificationResult(allowed=True),
-        GeneratedResponse(
-            text="Я не знаю, что такое трава.",
-            intent=Intent.ADMIT_IGNORANCE,
-            construction_id="test",
-        ),
-        SimpleNamespace(),
-        allowed=allowed,
-    )
-
-    assert chosen == "I don't know what grass is, sorry."
-    assert detect_language(chosen) == "en"
-    assert trace == [
-        (
-            "ARBITER",
-            {
-                "winner": "llm",
-                "coverage_symbolic": 0,
-                "coverage_llm": 0,
-                "reason": "language",
-            },
-        )
-    ]
-
-
-def test_arbiter_language_guard_beats_symbolic_first_intent():
-    dialogue = make_dialogue(language="en", stylist=FakeStylist(["Hello!"]))
-    trace: list[tuple[str, dict]] = []
-    dialogue._trace = lambda step, payload: trace.append((step, payload))
-
-    chosen = dialogue._choose_response(
-        "Ты — Саша.",
-        "You are Sasha.",
-        VerificationResult(allowed=True),
-        GeneratedResponse(
-            text="Ты — Саша.",
-            intent=Intent.ANSWER_IDENTITY,
-            construction_id="test",
-        ),
-        SimpleNamespace(),
-        allowed=[],
-    )
-
-    assert chosen == "You are Sasha."
-    assert trace[0][1]["reason"] == "language"
-
-
-def test_arbiter_does_not_apply_language_guard_to_russian_session():
-    dialogue = make_dialogue(language="ru", stylist=FakeStylist(["Привет!"]))
-    trace: list[tuple[str, dict]] = []
-    dialogue._trace = lambda step, payload: trace.append((step, payload))
-
-    chosen = dialogue._choose_response(
-        "Трава — это растение.",
-        "Grass is a plant.",
-        VerificationResult(allowed=True),
-        GeneratedResponse(
-            text="Трава — это растение.",
-            intent=Intent.ANSWER_DIRECTLY,
-            construction_id="test",
-        ),
-        SimpleNamespace(),
-        allowed=[fact("трава", RelationType.IS_A, "растение")],
-    )
-
-    assert chosen == "Трава — это растение."
-    assert trace[0][1]["winner"] == "symbolic"
+def test_dialogue_realizer_plan_keeps_session_language_verifier():
+    dialogue = make_dialogue(language="en")
+    turn = dialogue.turn("привет")
+    assert turn.plan is not None
+    assert turn.plan.backend == "realizer"
+    assert dialogue.verifier.language != ""

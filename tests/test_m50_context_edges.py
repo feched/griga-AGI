@@ -219,7 +219,7 @@ def test_dialogue_seeding_ege_activates_includes_not_excludes():
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
     turn = dialogue.turn("ЕГЭ?")
@@ -235,7 +235,7 @@ def test_dialogue_acknowledges_context_relations():
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
     included = dialogue.turn("ЕГЭ включает профильную математику")

@@ -57,17 +57,6 @@ def add_target(
     )
 
 
-class FakeStylist:
-    def __init__(self, outputs):
-        self.outputs = list(outputs)
-        self.last_model_name = "fake"
-
-    def generate(self, **kwargs):
-        if not self.outputs:
-            return None
-        return self.outputs.pop(0)
-
-
 def active_graph_facts(graph: KnowledgeGraph) -> list[Statement]:
     facts: list[Statement] = []
     for edge in graph.edges.values():
@@ -293,25 +282,19 @@ def test_dialogue_name_identity_after_unrelated_work_in_fact(dialogue):
     assert turn.response == "Ты — Саша."
 
 
-def test_symbolic_fallback_who_does_not_invent_profession_from_works_in():
+def test_realizer_who_does_not_invent_profession_from_works_in():
     graph = KnowledgeGraph(MemoryStorage())
-    stylist = FakeStylist(["Ты работаешь преподавателем."])
     dialogue = Dialogue(
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=True,
-        stylist=stylist,
     )
-    dialogue.use_llm_stylist = False
     dialogue.turn("я работаю в колледже")
-    dialogue.use_llm_stylist = True
 
     turn = dialogue.turn("кто я?")
 
-    verification = dialogue.last_llm_verification
-    assert verification is not None and verification.allowed is False
     assert "преподаватель" not in turn.response.lower()
+    assert turn.plan is not None
     sanity = Verifier(
         parser=dialogue.parser, graph=graph, language="ru"
     ).verify(
@@ -322,26 +305,20 @@ def test_symbolic_fallback_who_does_not_invent_profession_from_works_in():
     assert sanity.allowed, sanity.violations
 
 
-def test_symbolic_fallback_occupation_passes_verifier_sanity():
+def test_realizer_occupation_passes_verifier_sanity():
     graph = KnowledgeGraph(MemoryStorage())
-    stylist = FakeStylist(["Ты работаешь в Москве."])
     dialogue = Dialogue(
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=True,
-        stylist=stylist,
     )
-    dialogue.use_llm_stylist = False
     dialogue.turn("я работаю в колледже")
-    dialogue.use_llm_stylist = True
 
     turn = dialogue.turn("где я работаю?")
 
-    verification = dialogue.last_llm_verification
-    assert verification is not None and verification.allowed is False
     assert "колледж" in turn.response.lower()
     assert "москв" not in turn.response.lower()
+    assert turn.plan is not None
     sanity = Verifier(
         parser=dialogue.parser, graph=graph, language="ru"
     ).verify(

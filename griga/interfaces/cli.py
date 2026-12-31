@@ -13,22 +13,12 @@ from griga.session.models import Channel, SessionBudget, SessionMeta
 from griga.session.time_provider import TimeProvider
 
 
-def _switch(value: str) -> bool:
-    """Разбирает значение флага: `--llm-stylist=on/off`."""
-    normalized = value.strip().casefold()
-    if normalized in {"on", "1", "true", "yes", "да", "вкл"}:
-        return True
-    if normalized in {"off", "0", "false", "no", "нет", "выкл"}:
-        return False
-    raise argparse.ArgumentTypeError("ожидалось on или off")
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="griga",
         description=(
             f"Griga AGI v{__version__} — граф знаний, "
-            "символическое ядро и LLM-стилист."
+            "символическое ядро и realizer."
         ),
     )
     parser.add_argument("--version", action="store_true", help="показать версию")
@@ -82,18 +72,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=20,
         help="сколько событий истории показать (по умолчанию 20)",
-    )
-    parser.add_argument(
-        "--llm-stylist",
-        nargs="?",
-        const=True,
-        default=None,
-        type=_switch,
-        metavar="on|off",
-        help=(
-            "оформлять ответ через Ollama и проверять его Верификатором "
-            "(по умолчанию выключено)"
-        ),
     )
     parser.add_argument(
         "--language",
@@ -419,7 +397,6 @@ def _run_chat(
     cfg,
     once_text: str | None = None,
     user_name: str | None = None,
-    use_llm_stylist: bool | None = None,
     language: str | None = None,
     *,
     resume: bool = False,
@@ -543,7 +520,6 @@ def _run_chat(
                 session_id=meta.session_id,
                 session_meta=meta,
                 registry=registry,
-                use_llm_stylist=use_llm_stylist,
                 trace_logger=logger,
                 language=user.language,
                 resume_episode=resume_episode,
@@ -773,7 +749,7 @@ def _run_ingest(cfg, file_path: str | None, storage=None) -> int:
         print(f"Не удалось прочитать {path}: {exc}")
         return 1
 
-    # Только UDPipe + pymorphy2: LLM и Ollama здесь не вызываются.
+    # Только UDPipe + pymorphy2: внешние сервисы не вызываются.
     parser = DeepParser(cfg)
     result = parser.parse_deep(text, source="ingest")
     facts = result.facts()
@@ -1118,7 +1094,6 @@ def main(argv: list[str] | None = None) -> int:
             cfg,
             args.text,
             args.user,
-            use_llm_stylist=args.llm_stylist,
             language=args.language,
             resume=args.resume,
             session_id=args.session,

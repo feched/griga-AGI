@@ -1,4 +1,4 @@
-"""M30.2: трассировка ходов диалога в logs/."""
+"""M30.2: трассировка ходов диалога в logs/ (realizer)."""
 
 import pytest
 
@@ -10,6 +10,7 @@ from griga.graph.node import Node
 from griga.graph.relations import RelationType
 from griga.logger import DEFAULT_LOG_DIR, PROJECT_ROOT, TraceLogger
 from griga.perception.parser import PerceptionParser
+from griga.speech.plan import ResponsePlan
 
 
 class MemoryStorage:
@@ -32,20 +33,12 @@ class MemoryStorage:
         return edge.id
 
 
-class FakeStylist:
-    def __init__(self, text):
-        self.text = text
-
-    def generate(self, user_text, facts, intent, unknown_words=None):
-        return self.text
-
-
 @pytest.fixture(scope="module")
 def parser() -> PerceptionParser:
     return PerceptionParser(Config())
 
 
-def make_dialogue(parser, tmp_path, *, stylist=None):
+def make_dialogue(parser, tmp_path):
     graph = KnowledgeGraph(MemoryStorage())
     grass = graph.add_node(Node("трава"))
     plant = graph.add_node(Node("растение"))
@@ -63,8 +56,6 @@ def make_dialogue(parser, tmp_path, *, stylist=None):
         Config(),
         parser=parser,
         learning=False,
-        use_llm_stylist=stylist is not None,
-        stylist=stylist,
         trace_logger=trace,
     )
     return dialogue, trace
@@ -108,9 +99,7 @@ def test_trace_logger_does_not_overwrite_same_second(tmp_path):
 
 
 def test_dialogue_traces_all_steps(tmp_path, parser):
-    dialogue, trace = make_dialogue(
-        parser, tmp_path, stylist=FakeStylist("Привет!")
-    )
+    dialogue, trace = make_dialogue(parser, tmp_path)
 
     dialogue.turn("Привет")
 
@@ -123,13 +112,11 @@ def test_dialogue_traces_all_steps(tmp_path, parser):
         "ACTIVATION",
         "INTENT",
         "SYMBOLIC_RESPONSE",
-        "LLM_PROMPT",
-        "LLM_RAW_OUTPUT",
         "VERIFIER_RESULT",
+        "RESPONSE_PLAN",
         "FINAL_RESPONSE",
     ):
         assert f"[{step}]" in text
-    assert "Привет!" in text
 
 
 def test_dialogue_trace_contains_parser_statement(tmp_path, parser):
@@ -144,8 +131,14 @@ def test_dialogue_trace_contains_parser_statement(tmp_path, parser):
 
 
 def test_dialogue_trace_records_verifier_rejection(tmp_path, parser):
-    dialogue, trace = make_dialogue(
-        parser, tmp_path, stylist=FakeStylist("Трава — это камень.")
+    dialogue, trace = make_dialogue(parser, tmp_path)
+    dialogue.realizer.realize = lambda *args, **kwargs: ResponsePlan(
+        intent="поздороваться",
+        construction_id="greet_hello",
+        backend="realizer",
+        text="Hello world.",
+        claims=(),
+        fallback=None,
     )
 
     turn = dialogue.turn("Что такое трава?")
@@ -153,9 +146,9 @@ def test_dialogue_trace_records_verifier_rejection(tmp_path, parser):
     text = trace.filepath.read_text(encoding="utf-8")
     assert "[VERIFIER_RESULT]" in text
     assert '"allowed": false' in text
-    assert '"reason": "hallucination"' in text
-    assert "[LLM_REJECTED]" in text
-    assert "камень" not in turn.response
+    assert '"reason": "language"' in text
+    assert "[REALIZER_FALLBACK]" in text
+    assert "Hello world." not in turn.response
 
 
 def test_dialogue_without_trace_creates_no_logger(tmp_path, parser):

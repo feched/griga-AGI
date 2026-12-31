@@ -30,7 +30,7 @@ def make_dialogue(
         owner_id=owner_id,
         session_id=session_id,
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
 

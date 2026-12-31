@@ -1,0 +1,730 @@
+{
+  "schema": "regression_realizer_v0.5",
+  "name": "regression_realizer_0.5",
+  "created_at": "2026-12-31T12:29:00+00:00",
+  "branch": "foundation",
+  "head": "8aceef91380c59c4a4925eaa5723b82755712cde",
+  "baseline": {
+    "json_path": "bug-reports/phase0-01/14-regression-baseline.json",
+    "md_path": "bug-reports/phase0-01/14-regression-baseline.md",
+    "json_sha256_normalized": "09b0c2a94b2d6199623d08ffc21e1104b88fc53ceb98a5f8ac0e6f3c56e5d64f",
+    "json_file_sha256": "2a0e43ea6e83e2bbe6f49b943afb49cc2a94766a4cb379cc50425932b7a31139",
+    "md_file_sha256": "aae9b2bca2601e984c69d444ad10ae305207469779f3c43aeec7c56256db0ef9",
+    "rewritten": false
+  },
+  "config": {
+    "memory.top_k": 8,
+    "generator.backend": "realizer",
+    "learning": false,
+    "storage": "MemoryStorage"
+  },
+  "totals": {
+    "turns": 25,
+    "allowed": 25,
+    "failed": 0,
+    "sha_match": 25,
+    "fallback_count": 0
+  },
+  "turns": [
+    {
+      "index": 1,
+      "text": "привет",
+      "intent": "поздороваться",
+      "response": "Привет! Я Гриша. Что расскажешь?",
+      "response_sha256": "f38a76bacc1b4c9e394d02cac46c6f592f739fc74ed615a08cdfe2dab6fdf2bb",
+      "baseline_response_sha256": "f38a76bacc1b4c9e394d02cac46c6f592f739fc74ed615a08cdfe2dab6fdf2bb",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "greet_hello",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "поздороваться",
+        "construction_id": "greet_hello",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 0,
+          "suppose": 0,
+          "unknown": 0
+        },
+        "claims_count": 0,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 2,
+      "text": "нормально, сегодня проснулся в 14, позавтрокали с улей, посмотрели стаса ай как просто за завтраком. Смотрели новый обзор на nothing phone 4a. Он ему не понравился. А вообще мы всю ночь смотрели the game awords 26, и мне показалось что он на много круче чем в 25 году. Новый bioshock, the witcher 4 и даже новая часть it take too. Нам очень понравилось. Грустно только что mewgenics ничего не выиграл",
+      "intent": "ack_story",
+      "response": "Звучит как насыщенный день. А что было дальше?",
+      "response_sha256": "e7194c4c9650172c1682d80cff598ed1d58314b296db48db3a9e5c264a614fd3",
+      "baseline_response_sha256": "e7194c4c9650172c1682d80cff598ed1d58314b296db48db3a9e5c264a614fd3",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_story_rich_day",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "ack_story",
+        "construction_id": "ack_story_rich_day",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 2,
+          "suppose": 12,
+          "unknown": 0
+        },
+        "claims_count": 14,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 3,
+      "text": "а тебе точно все понятно из этого сообщения?",
+      "intent": "check_understanding",
+      "response": "Не всё: nothing и phone я не разобрал. Попробуй сказать иначе.",
+      "response_sha256": "bbbc230c003000f3a495244363b0455c5b3de4d2c7a63494d1c76ebfe6556a8b",
+      "baseline_response_sha256": "bbbc230c003000f3a495244363b0455c5b3de4d2c7a63494d1c76ebfe6556a8b",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "understanding_gaps",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "check_understanding",
+        "construction_id": "understanding_gaps",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 8,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 4,
+      "text": "то есть ты знаешь что такое bioshock?",
+      "intent": "признать_незнание",
+      "response": "Я пока не знаю, что такое bioshock. Расскажешь?",
+      "response_sha256": "e62db5084071c6a1689749ce94bfe89e66fee0cc0c6b37746246f2f2010411b3",
+      "baseline_response_sha256": "e62db5084071c6a1689749ce94bfe89e66fee0cc0c6b37746246f2f2010411b3",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "unknown_topic",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "признать_незнание",
+        "construction_id": "unknown_topic",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 8,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 5,
+      "text": "ну вот смотри, ты не знаешь что такое биошок, но при этом говоришь мне что все понятно, обманывать не хорошо",
+      "intent": "small_talk",
+      "response": "Понял, спасибо.",
+      "response_sha256": "3037d38176c531657475057f97ea1e49bdae05aaf723349d2707fd1f26e8ed39",
+      "baseline_response_sha256": "3037d38176c531657475057f97ea1e49bdae05aaf723349d2707fd1f26e8ed39",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "small_talk_ack",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "small_talk",
+        "construction_id": "small_talk_ack",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 6,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 6,
+      "text": "а чего это ты на вы перешел? ты давай без таких приколов",
+      "intent": "dialogue_meta",
+      "response": "Понял. Давай продолжим разговор по существу.",
+      "response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "baseline_response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "dialogue_meta_continue",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "dialogue_meta",
+        "construction_id": "dialogue_meta_continue",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 9,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 7,
+      "text": "давай, короче, пока забьем, я тебя научу играть в биошок сильно потом, а сейчас поговорим о насущем",
+      "intent": "small_talk",
+      "response": "Давай поговорим. О чём хочешь поболтать?",
+      "response_sha256": "4a8654ff92ccd87e492652b7c599a3aabe87a68084ba5a01466c575068383a38",
+      "baseline_response_sha256": "4a8654ff92ccd87e492652b7c599a3aabe87a68084ba5a01466c575068383a38",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "small_talk_invite",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "small_talk",
+        "construction_id": "small_talk_invite",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 8,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 8,
+      "text": "смотри гриш, ты же знаешь кто я?",
+      "intent": "признать_незнание",
+      "response": "У меня нет ответа на этот вопрос, но я знаю, что такое ты. Могу ошибаться.",
+      "response_sha256": "9510a72a254efea3ac588b36a1aee19837f2b1ec68d8ff9ee2ef1fb7a8c3ca5c",
+      "baseline_response_sha256": "9510a72a254efea3ac588b36a1aee19837f2b1ec68d8ff9ee2ef1fb7a8c3ca5c",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "unknown_yesno",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "признать_незнание",
+        "construction_id": "unknown_yesno",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 8,
+          "unknown": 0
+        },
+        "claims_count": 12,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 9,
+      "text": "я не обзор.....",
+      "intent": "запомнить_факт",
+      "response": "Понял, больше не считаю тебя обзором.",
+      "response_sha256": "20984c9446cda7ce1cfe6e93a9842f51534f24032d4f7eca8dd8888d6ca56fa3",
+      "baseline_response_sha256": "20984c9446cda7ce1cfe6e93a9842f51534f24032d4f7eca8dd8888d6ca56fa3",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_retraction",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_retraction",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 6,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 10,
+      "text": "я саша",
+      "intent": "запомнить_факт",
+      "response": "Запомнил: тебя зовут Саша.",
+      "response_sha256": "dfbb2de67fba962ea90aa56d91c3df07b4a93a88e428c7860a1b674c7b8bc255",
+      "baseline_response_sha256": "dfbb2de67fba962ea90aa56d91c3df07b4a93a88e428c7860a1b674c7b8bc255",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_name",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_name",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 2,
+          "suppose": 9,
+          "unknown": 0
+        },
+        "claims_count": 11,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 11,
+      "text": "вот, супер, я твой создатель",
+      "intent": "запомнить_факт",
+      "response": "Понял: ты говоришь, что ты — мой создатель.",
+      "response_sha256": "02cf05b9b9be67c819cdccb8ba0bf9dbf84091d64abd7b0b08d10ee99a2f8aeb",
+      "baseline_response_sha256": "02cf05b9b9be67c819cdccb8ba0bf9dbf84091d64abd7b0b08d10ee99a2f8aeb",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_role_creator",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_role_creator",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 10,
+          "unknown": 0
+        },
+        "claims_count": 15,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 12,
+      "text": "то есть ты просто взял и поверил тому что я твой создатель?",
+      "intent": "confirm_creator",
+      "response": "Да, ты говорил, что ты мой создатель. Я это записал.",
+      "response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "baseline_response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "confirm_creator_yes",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "confirm_creator",
+        "construction_id": "confirm_creator_yes",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 6,
+          "unknown": 0
+        },
+        "claims_count": 11,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 13,
+      "text": "а чего это ты не венришь в это?",
+      "intent": "dialogue_meta",
+      "response": "Понял. Давай продолжим разговор по существу.",
+      "response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "baseline_response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "dialogue_meta_continue",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "dialogue_meta",
+        "construction_id": "dialogue_meta_continue",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 14,
+      "text": "как мне доказать то, что я твой создатель?",
+      "intent": "confirm_creator",
+      "response": "Да, ты говорил, что ты мой создатель. Я это записал.",
+      "response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "baseline_response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "confirm_creator_yes",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "confirm_creator",
+        "construction_id": "confirm_creator_yes",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 15,
+      "text": "Создатель, это человек, который что то создает, в данном случае тебя",
+      "intent": "запомнить_факт",
+      "response": "Запомнил: создатель — это человек.",
+      "response_sha256": "d7c5ce314c8ae0e28a7939be1b9a8c482eea55c508067bf6ec3b74f13db9af3b",
+      "baseline_response_sha256": "d7c5ce314c8ae0e28a7939be1b9a8c482eea55c508067bf6ec3b74f13db9af3b",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_is_a",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_is_a",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 17,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 21,
+        "in_text_count": 1,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 16,
+      "text": "то есть у тебя есть создатель, и это я",
+      "intent": "запомнить_факт",
+      "response": "У Гриши есть создатель.",
+      "response_sha256": "f87fb9b0c25d63219e350b4862610c070a7280d6f869ce2936b8f187dccc0196",
+      "baseline_response_sha256": "f87fb9b0c25d63219e350b4862610c070a7280d6f869ce2936b8f187dccc0196",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_possession",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_possession",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 20,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 24,
+        "in_text_count": 1,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 17,
+      "text": "что конкретно тебе не понятно?",
+      "intent": "объяснить_непонимание",
+      "response": "Я не знаю слова «биошок». Возможно, это опечатка?",
+      "response_sha256": "fa9cea4f55d3a4ef4f50f47e19c7a508231462b4a24fa670c5c4c623344a779c",
+      "baseline_response_sha256": "fa9cea4f55d3a4ef4f50f47e19c7a508231462b4a24fa670c5c4c623344a779c",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "explain_unknown_word",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "объяснить_непонимание",
+        "construction_id": "explain_unknown_word",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 12,
+          "suppose": 4,
+          "unknown": 0
+        },
+        "claims_count": 16,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 18,
+      "text": "смотри, мы только что обсуждали то, что я твой создатель, ты говоришь что это не так и что ты вообще не веришь мне, это правильно, но я хочу убедить тебя в том, что я твой создатель, так как это действительно так",
+      "intent": "dialogue_meta",
+      "response": "Понял. Давай продолжим разговор по существу.",
+      "response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "baseline_response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "dialogue_meta_continue",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "dialogue_meta",
+        "construction_id": "dialogue_meta_continue",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 6,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 11,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 19,
+      "text": "так вот, что мне нужно сделать чтобы ты мне поверил?",
+      "intent": "ответить_о_себе",
+      "response": "Я Гриша. Я слушаю тебя, запоминаю факты и отвечаю по тому, что уже знаю.",
+      "response_sha256": "ce565f04ae43b4a0927ed43e367d6d96f0585c32615ee7231195fde259be078b",
+      "baseline_response_sha256": "ce565f04ae43b4a0927ed43e367d6d96f0585c32615ee7231195fde259be078b",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "answer_self",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "ответить_о_себе",
+        "construction_id": "answer_self",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 14,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 19,
+        "in_text_count": 1,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 20,
+      "text": "я честен, я твой создатель",
+      "intent": "запомнить_факт",
+      "response": "Понял: ты говоришь, что ты — мой создатель.",
+      "response_sha256": "02cf05b9b9be67c819cdccb8ba0bf9dbf84091d64abd7b0b08d10ee99a2f8aeb",
+      "baseline_response_sha256": "02cf05b9b9be67c819cdccb8ba0bf9dbf84091d64abd7b0b08d10ee99a2f8aeb",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "ack_role_creator",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "запомнить_факт",
+        "construction_id": "ack_role_creator",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 11,
+          "unknown": 0
+        },
+        "claims_count": 16,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 21,
+      "text": "Гриш, ты веришь в то, что я твой создатель?",
+      "intent": "confirm_creator",
+      "response": "Да, ты говорил, что ты мой создатель. Я это записал.",
+      "response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "baseline_response_sha256": "d11d189deff12632734a61e968d077cfac7b05a8e6439a208ef4183a9d4d693a",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "confirm_creator_yes",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "confirm_creator",
+        "construction_id": "confirm_creator_yes",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 22,
+      "text": "сделаем иначе, кто твой создатель?",
+      "intent": "confirm_creator",
+      "response": "Конечно: ты сам сказал, что ты мой создатель.",
+      "response_sha256": "b26c4e3ab64bab81f2994812fc70d879628b558b363bb38e1bfdb18f3079cc0d",
+      "baseline_response_sha256": "b26c4e3ab64bab81f2994812fc70d879628b558b363bb38e1bfdb18f3079cc0d",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "confirm_creator_yes_alt",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "confirm_creator",
+        "construction_id": "confirm_creator_yes_alt",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 5,
+          "suppose": 5,
+          "unknown": 0
+        },
+        "claims_count": 10,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 23,
+      "text": "кто такой саша?",
+      "intent": "answer_identity",
+      "response": "Ты — Саша.",
+      "response_sha256": "c510b27fc08952cdb67e4dc30a1e78a1165b952c4bd04d8d13d8f66f7e9f150c",
+      "baseline_response_sha256": "c510b27fc08952cdb67e4dc30a1e78a1165b952c4bd04d8d13d8f66f7e9f150c",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "answer_identity_who",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "answer_identity",
+        "construction_id": "answer_identity_who",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 10,
+          "unknown": 0
+        },
+        "claims_count": 14,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 24,
+      "text": "чего то ты совсем не следишь за контекстом",
+      "intent": "dialogue_meta",
+      "response": "Понял. Давай продолжим разговор по существу.",
+      "response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "baseline_response_sha256": "37d21b948c88a8da4deaa8181c1d0f2c501414ae1b03cf74500e17945899de34",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "dialogue_meta_continue",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "dialogue_meta",
+        "construction_id": "dialogue_meta_continue",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 3,
+          "unknown": 0
+        },
+        "claims_count": 7,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    },
+    {
+      "index": 25,
+      "text": "пожалуйста, смотри",
+      "intent": "small_talk",
+      "response": "Понял, спасибо.",
+      "response_sha256": "3037d38176c531657475057f97ea1e49bdae05aaf723349d2707fd1f26e8ed39",
+      "baseline_response_sha256": "3037d38176c531657475057f97ea1e49bdae05aaf723349d2707fd1f26e8ed39",
+      "sha_match": true,
+      "allowed": true,
+      "status": "PASS",
+      "reason": null,
+      "construction_id": "small_talk_ack",
+      "plan": {
+        "schema": "griga.response_plan.v1",
+        "intent": "small_talk",
+        "construction_id": "small_talk_ack",
+        "backend": "realizer",
+        "fallback": null,
+        "epistemic_counts": {
+          "know": 4,
+          "suppose": 2,
+          "unknown": 0
+        },
+        "claims_count": 6,
+        "in_text_count": 0,
+        "dropped_count": 0
+      }
+    }
+  ]
+}

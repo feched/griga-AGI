@@ -137,6 +137,8 @@ class GeneratedResponse:
     attempts: int = 1
     confidence: float = 1.0
     used_node_ids: tuple[uuid.UUID, ...] = ()
+    # Блок 0.5: тематический узел решения (для realizer'а и fallback).
+    topic_node_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,7 @@ class Generator:
                     attempts=attempts,
                     confidence=candidate.confidence,
                     used_node_ids=candidate.used_node_ids,
+                    topic_node_id=decision.topic.id if decision.topic else None,
                 )
             if attempts >= self.max_attempts:
                 break
@@ -279,6 +282,7 @@ class Generator:
             attempts=max(1, attempts),
             confidence=0.0,
             used_node_ids=(decision.topic.id,) if decision.topic else (),
+            topic_node_id=decision.topic.id if decision.topic else None,
         )
 
     # --- выбор кандидатов ---------------------------------------------
@@ -498,7 +502,7 @@ class Generator:
                 result, decision, memory, owner_id
             )
             # Ответ собираем обычными шаблонами, но намерение оставляем
-            # tell_story: так его видит LLM-подсказка и лог (M39).
+            # tell_story: так его видит план ответа и лог (M39).
             return [
                 replace(
                     candidate,
@@ -1401,7 +1405,7 @@ class Generator:
         """Честный Fallback по узлам текущей реплики (M41).
 
         Нельзя брать случайный активный узел из памяти: на вопрос «то есть
-        без LLM?» ответ про колледж звучит как потеря контекста. Смотрим
+        без модели?» ответ про колледж звучит как потеря контекста. Смотрим
         только на то, что реально прозвучало сейчас.
         """
         current_known = None
@@ -2545,6 +2549,27 @@ class Generator:
         return True
 
     # --- рендеринг -----------------------------------------------------
+
+    def render_slots(
+        self,
+        construction: Construction,
+        values: dict[str, SlotValue],
+        *,
+        verb_lemma: str | None = None,
+        preposition: str | None = None,
+        emotion_adv: str | None = None,
+        confidence: float = 1.0,
+    ) -> str:
+        """Публичный рендер конструкции с готовыми слотами (для realizer'а)."""
+        candidate = _Candidate(
+            construction=construction,
+            values=dict(values),
+            verb_lemma=verb_lemma,
+            preposition=preposition,
+            emotion_adv=emotion_adv,
+            confidence=confidence,
+        )
+        return self.render(candidate)
 
     def render(self, candidate: _Candidate) -> str:
         construction = candidate.construction

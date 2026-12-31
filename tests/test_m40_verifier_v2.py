@@ -190,7 +190,7 @@ def octopus_dialogue(octopus_graph) -> Dialogue:
         config,
         parser=PerceptionParser(config),
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
 
@@ -262,7 +262,7 @@ def learned_dialogue(octopus_paragraph) -> Dialogue:
         config,
         parser=PerceptionParser(config),
         learning=True,
-        use_llm_stylist=False,
+        
     )
     dialogue.turn(octopus_paragraph)
     return dialogue

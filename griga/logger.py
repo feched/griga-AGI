@@ -2,8 +2,8 @@
 
 Каждая сессия ``Dialogue`` с включённой трассировкой получает отдельный
 текстовый файл: по нему видно, как парсер понял реплику, какой интент
-выбрало ядро, что ушло в Ollama и почему Верификатор пропустил или
-отклонил ответ.
+выбрало ядро, какой план ответа построил realizer и почему Верификатор
+пропустил или отклонил ответ.
 
 Логи содержат личные диалоги, поэтому каталог ``logs/`` добавлен в
 ``.gitignore`` и никогда не коммитится.
@@ -226,39 +226,8 @@ def _sanitize_data(event: str, data: Any) -> dict[str, Any]:
     if event in {
         "SYMBOLIC_RESPONSE",
         "FINAL_RESPONSE",
-        "LLM_RAW_OUTPUT",
-        "LLM_RETRY_OUTPUT",
     }:
         return _text_digest(data)
-    if event == "LLM_PROMPT":
-        if not isinstance(data, dict):
-            return {"value": _sanitize(data)}
-        system = data.get("system")
-        user = data.get("user")
-        facts = data.get("facts")
-        unknown = data.get("unknown_words")
-        return {
-            "system_len": len(_as_text(system)),
-            "user_len": len(_as_text(user)),
-            "facts_count": len(facts) if isinstance(facts, (list, tuple)) else 0,
-            "unknown_words_count": (
-                len(unknown) if isinstance(unknown, (list, tuple, set)) else 0
-            ),
-            "intent_hint": _sanitize(data.get("intent_hint")),
-            "language": _sanitize(data.get("language")),
-        }
-    if event == "LLM_MODEL":
-        if isinstance(data, dict):
-            return {
-                key: (
-                    str(data.get(key))[:64]
-                    if isinstance(data.get(key), str)
-                    else _sanitize(data.get(key))
-                )
-                for key in ("model", "intent")
-                if key in data
-            }
-        return {"value": _sanitize(data)}
     if event == "VERIFIER_RESULT":
         if not isinstance(data, dict):
             return {"value": _sanitize(data)}
@@ -280,24 +249,6 @@ def _sanitize_data(event: str, data: Any) -> dict[str, Any]:
         if "attempt" in data:
             result["attempt"] = _sanitize(data.get("attempt"))
         return result
-    if event == "LLM_RETRY":
-        if not isinstance(data, dict):
-            return {"value": _sanitize(data)}
-        message = data.get("message")
-        return {
-            "reason": _sanitize(data.get("reason")),
-            "language": _sanitize(data.get("language")),
-            "message_len": len(_as_text(message)),
-            "message_sha256": _sha256_text(_as_text(message)),
-        }
-    if event == "LLM_REJECTED":
-        if not isinstance(data, dict):
-            return {"value": _sanitize(data)}
-        fallback = data.get("fallback")
-        return {
-            "reason": _sanitize(data.get("reason")),
-            "fallback_len": len(_as_text(fallback)),
-        }
     if event == "VERIFIER_DROP":
         if not isinstance(data, dict):
             return {"value": _sanitize(data)}
@@ -309,24 +260,38 @@ def _sanitize_data(event: str, data: Any) -> dict[str, Any]:
             ),
             "text_len": len(_as_text(text)),
         }
-    if event == "ARBITER":
-        if isinstance(data, dict):
-            return {
-                key: (
-                    str(data.get(key))[:64]
-                    if key in {"winner", "reason"}
-                    and isinstance(data.get(key), str)
-                    else _sanitize(data.get(key))
-                )
-                for key in (
-                    "winner",
-                    "coverage_symbolic",
-                    "coverage_llm",
-                    "reason",
-                )
-                if key in data
-            }
-        return {"value": _sanitize(data)}
+    if event == "RESPONSE_PLAN":
+        if not isinstance(data, dict):
+            return {"value": _sanitize(data)}
+        # include_text=false: только счётчики/коды (без имён и лемм)
+        return {
+            "schema": _sanitize(data.get("schema")),
+            "intent": _sanitize(data.get("intent")),
+            "construction_id": _sanitize(data.get("construction_id")),
+            "backend": _sanitize(data.get("backend")),
+            "fallback": _sanitize(data.get("fallback")),
+            "claims_count": _sanitize(data.get("claims_count")),
+            "epistemic_counts": _sanitize(data.get("epistemic_counts")),
+            "in_text_count": _sanitize(data.get("in_text_count")),
+            "dropped_count": _sanitize(data.get("dropped_count")),
+            "tone": _sanitize(data.get("tone")),
+            "effort": _sanitize(data.get("effort")),
+        }
+    if event == "REALIZER_FALLBACK":
+        if not isinstance(data, dict):
+            return {"value": _sanitize(data)}
+        return {
+            key: _sanitize(data.get(key))
+            for key in (
+                "reason",
+                "has_topic",
+                "construction_id",
+                "epistemic_counts",
+                "allowed",
+                "verifier_reason",
+            )
+            if key in data
+        }
     if event == "DEEP_PARSE":
         if isinstance(data, dict):
             return {

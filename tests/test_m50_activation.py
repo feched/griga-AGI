@@ -213,7 +213,7 @@ def test_dialogue_activation_state_persists_and_decays_between_turns():
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
     )
 
     first = dialogue.turn("На экзамене студенты сдают ЕГЭ")
@@ -233,7 +233,7 @@ def test_dialogue_old_nodes_leave_memory_after_natural_window():
         graph,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
     )
     dialogue.turn("На экзамене студенты сдают ЕГЭ")
     assert set(dialogue.activation_state)
@@ -260,14 +260,14 @@ def test_dialogue_sessions_keep_independent_activation_state():
         graph1,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
         session_id="s1",
     )
     second = Dialogue(
         graph2,
         CONFIG,
         learning=False,
-        use_llm_stylist=False,
+        
         session_id="s2",
     )
 

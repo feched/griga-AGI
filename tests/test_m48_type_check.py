@@ -19,26 +19,13 @@ def parser():
     return PerceptionParser(Config())
 
 
-def make_dialogue(parser, stylist=None) -> Dialogue:
+def make_dialogue(parser) -> Dialogue:
     return Dialogue(
         KnowledgeGraph(MemoryStorage()),
         Config(memory=MemoryConfig(top_k=8)),
         parser=parser,
         learning=False,
-        use_llm_stylist=stylist is not None,
-        stylist=stylist,
     )
-
-
-class RecordingStylist:
-    """Запоминает факты, ушедшие в промпт, и не подменяет ответ."""
-
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
-
-    def generate(self, **kwargs):
-        self.calls.append(kwargs)
-        return None
 
 
 def user_edge(dialogue: Dialogue, obj: str) -> Edge | None:
@@ -190,7 +177,6 @@ def test_legacy_works_as_name_becomes_strange_in_dialogue(parser):
         Config(memory=MemoryConfig(top_k=8)),
         parser=parser,
         learning=False,
-        use_llm_stylist=False,
     )
 
     kept_name = graph.find_edge(user.id, sasha.id, RelationType.WORKS_AS)
@@ -215,8 +201,7 @@ def test_legacy_works_as_name_becomes_strange_in_dialogue(parser):
 def test_strange_user_claim_not_in_facts_and_gets_type_clarification(
     parser, text, noun, type_name
 ):
-    stylist = RecordingStylist()
-    dialogue = make_dialogue(parser, stylist=stylist)
+    dialogue = make_dialogue(parser)
 
     turn = dialogue.turn(text)
 
@@ -226,12 +211,10 @@ def test_strange_user_claim_not_in_facts_and_gets_type_clarification(
     assert edge.is_active is False
     assert dialog_recent_facts(dialogue) == []
 
-    assert stylist.calls
-    facts = stylist.calls[-1]["facts"]
+    assert turn.plan is not None
     assert not any(
-        "пользователь" in fact or fact.startswith("я ")
-        for fact in facts
-    ), facts
+        claim.object == noun for claim in turn.plan.claims
+    )
     assert "запомнил" not in turn.response.casefold()
     assert "уля" not in turn.response.casefold()
     assert type_name in turn.response.casefold()
@@ -289,17 +272,17 @@ def test_ya_prepodavatel_stays_works_as(parser):
     assert edge.status != STATUS_STRANGE
 
 
-def test_fact_line_uses_polzovatel_not_ya_for_llm(parser):
-    stylist = RecordingStylist()
-    dialogue = make_dialogue(parser, stylist=stylist)
+def test_plan_claims_use_polzovatel_not_ya(parser):
+    dialogue = make_dialogue(parser)
     dialogue.turn("я преподаватель")
 
-    dialogue.turn("расскажи о себе")
+    turn = dialogue.turn("расскажи о себе")
 
-    facts = stylist.calls[-1]["facts"]
+    assert turn.plan is not None
+    assert turn.plan.backend == "realizer"
+    assert not any(claim.subject == "я" for claim in turn.plan.claims)
     assert any(
-        fact.startswith("пользователь")
-        and "преподаватель" in fact
-        for fact in facts
-    ), facts
-    assert not any(fact.startswith("я ") for fact in facts), facts
+        claim.subject == "пользователь"
+        and "преподаватель" in claim.object
+        for claim in turn.plan.claims
+    )

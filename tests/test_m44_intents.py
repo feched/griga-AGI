@@ -14,7 +14,7 @@ def make_dialogue() -> Dialogue:
         config,
         parser=PerceptionParser(config),
         learning=False,
-        use_llm_stylist=False,
+        
         language="ru",
     )
 

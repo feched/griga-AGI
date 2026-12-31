@@ -1,15 +1,4 @@
-"""BUG-005: «а причем тут я?» не должен превращаться в «Это узел.».
-
-Сквозной сценарий: в графе есть пользователь, сущность, друг, гриша,
-колледж и связь «узел is_a сущность». На реплику «а причем тут я?»
-парсер отдаёт no_fact, но в рабочей памяти активна «сущность», из-за чего
-старый fallback генератора брал входящее ребро «узел is_a сущность» и
-отвечал «Это узел.».
-
-Ожидается уточнение («Не понял, о чём ты» / «Уточни» и т. п.) либо
-уточнение от LLM, если стилист разрешён. В trace не должно быть
-symbolic-ответа «Это узел.».
-"""
+"""BUG-005: «а причем тут я?» не должен превращаться в «Это узел.»."""
 
 from __future__ import annotations
 
@@ -30,10 +19,6 @@ CONFIG = Config(
     perception=PerceptionConfig(udpipe_model=MODEL),
 )
 PHRASE = "а причем тут я?"
-LLM_CLARIFICATION = (
-    "Я здесь, чтобы помочь тебе с вопросом. "
-    "Пожалуйста, уточни, о чем именно ты спрашиваешь?"
-)
 
 _CLARIFY_MARKERS = (
     "не понял",
@@ -58,17 +43,6 @@ class TraceCollector:
 
     def log(self, step: str, data: object) -> None:
         self.records.append((step, data))
-
-
-class FakeStylist:
-    def __init__(self, outputs: list[str]) -> None:
-        self.outputs = list(outputs)
-        self.last_model_name = "fake"
-
-    def generate(self, **kwargs):
-        if not self.outputs:
-            return None
-        return self.outputs.pop(0)
 
 
 @pytest.fixture(scope="module")
@@ -111,11 +85,7 @@ def make_graph() -> KnowledgeGraph:
     return graph
 
 
-def make_dialogue(
-    parser,
-    *,
-    stylist: FakeStylist | None = None,
-) -> tuple[Dialogue, TraceCollector]:
+def make_dialogue(parser) -> tuple[Dialogue, TraceCollector]:
     collector = TraceCollector()
     return (
         Dialogue(
@@ -123,8 +93,6 @@ def make_dialogue(
             CONFIG,
             parser=parser,
             learning=False,
-            use_llm_stylist=stylist is not None,
-            stylist=stylist,
             trace_logger=collector,
         ),
         collector,
@@ -137,18 +105,10 @@ def _is_clarification(text: str) -> bool:
 
 
 def _assert_trace_has_no_node_answer(records: list[tuple[str, object]]) -> None:
-    last_symbolic: str | None = None
     saw_final = False
     for step, data in records:
         if step == "SYMBOLIC_RESPONSE":
-            last_symbolic = str(data).strip()
-            assert last_symbolic.casefold().rstrip(".") != "это узел"
-            assert "это узел" not in last_symbolic.casefold()
-        elif step == "ARBITER":
-            payload = data if isinstance(data, dict) else {}
-            if payload.get("winner") == "symbolic":
-                chosen = (last_symbolic or "").casefold().rstrip(".")
-                assert chosen != "это узел"
+            assert "это узел" not in str(data).casefold()
         elif step == "FINAL_RESPONSE":
             saw_final = True
             assert str(data).strip().casefold().rstrip(".") != "это узел"
@@ -164,25 +124,5 @@ def test_prichyom_ya_clarifies_instead_of_eto_uzel(parser):
     assert result.response.strip() != "Это узел."
     assert "узел" not in result.response.casefold()
     assert _is_clarification(result.response)
-    _assert_trace_has_no_node_answer(collector.records)
-
-
-def test_prichyom_ya_with_stylist_allows_llm_clarification(parser):
-    dialogue, collector = make_dialogue(
-        parser,
-        stylist=FakeStylist([LLM_CLARIFICATION]),
-    )
-
-    result = dialogue.turn(PHRASE)
-
-    assert result.response.strip() != "Это узел."
-    assert "узел" not in result.response.casefold()
-    assert (
-        _is_clarification(result.response)
-        or result.response.strip() == LLM_CLARIFICATION
-    )
-    llm_steps = [
-        data for step, data in collector.records if step == "LLM_RAW_OUTPUT"
-    ]
-    assert LLM_CLARIFICATION in [str(item).strip() for item in llm_steps]
+    assert result.plan is not None
     _assert_trace_has_no_node_answer(collector.records)

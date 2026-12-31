@@ -30,7 +30,7 @@ def test_count_found_from_ingested_hours():
         config,
         parser=PerceptionParser(config),
         learning=True,
-        use_llm_stylist=False,
+        
         language="ru",
     )
     dialogue.turn(
@@ -54,7 +54,7 @@ def test_count_fallback_uses_current_reply_node():
         config,
         parser=PerceptionParser(config),
         learning=True,
-        use_llm_stylist=False,
+        
         language="ru",
     )
     dialogue.turn("У вулкана есть кратер.")

@@ -36,7 +36,7 @@ def make_dialogue(
         CONFIG,
         learning=False,
         session_id=session_id,
-        use_llm_stylist=False,
+        
     )
 
 
@@ -357,7 +357,7 @@ def test_agent_cli_dialogues_are_isolated_sessions():
         CONFIG,
         user,
         learning=True,
-        use_llm_stylist=False,
+        
     )
     dialogue1.turn("я саша")
     assert graph1.session_id == dialogue1.session_id
@@ -368,7 +368,7 @@ def test_agent_cli_dialogues_are_isolated_sessions():
         CONFIG,
         user,
         learning=True,
-        use_llm_stylist=False,
+        
     )
     assert dialogue2.session_id != dialogue1.session_id
     assert "саша" not in dialogue2.turn("кто я?").response.casefold()

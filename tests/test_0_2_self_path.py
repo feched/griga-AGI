@@ -109,7 +109,7 @@ def test_ordinary_session_graph_has_no_self_edges_and_dialogue_seeds_core():
         owner_id=user,
         session_id="s1",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     assert dialogue.graph.include_self is False
     core_edges = [
@@ -138,7 +138,7 @@ def test_debt_259_all_cannot_listed():
         owner_id=user,
         session_id="s1",
         learning=False,
-        use_llm_stylist=False,
+        
     )
     turn = dialogue.turn("Что ты не умеешь?")
     assert "писать код" in turn.response

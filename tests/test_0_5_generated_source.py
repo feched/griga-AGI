@@ -1,4 +1,4 @@
-"""M46.1: source-aware perception — ответ LLM не становится фактами."""
+"""Тест perception-метки: ответ с source=generated не становится фактами."""
 
 import inspect
 
@@ -18,6 +18,10 @@ def parser():
     return PerceptionParser(Config())
 
 
+def parse_generated(parser, text):
+    return parser.parse(text, source="llm")
+
+
 def statements(result):
     return [
         (statement.subject.lemma, statement.relation, statement.object.lemma)
@@ -32,26 +36,23 @@ def has_mentions(result, lemma):
     )
 
 
-def test_llm_event_is_not_a_fact(parser):
-    """«ты недосыпал» в ответе LLM — не событие пользователя."""
-    result = parser.parse("ты недосыпал", source="llm")
+def test_generated_event_is_not_a_fact(parser):
+    result = parse_generated(parser, "ты недосыпал")
     assert not statements(result)
     assert not has_mentions(result, "недосыпал_2026-12-14")
 
 
-def test_llm_first_person_creates_no_fact(parser):
-    """«я не знаю» стилиста — не факт о пользователе."""
-    result = parser.parse("я не знаю", source="llm")
+def test_generated_first_person_creates_no_fact(parser):
+    result = parse_generated(parser, "я не знаю")
     assert not any(
         statement.subject.lemma == "пользователь"
         for statement in result.statements
     )
 
 
-def test_llm_meta_action_is_dropped(parser):
-    """«ты правильно определил» — речевой акт, а не факт."""
-    result = parser.parse(
-        "ты правильно определил недосып как состояние", source="llm"
+def test_generated_meta_action_is_dropped(parser):
+    result = parse_generated(
+        parser, "ты правильно определил недосып как состояние"
     )
     assert not any(
         "определ" in lemma
@@ -60,34 +61,30 @@ def test_llm_meta_action_is_dropped(parser):
     )
 
 
-def test_llm_second_person_is_user(parser):
-    """«ты» в ответе LLM — пользователь, а не Гриша."""
-    llm = parser.parse("ты любишь кофе", source="llm")
+def test_generated_second_person_is_user(parser):
+    generated = parse_generated(parser, "ты любишь кофе")
     user = parser.parse("ты любишь кофе", source="user")
-    assert ("пользователь", RelationType.RELATED_TO, "кофе") in statements(llm)
+    assert (
+        "пользователь",
+        RelationType.RELATED_TO,
+        "кофе",
+    ) in statements(generated)
     assert ("гриша", RelationType.RELATED_TO, "кофе") in statements(user)
 
 
 def test_user_source_unchanged(parser):
-    """Дефолт source="user" не меняется."""
     result = parser.parse("я саша", source="user")
     assert any(obj == "саша" for _, _, obj in statements(result))
 
 
-def test_llm_keeps_property_for_verifier(parser):
-    """Свойства из LLM остаются: их сверяет Верификатор.
-
-    Вырезать HAS_PROPERTY целиком нельзя — тогда «Трава красная» на
-    пустом графе проходит как факт (M29/M39/M40/M45).
-    """
-    result = parser.parse("Трава красивая.", source="llm")
+def test_generated_keeps_property_for_verifier(parser):
+    result = parse_generated(parser, "Трава красивая.")
     assert (
         "трава",
         RelationType.HAS_PROPERTY,
         "красивый",
     ) in statements(result)
 
-    # Свойство не вырезано — Верификатор видит галлюцинацию на пустом графе.
     verifier = Verifier(
         parser=parser,
         graph=KnowledgeGraph(MemoryStorage()),
@@ -96,9 +93,6 @@ def test_llm_keeps_property_for_verifier(parser):
     verdict = verifier.verify("Трава красивая.", [])
     assert not verdict.allowed
     assert verdict.reason == "hallucination"
-
-
-# --- извлечение свойств: определения в оборотах с предлогом ------------
 
 
 @pytest.mark.parametrize(
@@ -117,20 +111,21 @@ def test_llm_keeps_property_for_verifier(parser):
     ],
 )
 def test_amod_in_prepositional_phrase_is_not_property(parser, text, subject):
-    """«на рабочий лад», «к новым задачам» — обстоятельство, не свойство."""
-    result = parser.parse(text, source="llm")
+    result = parse_generated(parser, text)
     assert not any(
         lemma == subject and relation is RelationType.HAS_PROPERTY
         for lemma, relation, _ in statements(result)
     )
 
 
-@pytest.mark.parametrize("source", ["user", "llm"])
+@pytest.mark.parametrize("source", ["user", "generated"])
 def test_prepositional_case_is_not_property(parser, source):
-    """«о другом человеке» — обстоятельство, а не «человек другой»."""
-    result = parser.parse(
-        "искренняя забота о другом человеке", source=source
-    )
+    if source == "generated":
+        result = parse_generated(parser, "искренняя забота о другом человеке")
+    else:
+        result = parser.parse(
+            "искренняя забота о другом человеке", source=source
+        )
     assert not any(
         statement.relation is RelationType.HAS_PROPERTY
         and statement.subject.lemma == "человек"
@@ -139,9 +134,8 @@ def test_prepositional_case_is_not_property(parser, source):
 
 
 def test_vocative_is_not_subject_of_property(parser):
-    """«Ой, Саша, кажется, тебе нужно отдохнуть» — не «саша нужно»."""
-    result = parser.parse(
-        "Ой, Саша, кажется, тебе нужно больше отдохнуть!", source="llm"
+    result = parse_generated(
+        parser, "Ой, Саша, кажется, тебе нужно больше отдохнуть!"
     )
     assert not any(
         relation is RelationType.HAS_PROPERTY
@@ -150,8 +144,7 @@ def test_vocative_is_not_subject_of_property(parser):
 
 
 def test_predicative_property_is_still_extracted(parser):
-    """Настоящее сказуемое-прилагательное не теряется."""
-    result = parser.parse("Пингвин — чёрно-белый.", source="llm")
+    result = parse_generated(parser, "Пингвин — чёрно-белый.")
     assert (
         "пингвин",
         RelationType.HAS_PROPERTY,
@@ -160,6 +153,5 @@ def test_predicative_property_is_still_extracted(parser):
 
 
 def test_parse_deep_accepts_source():
-    """DeepParser протягивает source в PerceptionParser.parse."""
     signature = inspect.signature(DeepParser.parse_deep)
     assert signature.parameters["source"].default == "user"

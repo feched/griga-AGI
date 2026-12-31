@@ -90,22 +90,6 @@ _MONTHS_GEN_RU: tuple[str, ...] = (
     "ноября",
     "декабря",
 )
-_MONTHS_EN: tuple[str, ...] = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
-
 @dataclass(frozen=True)
 class RelativeTimeResult:
     """Результат разбора относительного выражения."""
@@ -337,14 +321,9 @@ def format_moment(
     _require_aware(moment, "moment")
     _require_aware(now, "now")
 
-    lang = (language or "ru").lower().split("-")[0]
-    if lang == "en":
-        month = _MONTHS_EN[moment.month - 1]
-        weekday = moment.strftime("%A")
-        return _format_moment_parts(moment, now, month, weekday, lang)
     month = _MONTHS_GEN_RU[moment.month - 1]
     weekday = _WEEKDAYS_NOM[moment.weekday()]
-    return _format_moment_parts(moment, now, month, weekday, "ru")
+    return _format_moment_parts(moment, now, month, weekday)
 
 
 def _format_moment_parts(
@@ -352,14 +331,8 @@ def _format_moment_parts(
     now: datetime,
     month: str,
     weekday: str,
-    lang: str,
 ) -> str:
     time_part = moment.strftime("%H:%M")
-    if lang == "en":
-        day_part = f"{moment.day} {month}"
-        if moment.year != now.year:
-            day_part += f" {moment.year}"
-        return f"{day_part}, {weekday}, {time_part}"
     day_part = f"{moment.day} {month}"
     if moment.year != now.year:
         day_part += f" {moment.year}"

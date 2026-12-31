@@ -92,22 +92,21 @@ def test_structured_logger_sanitizes_known_events(tmp_path):
         },
     )
     logger.log(
-        "ARBITER",
+        "RESPONSE_PLAN",
         {
-            "winner": "symbolic",
-            "coverage_symbolic": 1,
-            "coverage_llm": 0,
-            "reason": "tie",
+            "schema": "griga.response_plan.v1",
+            "intent": "small_talk",
+            "construction_id": "small_talk_ack",
+            "backend": "realizer",
+            "fallback": None,
+            "claims_count": 1,
+            "epistemic_counts": {"know": 1, "suppose": 0, "unknown": 0},
+            "in_text_count": 1,
+            "dropped_count": 0,
+            "tone": None,
+            "effort": 1,
         },
     )
-    logger.log("LLM_PROMPT", {
-        "system": "система",
-        "user": "реплика",
-        "facts": ["a", "b"],
-        "unknown_words": ["x"],
-        "intent_hint": "small_talk",
-        "language": "ru",
-    })
 
     records = {item["event"]: item["data"] for item in _lines(logger.filepath)}
     assert records["PARSER_NODES"]["count"] == 2
@@ -123,15 +122,12 @@ def test_structured_logger_sanitizes_known_events(tmp_path):
     assert verifier["violations_count"] == 2
     assert verifier["violation_codes"] == ["unknown_fact", "raw_sentence"]
     assert "сырой" not in json.dumps(verifier, ensure_ascii=False)
-    arbiter = records["ARBITER"]
-    assert arbiter["winner"] == "symbolic"
-    assert arbiter["coverage_symbolic"] == 1
-    prompt = records["LLM_PROMPT"]
-    assert prompt["system_len"] == len("система")
-    assert prompt["user_len"] == len("реплика")
-    assert prompt["facts_count"] == 2
-    assert prompt["unknown_words_count"] == 1
-    assert "реплика" not in json.dumps(prompt, ensure_ascii=False)
+    plan = records["RESPONSE_PLAN"]
+    assert plan["schema"] == "griga.response_plan.v1"
+    assert plan["backend"] == "realizer"
+    assert plan["claims_count"] == 1
+    assert "text" not in plan
+    assert "claims" not in plan
 
 
 def test_structured_logger_include_text_and_truncation(tmp_path):
@@ -175,11 +171,6 @@ def test_session_logger_writes_text_and_jsonl_with_same_stem(tmp_path):
     assert records[0]["data"]["text_len"] == len("Привет")
 
 
-class _FakeStylist:
-    def generate(self, user_text, facts, intent, unknown_words=None, **kwargs):
-        return "Трава — это растение."
-
-
 def test_dialogue_writes_jsonl_steps_without_raw_text(tmp_path):
     from griga.config import Config
 
@@ -192,8 +183,6 @@ def test_dialogue_writes_jsonl_steps_without_raw_text(tmp_path):
         graph,
         Config(),
         learning=False,
-        use_llm_stylist=True,
-        stylist=_FakeStylist(),
         trace_logger=logger,
     )
     dialogue.turn("секретный вопрос про траву")
@@ -208,6 +197,8 @@ def test_dialogue_writes_jsonl_steps_without_raw_text(tmp_path):
         "ACTIVATION",
         "INTENT",
         "SYMBOLIC_RESPONSE",
+        "VERIFIER_RESULT",
+        "RESPONSE_PLAN",
         "FINAL_RESPONSE",
     ):
         assert step in events

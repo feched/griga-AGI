@@ -37,8 +37,9 @@ class RecordingParser:
     def __init__(self):
         self.calls = []
 
-    def parse(self, text):
-        self.calls.append(text)
+    def parse(self, text, source=None):
+        if source in (None, "user"):
+            self.calls.append(text)
         return ParseResult(
             text=text,
             markers=Markers(speech_act=SpeechAct.STATEMENT),
@@ -71,7 +72,7 @@ MARS_TEXT = (
 
 def test_long_text_goes_to_learning_mode(parser, graph, storage):
     assert len(MARS_TEXT) > 200
-    dialogue = Dialogue(graph, Config(), parser=parser, use_llm_stylist=False)
+    dialogue = Dialogue(graph, Config(), parser=parser)
 
     turn = dialogue.turn(MARS_TEXT)
 
@@ -97,7 +98,7 @@ def test_three_sentence_paragraph_is_also_learning(parser, graph):
         "Ученые исследуют Марс, потому что надеются найти жизнь."
     )
     assert len(text) < 200
-    dialogue = Dialogue(graph, Config(), parser=parser, use_llm_stylist=False)
+    dialogue = Dialogue(graph, Config(), parser=parser)
 
     turn = dialogue.turn(text)
 
@@ -111,7 +112,7 @@ def test_short_question_uses_fast_parser(graph):
         graph,
         Config(),
         parser=recording,
-        use_llm_stylist=False,
+        
     )
 
     turn = dialogue.turn("Что такое Марс?")
@@ -127,7 +128,7 @@ def test_long_question_stays_in_chat_mode(graph):
         graph,
         Config(),
         parser=recording,
-        use_llm_stylist=False,
+        
     )
     question = (
         "Расскажи подробно, почему Марс называют красной планетой, "
@@ -145,7 +146,7 @@ def test_long_question_stays_in_chat_mode(graph):
 
 
 def test_question_after_ingest_reads_new_facts(parser, graph):
-    dialogue = Dialogue(graph, Config(), parser=parser, use_llm_stylist=False)
+    dialogue = Dialogue(graph, Config(), parser=parser)
     dialogue.turn(MARS_TEXT)
 
     turn = dialogue.turn("Что такое Марс?")

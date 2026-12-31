@@ -137,7 +137,7 @@ def test_reingest_does_not_duplicate_facts():
 
 
 def test_deep_parse_makes_no_network_calls(monkeypatch):
-    """Ingest не должен обращаться к Ollama или любому HTTP."""
+    """Ingest не должен обращаться к внешним HTTP-сервисам."""
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Deep Parser не должен делать сетевых запросов")

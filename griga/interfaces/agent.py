@@ -240,18 +240,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="отключить Хебба и забывание в этой сессии",
     )
-    parser.add_argument(
-        "--llm-stylist",
-        nargs="?",
-        const="on",
-        default=None,
-        choices=("on", "off"),
-        metavar="on|off",
-        help=(
-            "оформлять ответ через Ollama и проверять его Верификатором "
-            "(по умолчанию — значение из config.toml)"
-        ),
-    )
     return parser
 
 
@@ -261,7 +249,6 @@ def _new_dialogue(
     user,
     *,
     learning: bool,
-    use_llm_stylist: bool | None,
     session_meta=None,
     registry=None,
     trace_logger=None,
@@ -286,7 +273,6 @@ def _new_dialogue(
         session_meta=session_meta,
         registry=registry,
         learning=learning,
-        use_llm_stylist=use_llm_stylist,
         trace=True if trace_logger is None else False,
         trace_logger=trace_logger,
         language=user.language,
@@ -380,11 +366,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         meta = registry.register(meta)
         graph = KnowledgeGraph(storage, owner_id=user.id, session_meta=meta)
-        use_llm = (
-            None
-            if args.llm_stylist is None
-            else args.llm_stylist == "on"
-        )
         logger = SessionLogger(
             clock=clock,
             session_id=meta.session_id,
@@ -397,7 +378,6 @@ def main(argv: list[str] | None = None) -> int:
             cfg,
             user,
             learning=not args.no_learning,
-            use_llm_stylist=use_llm,
             session_meta=meta,
             registry=registry,
             trace_logger=logger,
@@ -536,7 +516,6 @@ def main(argv: list[str] | None = None) -> int:
                     cfg,
                     user,
                     learning=not args.no_learning,
-                    use_llm_stylist=use_llm,
                     session_meta=meta,
                     registry=registry,
                     trace_logger=logger,
