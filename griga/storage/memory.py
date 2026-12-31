@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterable
 
 from griga.graph.edge import Edge
 from griga.graph.node import Node
@@ -216,6 +216,39 @@ class MemoryStorage:
             }
         )
         return self._events_seq
+
+    def delete_graph_events(
+        self,
+        *,
+        entity_ids: Iterable[uuid.UUID] | None = None,
+        owner_id: uuid.UUID | str | None = None,
+        source: str | None = None,
+    ) -> int:
+        """Удаляет audit-события по всем заданным фильтрам; без них — 0."""
+        if entity_ids is None and owner_id is None and source is None:
+            return 0
+        entity_set: set[str] | None = None
+        if entity_ids is not None:
+            entity_set = {str(_as_uuid(item)) for item in entity_ids}
+            if not entity_set:
+                return 0
+        owner_value = _as_uuid(owner_id) if owner_id is not None else None
+        kept: list[dict[str, Any]] = []
+        removed = 0
+        for event in self.events:
+            matches = True
+            if entity_set is not None and str(event.get("entity_id")) not in entity_set:
+                matches = False
+            if matches and owner_value is not None and event.get("owner_id") != owner_value:
+                matches = False
+            if matches and source is not None and event.get("source") != source:
+                matches = False
+            if matches:
+                removed += 1
+            else:
+                kept.append(event)
+        self.events[:] = kept
+        return removed
 
     def load_events(self, limit: int = 100) -> list[dict[str, Any]]:
         if limit < 1:

@@ -1,0 +1,25 @@
+{
+  "schema": "griga.explain_templates.v1",
+  "intro": "Вот почему я так ответил (ход {turn_id}):",
+  "edges_title": "Рёбра, которые сработали:",
+  "edge_item": "• {subject} — {relation} → {object} (вес {weight})",
+  "edge_missing": "• ребро {edge_id} (сейчас недоступно)",
+  "no_edges": "• опорных рёбер не было — ответ без фактов из графа.",
+  "claims_title": "Утверждения ответа:",
+  "claim_item": "• {subject} — {relation} → {object}: {epistemic_label}",
+  "claim_unknown": "• {subject}: {epistemic_label}",
+  "claim_hash_only": "• утверждение {claim_hash_short}",
+  "verdict_unsupported": " (не подтверждено графом)",
+  "verdict_contradicted": " (противоречит графу)",
+  "verdict_dropped": " (вырезано проверкой)",
+  "epistemic": {
+    "know": "знаю точно",
+    "suppose": "предполагаю",
+    "unknown": "не знаю точно"
+  },
+  "status": "Итог: утверждений {claims_total}, подтверждено {claims_supported}, без опоры {claims_unsupported}; знаю — {know}, предполагаю — {suppose}, не знаю — {unknown}.",
+  "other_claims": "И ещё {count} утверждений без подробностей.",
+  "no_trace": "Мне пока нечего объяснять: для последнего ответа трасса не сохранилась.",
+  "source_note": "Источник ответа: {answer_source}.",
+  "source_legacy": "историческая метка источника"
+}

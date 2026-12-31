@@ -151,6 +151,7 @@ def _resolve_user(storage, name: str | None):
 CHAT_HELP_LINES = (
     ("/help, /?", "эта справка"),
     ("/status", "состояние сессии, бюджета, логов и активных узлов"),
+    ("/why", "объяснить последний ответ"),
     ("/history [N]", "последние N реплик (по умолчанию 10)"),
     ("/sessions", "сессии пользователя (open/closed)"),
     ("/graph", "открыть D3-визуализатор активного среза"),
@@ -599,6 +600,9 @@ def _run_chat(
                                 ),
                             )
                         )
+                        continue
+                    if name == "/why":
+                        print(dialogue.explain_last_answer())
                         continue
                     if name == "/history":
                         argument = command.argument.strip()
