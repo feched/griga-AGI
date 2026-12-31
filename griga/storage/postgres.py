@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 import psycopg2
 from psycopg2.extras import Json, RealDictCursor, register_uuid
@@ -340,6 +340,35 @@ class PostgresStorage:
                 ),
             )
             return int(cur.fetchone()["id"])
+
+    def delete_graph_events(
+        self,
+        *,
+        entity_ids: Iterable[uuid.UUID] | None = None,
+        owner_id: uuid.UUID | str | None = None,
+        source: str | None = None,
+    ) -> int:
+        """Удаляет audit-события по всем заданным фильтрам; без них — 0."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if entity_ids is not None:
+            ids = [_as_uuid(item) for item in entity_ids]
+            if not ids:
+                return 0
+            clauses.append("entity_id = ANY(%s)")
+            params.append(ids)
+        if owner_id is not None:
+            clauses.append("owner_id = %s")
+            params.append(_as_uuid(owner_id))
+        if source is not None:
+            clauses.append("source = %s")
+            params.append(source)
+        if not clauses:
+            return 0
+        sql = "DELETE FROM graph_events WHERE " + " AND ".join(clauses)
+        with self._cursor() as cur:
+            cur.execute(sql, params)
+            return int(cur.rowcount)
 
     def load_events(self, limit: int = 100) -> list[dict[str, Any]]:
         if limit < 1:

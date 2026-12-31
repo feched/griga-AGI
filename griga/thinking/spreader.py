@@ -32,6 +32,7 @@ from griga.graph.edge import (
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node
 from griga.graph.relations import RelationType
+from griga.tracing.marks import is_service_node
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,7 @@ class Spreader:
         activation: dict[uuid.UUID, float] = {}
         for item in nodes:
             node = self._resolve_node(item)
-            if node is None:
+            if node is None or is_service_node(node):
                 continue
             activation[node.id] = self.config.clamp
         return activation
@@ -171,7 +172,7 @@ class Spreader:
                 continue
 
             node = self.graph.nodes.get(node_id)
-            if node is None:
+            if node is None or is_service_node(node):
                 continue
 
             outgoing, incoming = self._spreading_edges(
@@ -213,7 +214,8 @@ class Spreader:
         weight: float,
         fan: float,
     ) -> None:
-        if target_id not in self.graph.nodes:
+        node = self.graph.nodes.get(target_id)
+        if node is None or is_service_node(node):
             return
 
         transfer = level * weight * self.config.decay / fan
@@ -264,6 +266,7 @@ class Spreader:
             node
             for item in nodes
             if (node := self._resolve_node(item)) is not None
+            and not is_service_node(node)
         ]
         seed_ids = {node.id for node in seed_nodes}
 
@@ -271,7 +274,8 @@ class Spreader:
         prior_ids: set[uuid.UUID] = set()
         if prior_state:
             for node_id, raw_level in prior_state.items():
-                if node_id not in self.graph.nodes:
+                node = self.graph.nodes.get(node_id)
+                if node is None or is_service_node(node):
                     continue
                 try:
                     level = float(raw_level)
@@ -328,7 +332,8 @@ class Spreader:
                     *((edge, edge.target_id) for edge in outgoing),
                     *((edge, edge.source_id) for edge in incoming),
                 ):
-                    if target_id not in self.graph.nodes:
+                    target_node = self.graph.nodes.get(target_id)
+                    if target_node is None or is_service_node(target_node):
                         continue
                     transfer = (
                         level * edge.weight * self.config.decay / fan
@@ -366,6 +371,8 @@ class Spreader:
             node_id: level
             for node_id, level in activation.items()
             if level >= self.config.lingering_threshold
+            and node_id in self.graph.nodes
+            and not is_service_node(self.graph.nodes[node_id])
         }
 
         self.last_activation = dict(activation)
@@ -402,7 +409,7 @@ class Spreader:
             if level < self.config.threshold:
                 continue
             node = self.graph.nodes.get(node_id)
-            if node is None:
+            if node is None or is_service_node(node):
                 continue
             if node_id in seed_ids:
                 source = "fresh"
@@ -470,6 +477,12 @@ class Spreader:
         * ``scope=session`` — только своей сессии (если она задана).
         """
         metadata = getattr(edge, "metadata", {}) or {}
+        source = self.graph.nodes.get(getattr(edge, "source_id", None))
+        target = self.graph.nodes.get(getattr(edge, "target_id", None))
+        if (source is not None and is_service_node(source)) or (
+            target is not None and is_service_node(target)
+        ):
+            return False
         if metadata.get("seed") == "self_model":
             return False
 
@@ -519,7 +532,9 @@ class Spreader:
         active: list[tuple[uuid.UUID, float]] = [
             (node_id, level)
             for node_id, level in activation.items()
-            if level >= self.config.threshold and node_id in self.graph.nodes
+            if level >= self.config.threshold
+            and node_id in self.graph.nodes
+            and not is_service_node(self.graph.nodes[node_id])
         ]
         active.sort(
             key=lambda item: (

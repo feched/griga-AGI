@@ -100,3 +100,13 @@ max_nodes = 500
 # сырые тексты — только в txt-трейсе.
 include_text = false
 max_event_chars = 8192
+
+[tracing]
+# Блок 0.6: семантическая трассировка ответа (answer_trace).
+# enabled=false — не строить/не писать трассу, не эмитить ANSWER_TRACE.
+enabled = true
+# Максимум подробных claim-объектов в узле answer_trace (агрегаты — всегда).
+max_trace_claims = 8
+# Верхняя граница жизни answer_trace в графе (дней) для незакрытых сессий;
+# при закрытии сессии трассы удаляются после рефлексии.
+retention_days = 7

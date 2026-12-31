@@ -43,6 +43,7 @@ from griga.perception.models import (
 )
 from griga.perception.morphology import normalize_word
 from griga.thinking.spreader import WorkingMemory
+from griga.tracing.marks import is_service_node
 
 # Длинный рассказ: больше 25 слов и есть события (M17).
 _LONG_STORY_MIN_WORDS = 25
@@ -364,6 +365,10 @@ def answer_topic(topic: Node | None, subject: Node | None) -> Node | None:
     «Гриша» не должен становиться темой вопроса «ты знаешь, что такое
     утро?»: иначе незнание звучит как «не знаю, что такое ты».
     """
+    if topic is not None and is_service_node(topic):
+        topic = None
+    if subject is not None and is_service_node(subject):
+        subject = None
     if topic is not None and topic.node_type is not NodeType.SELF:
         return topic
     if subject is not None and subject.node_type in {
@@ -416,6 +421,8 @@ def topic_node(
         return None
 
     for item in memory:
+        if is_service_node(item.node):
+            continue
         if item.node.node_type is not NodeType.CONCEPT:
             continue
         # Сид-модель себя не должна становиться темой случайного вопроса (M21).
@@ -433,6 +440,11 @@ def visible_edges(
     """Исходящие и входящие рёбра, доступные этому пользователю."""
     edges = graph.get_out_edges(node.id) + graph.get_in_edges(node.id)
     edges = [edge for edge in edges if not edge.is_negated]
+    edges = [
+        edge
+        for edge in edges
+        if not _edge_touches_service(graph, edge)
+    ]
     if owner_id is None:
         return edges
     return [
@@ -440,6 +452,14 @@ def visible_edges(
         for edge in edges
         if edge.owner_id is None or edge.owner_id == owner_id
     ]
+
+
+def _edge_touches_service(graph: KnowledgeGraph, edge) -> bool:
+    source = graph.nodes.get(getattr(edge, "source_id", None))
+    if source is not None and is_service_node(source):
+        return True
+    target = graph.nodes.get(getattr(edge, "target_id", None))
+    return target is not None and is_service_node(target)
 
 
 def is_restore_request(text: str) -> bool:
@@ -575,7 +595,7 @@ def personal_subgraph_targets(
     levels: dict[uuid.UUID, float] = {}
     for item in memory:
         node = item.node
-        if item.activation <= 0.0:
+        if item.activation <= 0.0 or is_service_node(node):
             continue
         active[node.id] = node
         levels[node.id] = float(item.activation)

@@ -158,6 +158,15 @@ class LoggingConfig:
 
 
 @dataclass(frozen=True)
+class TracingConfig:
+    """Блок 0.6: семантическая трассировка ответа (answer_trace)."""
+
+    enabled: bool = True
+    max_trace_claims: int = 8
+    retention_days: int = 7
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
@@ -173,6 +182,7 @@ class Config:
     sessions: SessionConfig = SessionConfig()
     visualization: VisualizationConfig = VisualizationConfig()
     logging: LoggingConfig = LoggingConfig()
+    tracing: TracingConfig = TracingConfig()
 
 
 _KNOWN_SECTIONS = frozenset(
@@ -191,6 +201,7 @@ _KNOWN_SECTIONS = frozenset(
         "sessions",
         "visualization",
         "logging",
+        "tracing",
     }
 )
 
@@ -241,6 +252,11 @@ def load_config(path: str | Path | None = None) -> Config:
     sessions = _section(data, "sessions")
     visualization = _section(data, "visualization")
     logging_section = _section(data, "logging")
+    tracing = _section(data, "tracing")
+
+    raw_tracing_enabled = tracing.get("enabled", True)
+    if not isinstance(raw_tracing_enabled, bool):
+        raise ValueError("tracing.enabled must be a boolean")
 
     raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
     if not isinstance(raw_sources, (list, tuple)) or not all(
@@ -362,6 +378,11 @@ def load_config(path: str | Path | None = None) -> Config:
                 logging_section, "max_event_chars", 8192
             ),
         ),
+        tracing=TracingConfig(
+            enabled=raw_tracing_enabled,
+            max_trace_claims=_integer(tracing, "max_trace_claims", 8),
+            retention_days=_integer(tracing, "retention_days", 7),
+        ),
     )
     _validate(cfg)
     return cfg
@@ -441,3 +462,7 @@ def _validate(cfg: Config) -> None:
         raise ValueError("visualization.max_nodes must be >= 1")
     if cfg.logging.max_event_chars < 256:
         raise ValueError("logging.max_event_chars must be >= 256")
+    if cfg.tracing.max_trace_claims < 0:
+        raise ValueError("tracing.max_trace_claims must be >= 0")
+    if cfg.tracing.retention_days < 1:
+        raise ValueError("tracing.retention_days must be >= 1")

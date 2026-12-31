@@ -95,6 +95,14 @@ from griga.speech.verifier import (
     Verifier,
 )
 from griga.thinking.spreader import Spreader, WorkingMemory
+from griga.tracing import explain as trace_explain
+from griga.tracing.builder import AnswerTrace, AnswerTraceBuilder
+from griga.tracing.service import (
+    AnswerTraceWriter,
+    latest_answer_trace_node,
+    load_answer_trace,
+    purge_answer_traces,
+)
 
 
 # M41: просьба — это всегда чат, даже если текст длинный. Раньше
@@ -171,6 +179,8 @@ class TurnResult:
     reflection: ReflectionReport | None = None
     # Блок 0.5: план ответа realizer'а (None в legacy/ingest/restore).
     plan: ResponsePlan | None = None
+    # Блок 0.6: семантическая трассировка ответа (None в legacy/ingest).
+    answer_trace: AnswerTrace | None = None
 
     @property
     def conflicts(self) -> int:
@@ -334,6 +344,13 @@ class Dialogue:
         self.realizer = Realizer(
             self.graph, self.config, generator=self.generator
         )
+
+        # Блок 0.6: семантическая трассировка ответа (answer_trace).
+        self.answer_trace_builder = AnswerTraceBuilder()
+        self.answer_trace_writer = AnswerTraceWriter(self.graph, self.config)
+        self.answer_traces: list[AnswerTrace] = []
+        self.last_answer_trace: AnswerTrace | None = None
+        self._last_verification: VerificationResult | None = None
 
         # M30.2: трассировка хода в logs/. По умолчанию выключена, чтобы
         # тесты и библиотечный запуск не плодили файлы с личными репликами.
@@ -680,6 +697,8 @@ class Dialogue:
     def _turn_body(self, text: str) -> TurnResult:
         self._turn_reflection_event = None
         self._trace("USER_INPUT", text)
+        if trace_explain.is_explain_answer_request(text):
+            return self._explain_turn(text)
         restore_snapshot = (
             self._previous_snapshot() if is_restore_request(text) else None
         )
@@ -862,8 +881,10 @@ class Dialogue:
             self._trace("SYMBOLIC_RESPONSE", generated.text)
         symbolic_text = generated.text
         plan: ResponsePlan | None = None
+        answer_trace: AnswerTrace | None = None
         if restore_snapshot is None:
             generated, plan = self._realize(generated, parse, memory, text)
+            answer_trace = self._record_answer_trace(plan, memory)
 
         learned: tuple[EdgeChange, ...] = ()
         forgotten: tuple[EdgeChange, ...] = ()
@@ -951,6 +972,90 @@ class Dialogue:
             },
             reflection=reflection_result,
             plan=plan,
+            answer_trace=answer_trace,
+        )
+
+    def _record_answer_trace(
+        self,
+        plan: ResponsePlan | None,
+        memory: WorkingMemory | None = None,
+    ) -> AnswerTrace | None:
+        """Строит и записывает трассу ответа (блок 0.6)."""
+        if plan is None or not self.config.tracing.enabled:
+            return None
+        verification = self._last_verification
+        if not self.answer_trace_builder.should_trace(plan, verification):
+            return None
+        trace = self.answer_trace_builder.build(
+            plan,
+            verification,
+            owner_id=self.owner_id,
+            session_id=self.session_id,
+            turn_id=plan.turn_index,
+            activation=self.activation_state,
+        )
+        self.answer_traces.append(trace)
+        self.last_answer_trace = trace
+        self._trace("ANSWER_TRACE", trace.to_log_payload())
+        if self.owner_id is not None:
+            self.answer_trace_writer.write(trace)
+        return trace
+
+    def explain_last_answer(self, turn_id: int | None = None) -> str:
+        """Читаемое объяснение последнего (или указанного turn_id) ответа."""
+        trace: AnswerTrace | None = None
+        if turn_id is not None:
+            for item in reversed(self.answer_traces):
+                if item.turn_id == turn_id:
+                    trace = item
+                    break
+        else:
+            trace = self.last_answer_trace
+        if trace is None:
+            try:
+                node = latest_answer_trace_node(
+                    self.graph, owner_id=self.owner_id, session_id=None
+                )
+                if node is not None:
+                    trace = load_answer_trace(node)
+            except Exception:  # noqa: BLE001 - объяснение не должно падать
+                trace = None
+        if trace is None:
+            return trace_explain.format_no_trace()
+        return trace_explain.format_answer_explanation(self.graph, trace)
+
+    def _explain_turn(self, text: str) -> TurnResult:
+        """Ответ на «Почему ты так сказал?» без записи в граф."""
+        explanation = self.explain_last_answer()
+        parse = ParseResult(text=text)
+        applied = AppliedParse()
+        memory = self.spreader.last_memory or WorkingMemory(
+            items=(),
+            threshold=self.config.activation.threshold,
+            top_k=self.config.memory.top_k,
+        )
+        self._record_snapshot(
+            text=text,
+            memory=memory,
+            activation=self.activation_state,
+            symbolic_response=explanation,
+            final_response=explanation,
+            intent=trace_explain.EXPLAIN_INTENT,
+            construction_id=trace_explain.EXPLAIN_CONSTRUCTION_ID,
+        )
+        self.history.append((text, explanation))
+        self.last_response = explanation
+        self.turn_index += 1
+        self._trace("FINAL_RESPONSE", explanation)
+        return TurnResult(
+            user_text=text,
+            response=explanation,
+            parse=parse,
+            applied=applied,
+            memory=memory,
+            intent=trace_explain.EXPLAIN_INTENT,
+            construction_id=trace_explain.EXPLAIN_CONSTRUCTION_ID,
+            mode="chat",
         )
 
     @staticmethod
@@ -981,6 +1086,7 @@ class Dialogue:
         text: str,
     ) -> tuple[GeneratedResponse, ResponsePlan]:
         """Realizer v0 → Verifier (строгий) → partial_drop/fallback → план."""
+        self._last_verification = None
         context = TurnContext(
             last_response=self.last_response,
             turn_index=self.turn_index,
@@ -1051,6 +1157,7 @@ class Dialogue:
         )
         if rejected and trusted:
             final_plan = plan.with_text(plan.text)
+            self._last_verification = verification
         elif rejected:
             fallback_plan = self.realizer.fallback(
                 parse,
@@ -1079,6 +1186,7 @@ class Dialogue:
                     effort=generated.attempts,
                 )
             final_plan = fallback_plan
+            self._last_verification = fv
             self._trace(
                 "REALIZER_FALLBACK",
                 {
@@ -1093,6 +1201,7 @@ class Dialogue:
         else:
             out_text = verification.text if partial_applied else plan.text
             final_plan = plan.with_text(out_text)
+            self._last_verification = verification
         if final_plan.fallback is not None:
             self._trace(
                 "REALIZER_FALLBACK",
@@ -1519,6 +1628,19 @@ class Dialogue:
                     "session close failed", exc_info=True
                 )
         report = Reflection(self.graph).run(self.episode)
+        if self.config.tracing.enabled and self.owner_id is not None:
+            try:
+                purge_answer_traces(
+                    self.graph,
+                    owner_id=self.owner_id,
+                    session_id=self.session_id,
+                )
+            except Exception:  # noqa: BLE001 - purge не должен ронять закрытие
+                logging.getLogger(__name__).debug(
+                    "answer_trace purge failed", exc_info=True
+                )
+        self.answer_traces.clear()
+        self.last_answer_trace = None
         self.reflection = report
         self._session_closed = True
         # Сиды рефлексии поднимает СЛЕДУЮЩАЯ сессия (новый Dialogue ищет

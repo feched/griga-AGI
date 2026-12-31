@@ -292,6 +292,47 @@ def _sanitize_data(event: str, data: Any) -> dict[str, Any]:
             )
             if key in data
         }
+    if event == "ANSWER_TRACE":
+        if not isinstance(data, dict):
+            return {"value": _sanitize(data)}
+        result: dict[str, Any] = {}
+        for key in (
+            "schema",
+            "intent",
+            "construction_id",
+            "turn_id",
+            "answer_source",
+            "claims_total",
+            "claims_supported",
+            "claims_unsupported",
+            "claims_contradicted",
+            "claims_stale",
+            "claims_soft",
+            "claims_dropped",
+            "has_unsupported",
+            "epistemic_counts",
+            "claim_hashes",
+            "stored_claims",
+            "other_claims_count",
+            "fallback",
+        ):
+            if key not in data:
+                continue
+            value = data.get(key)
+            if key == "claim_hashes" and isinstance(value, (list, tuple)):
+                result[key] = [
+                    item
+                    if (
+                        isinstance(item, str)
+                        and item.startswith("sha256:")
+                        and len(item) <= 71
+                    )
+                    else _sanitize(item)
+                    for item in value
+                ]
+            else:
+                result[key] = _sanitize(value)
+        return result
     if event == "DEEP_PARSE":
         if isinstance(data, dict):
             return {

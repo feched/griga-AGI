@@ -27,8 +27,13 @@ from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
 from griga.session.models import SessionMeta
 from griga.storage.postgres import PostgresStorage
+from griga.tracing.marks import is_service_node
 
 _AZBUKA_SERVICE_SECTIONS = frozenset({"service_word", "meta_lexicon"})
+
+
+def _as_uuid(value: uuid.UUID | str) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
 
 def _is_azbuka_service(node: Node) -> bool:
@@ -303,7 +308,9 @@ class KnowledgeGraph:
         объект, а «известно» — как тема.
         """
         node = self.find_node(name, node_type, owner_id)
-        if node is not None and _is_azbuka_service(node):
+        if node is not None and (
+            _is_azbuka_service(node) or is_service_node(node)
+        ):
             node = None
         # Профильный USER-узел может называться «пользователь <имя>»
         # (UserDirectory.node_name); каноническое обращение «пользователь»
@@ -314,11 +321,15 @@ class KnowledgeGraph:
             and name.strip().casefold() == "пользователь"
         ):
             node = self.find_user_node(owner_id)
-            if node is not None and _is_azbuka_service(node):
+            if node is not None and (
+                _is_azbuka_service(node) or is_service_node(node)
+            ):
                 node = None
         if node is None and owner_id is not None:
             node = self.find_node(name, node_type, None)
-            if node is not None and _is_azbuka_service(node):
+            if node is not None and (
+                _is_azbuka_service(node) or is_service_node(node)
+            ):
                 node = None
         return node
 
@@ -944,6 +955,35 @@ class KnowledgeGraph:
         if found is None:
             raise KeyError(f"Edge {edge_uuid} is not in the graph")
         return found
+
+    def delete_node(self, node_id: uuid.UUID | str) -> None:
+        """Удаляет узел из памяти и хранилища (без нового audit-события)."""
+        node_uuid = _as_uuid(node_id)
+        node = self.nodes.get(node_uuid)
+        if node is None:
+            return
+        storage = getattr(self, "storage", None)
+        deleter = getattr(storage, "delete_node", None)
+        if callable(deleter):
+            deleter(node_uuid)
+        incident = [
+            edge
+            for edge in list(self._all_edges.values())
+            if edge.source_id == node_uuid or edge.target_id == node_uuid
+        ]
+        for edge in incident:
+            self._unindex_visible_edge(edge.id)
+            self._all_edges.pop(edge.id, None)
+        self.nodes.pop(node_uuid, None)
+        self._by_key.pop(
+            self._key(node.name, node.node_type, node.owner_id), None
+        )
+        bucket_key = (node.name.strip().casefold(), node.owner_id)
+        bucket = self._by_name.get(bucket_key)
+        if bucket is not None:
+            bucket[:] = [item for item in bucket if item.id != node_uuid]
+            if not bucket:
+                self._by_name.pop(bucket_key, None)
 
     # --- audit ---------------------------------------------------------
 
