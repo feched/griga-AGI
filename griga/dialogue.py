@@ -100,9 +100,27 @@ from griga.tracing.builder import AnswerTrace, AnswerTraceBuilder
 from griga.tracing.service import (
     AnswerTraceWriter,
     latest_answer_trace_node,
+    list_answer_traces,
     load_answer_trace,
     purge_answer_traces,
 )
+from griga.reflection.background import BackgroundTrigger
+from griga.reflection.dream import DreamReplay
+from griga.reflection.gestalt import (
+    apply_reflection_report_to_gestalts,
+    apply_trace_to_gestalts,
+    list_gestalts,
+    load_gestalt,
+)
+from griga.reflection.models import (
+    AggregateDelta,
+    BackgroundReport,
+    DreamReport,
+    Gestalt,
+    MomentReport,
+    build_aggregate_delta,
+)
+from griga.reflection.moment import MomentReflection
 
 
 # M41: просьба — это всегда чат, даже если текст длинный. Раньше
@@ -351,6 +369,12 @@ class Dialogue:
         self.answer_traces: list[AnswerTrace] = []
         self.last_answer_trace: AnswerTrace | None = None
         self._last_verification: VerificationResult | None = None
+
+        # Блок 0.7: рефлексия v1 (гештальты, фон, сон-реплей, агрегаты).
+        self.moment_reflection = MomentReflection(self.graph, self.config)
+        self.moment_reports: list[MomentReport] = []
+        self.dream_reports: list[DreamReport] = []
+        self._closed_gestalts: dict[str, Gestalt] = {}
 
         # M30.2: трассировка хода в logs/. По умолчанию выключена, чтобы
         # тесты и библиотечный запуск не плодили файлы с личными репликами.
@@ -885,6 +909,8 @@ class Dialogue:
         if restore_snapshot is None:
             generated, plan = self._realize(generated, parse, memory, text)
             answer_trace = self._record_answer_trace(plan, memory)
+            if answer_trace is not None:
+                self._moment_reflection(answer_trace)
 
         learned: tuple[EdgeChange, ...] = ()
         forgotten: tuple[EdgeChange, ...] = ()
@@ -1000,6 +1026,224 @@ class Dialogue:
         if self.owner_id is not None:
             self.answer_trace_writer.write(trace)
         return trace
+
+    def _moment_reflection(self, trace: AnswerTrace) -> None:
+        if self.owner_id is None or not self.config.reflection.enabled:
+            return
+        try:
+            report = self.moment_reflection.observe(
+                trace,
+                owner_id=self.owner_id,
+                session_id=self.session_id,
+                turn_id=trace.turn_id,
+            )
+        except Exception:  # noqa: BLE001 - фаза A не должна ронять ход
+            logging.getLogger(__name__).debug(
+                "moment reflection failed", exc_info=True
+            )
+            return
+        self.moment_reports.append(report)
+        self._remember_closed_gestalts(report)
+        self._trace(
+            "REFLECTION_MOMENT",
+            {
+                "opened": len(report.opened),
+                "updated": len(report.updated),
+                "closed": len(report.closed),
+                "capped": int(report.capped),
+                "skipped": bool(report.skipped),
+                "reason": report.reason,
+            },
+        )
+        self._trace_gestalt_capped(report)
+
+    def _trace_gestalt_capped(self, report: MomentReport) -> None:
+        if report.capped <= 0:
+            return
+        self._trace(
+            "GESTALT_CAPPED",
+            {
+                "action": "cap",
+                "capped": int(report.capped),
+                "reason": "max_open_gestalts",
+            },
+        )
+
+    def _remember_closed_gestalts(self, report: MomentReport) -> None:
+        if not report.closed or self.owner_id is None:
+            return
+        wanted = set(report.closed)
+        for node in list_gestalts(self.graph, owner_id=self.owner_id):
+            metadata = node.metadata or {}
+            gid = str(metadata.get("gestalt_id") or "")
+            if gid in wanted or node.name in wanted:
+                try:
+                    self._closed_gestalts[gid or node.name] = load_gestalt(
+                        node
+                    )
+                except ValueError:
+                    continue
+
+    def _remember_dream_closed(self, report: DreamReport | None) -> None:
+        if report is None or report.event_id is None or self.owner_id is None:
+            return
+        try:
+            event_id = uuid.UUID(str(report.event_id))
+        except (ValueError, TypeError):
+            return
+        node = self.graph.nodes.get(event_id)
+        if node is None:
+            return
+        metadata = node.metadata or {}
+        wanted = {
+            str(item)
+            for item in (metadata.get("closed_gestalt_ids") or [])
+        }
+        if not wanted:
+            return
+        for gestalt_node in list_gestalts(
+            self.graph, owner_id=self.owner_id
+        ):
+            gid = str((gestalt_node.metadata or {}).get("gestalt_id") or "")
+            if gid in wanted:
+                try:
+                    self._closed_gestalts[gid] = load_gestalt(gestalt_node)
+                except ValueError:
+                    continue
+
+    def _post_session_reflection(
+        self, report: ReflectionReport
+    ) -> None:
+        now = self.moment_reflection.clock.now()
+        traces = list_answer_traces(
+            self.graph, owner_id=self.owner_id, session_id=self.session_id
+        )
+        for node in traces:
+            trace = load_answer_trace(node)
+            moment_report = apply_trace_to_gestalts(
+                self.graph,
+                trace,
+                owner_id=self.owner_id,
+                session_id=self.session_id,
+                turn_id=trace.turn_id,
+                now=now,
+                config=self.config,
+            )
+            if not moment_report.skipped:
+                self.moment_reports.append(moment_report)
+                self._remember_closed_gestalts(moment_report)
+                self._trace_gestalt_capped(moment_report)
+        reflection_report = apply_reflection_report_to_gestalts(
+            self.graph,
+            report,
+            owner_id=self.owner_id,
+            session_id=self.session_id,
+            now=now,
+            config=self.config,
+        )
+        if not reflection_report.skipped:
+            self.moment_reports.append(reflection_report)
+            self._remember_closed_gestalts(reflection_report)
+            self._trace_gestalt_capped(reflection_report)
+        excluded = {
+            change.edge_id for change in (*report.modified, *report.created)
+        }
+        dream_report = DreamReplay(
+            self.graph, self.config, clock=self.moment_reflection.clock
+        ).run(
+            owner_id=self.owner_id,
+            session_id=self.session_id,
+            reason="close_session",
+            exclude_edge_ids=excluded,
+            now=now,
+        )
+        if dream_report is not None:
+            self.dream_reports.append(dream_report)
+            self._remember_dream_closed(dream_report)
+            self._trace(
+                "DREAM_REPLAY",
+                {
+                    "traces": dream_report.traces,
+                    "claims_reviewed": dream_report.claims_reviewed,
+                    "gestalts_opened": dream_report.gestalts_opened,
+                    "gestalts_closed": dream_report.gestalts_closed,
+                    "edges_reinforced": dream_report.edges_reinforced,
+                    "edges_softened": dream_report.edges_softened,
+                    "skipped_excluded": dream_report.skipped_excluded,
+                    "reason": dream_report.reason,
+                },
+            )
+
+    def sleep_replay(
+        self, *, now: datetime | None = None
+    ) -> DreamReport | None:
+        """Явный запуск сон-реплея по текущим answer_trace (не из turn)."""
+        if self.owner_id is None or not self.config.reflection.enabled:
+            return None
+        report = DreamReplay(
+            self.graph, self.config, clock=self.moment_reflection.clock
+        ).run(
+            owner_id=self.owner_id,
+            session_id=self.session_id,
+            reason="explicit",
+            now=now,
+        )
+        if report is not None:
+            self.dream_reports.append(report)
+            self._remember_dream_closed(report)
+            self._trace(
+                "DREAM_REPLAY",
+                {
+                    "traces": report.traces,
+                    "claims_reviewed": report.claims_reviewed,
+                    "gestalts_opened": report.gestalts_opened,
+                    "gestalts_closed": report.gestalts_closed,
+                    "edges_reinforced": report.edges_reinforced,
+                    "edges_softened": report.edges_softened,
+                    "skipped_excluded": report.skipped_excluded,
+                    "reason": report.reason,
+                },
+            )
+        return report
+
+    def maybe_background_reflection(
+        self, *, now: datetime | None = None
+    ) -> BackgroundReport:
+        """Явная проверка фона (is_idle); без цикла/потоков/таймеров."""
+        trigger = BackgroundTrigger(
+            self.graph, self.config, clock=self.moment_reflection.clock
+        )
+        report = trigger.check(
+            session_meta=self.session_meta,
+            registry=self.registry,
+            owner_id=self.owner_id,
+            now=now,
+        )
+        self._trace(
+            "BACKGROUND_REFLECTION",
+            {
+                "checked_sessions": report.checked_sessions,
+                "idle_sessions": len(report.idle_sessions),
+                "replayed_sessions": len(report.replayed_sessions),
+                "skipped": bool(report.skipped),
+                "reasons": list(report.reasons)[:16],
+            },
+        )
+        return report
+
+    def reflection_aggregate_delta(
+        self, *, now: datetime | None = None
+    ) -> AggregateDelta | None:
+        """Чистый расчёт анонимных счётчиков сессии для публикации."""
+        if self.owner_id is None or not self.config.reflection.enabled:
+            return None
+        return build_aggregate_delta(
+            turns=self.turn_index,
+            traces=list(self.answer_traces),
+            moment_reports=list(self.moment_reports),
+            dream_reports=list(self.dream_reports),
+            closed_gestalts=list(self._closed_gestalts.values()),
+        )
 
     def explain_last_answer(self, turn_id: int | None = None) -> str:
         """Читаемое объяснение последнего (или указанного turn_id) ответа."""
@@ -1628,6 +1872,14 @@ class Dialogue:
                     "session close failed", exc_info=True
                 )
         report = Reflection(self.graph).run(self.episode)
+        # Блок 0.7: сверка гештальтов/сон-реплей по answer_trace ДО purge 0.6.
+        if self.owner_id is not None and self.config.reflection.enabled:
+            try:
+                self._post_session_reflection(report)
+            except Exception:  # noqa: BLE001 - 0.7 не должен ломать M51/purge
+                logging.getLogger(__name__).debug(
+                    "post-session reflection failed", exc_info=True
+                )
         if self.config.tracing.enabled and self.owner_id is not None:
             try:
                 purge_answer_traces(

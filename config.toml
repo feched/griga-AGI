@@ -110,3 +110,29 @@ max_trace_claims = 8
 # Верхняя граница жизни answer_trace в графе (дней) для незакрытых сессий;
 # при закрытии сессии трассы удаляются после рефлексии.
 retention_days = 7
+
+[reflection]
+# Блок 0.7: рефлексия v1 (гештальты, фон по is_idle, сон-реплей, агрегаты).
+enabled = true
+# Предел открытых гештальтов владельца (защита от роста графа).
+max_open_gestalts = 200
+# Простое правило «зуда» (Зейгарник):
+# tension*w + min(occurrences,12)*w2 + min(age_hours,cap)*w3.
+itch_tension_weight = 1.0
+itch_occurrence_weight = 0.5
+itch_age_weight = 0.1
+itch_age_cap_hours = 168.0
+# Порог важности («Гриша решает»): топ-гештальт с itch >= priority_threshold.
+priority_threshold = 1.0
+# Сон-реплей: запускается решением-правилом, не таймером/расписанием.
+dream_enabled = true
+dream_min_open_gestalts = 1
+dream_supported_boost = 1.05
+dream_contradiction_penalty = 0.95
+dream_min_supported_mentions = 2
+dream_max_ops = 50
+# Фон: порог простоя берётся из [sessions] idle_threshold_seconds.
+background_enabled = true
+background_min_itch = 1.0
+# Общая рефлексия: только агрегаты (счётчики/коды), не читает user:{id}.
+general_enabled = true
