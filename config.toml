@@ -67,11 +67,17 @@ max_conflicts_per_turn = 1
 max_forbidden_attempts = 3
 
 [trust]
-# Блок 0.2: простая доверительная политика промоушена (полная — 0.8).
+# Блок 0.2/0.8: доверительная политика промоушена и начальные значения trust.
 trust_threshold = 0.7
 min_distinct_owners = 2
 distinct_owner_weight = 0.5
 conflict_penalty = 0.5
+# Блок 0.8: начальные значения trust по origin (живые, меняются событиями).
+initial_system = 1.0
+initial_user = 0.5
+initial_legacy = 0.5
+initial_promoted = 0.8
+initial_inferred = 0.5
 
 [promotion]
 # Блок 0.2: авто-промоушен quarantine → global по trust и distinct owners.

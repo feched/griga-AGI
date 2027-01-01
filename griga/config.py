@@ -93,12 +93,18 @@ class SafetyConfig:
 
 @dataclass(frozen=True)
 class TrustPolicy:
-    """Блок 0.2: простая доверительная политика промоушена (полная — 0.8)."""
+    """Блок 0.2/0.8: доверительная политика промоушена и начальные trust."""
 
     trust_threshold: float = 0.7
     min_distinct_owners: int = 2
     distinct_owner_weight: float = 0.5
     conflict_penalty: float = 0.5
+    # Блок 0.8: начальные значения trust по origin (живые, меняются событиями).
+    initial_system: float = 1.0
+    initial_user: float = 0.5
+    initial_legacy: float = 0.5
+    initial_promoted: float = 0.8
+    initial_inferred: float = 0.5
 
     def __post_init__(self) -> None:
         if not 0.0 < self.distinct_owner_weight <= 1.0:
@@ -111,6 +117,16 @@ class TrustPolicy:
             raise ValueError(
                 "min_distinct_owners must be >= 2: one owner cannot promote"
             )
+        for name in (
+            "initial_system",
+            "initial_user",
+            "initial_legacy",
+            "initial_promoted",
+            "initial_inferred",
+        ):
+            value = getattr(self, name)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"trust.{name} must be in [0, 1]")
 
 
 @dataclass(frozen=True)
@@ -378,6 +394,11 @@ def load_config(path: str | Path | None = None) -> Config:
                 trust, "distinct_owner_weight", 0.5
             ),
             conflict_penalty=_number(trust, "conflict_penalty", 0.5),
+            initial_system=_number(trust, "initial_system", 1.0),
+            initial_user=_number(trust, "initial_user", 0.5),
+            initial_legacy=_number(trust, "initial_legacy", 0.5),
+            initial_promoted=_number(trust, "initial_promoted", 0.8),
+            initial_inferred=_number(trust, "initial_inferred", 0.5),
         ),
         promotion=PromotionConfig(
             auto_promote=bool(promotion.get("auto_promote", True)),
