@@ -167,6 +167,28 @@ class TracingConfig:
 
 
 @dataclass(frozen=True)
+class ReflectionConfig:
+    """Блок 0.7: рефлексия v1 (гештальты, фон, сон-реплей, агрегаты)."""
+
+    enabled: bool = True
+    max_open_gestalts: int = 200
+    itch_tension_weight: float = 1.0
+    itch_occurrence_weight: float = 0.5
+    itch_age_weight: float = 0.1
+    itch_age_cap_hours: float = 168.0
+    priority_threshold: float = 1.0
+    dream_enabled: bool = True
+    dream_min_open_gestalts: int = 1
+    dream_supported_boost: float = 1.05
+    dream_contradiction_penalty: float = 0.95
+    dream_min_supported_mentions: int = 2
+    dream_max_ops: int = 50
+    background_enabled: bool = True
+    background_min_itch: float = 1.0
+    general_enabled: bool = True
+
+
+@dataclass(frozen=True)
 class Config:
     activation: ActivationConfig = ActivationConfig()
     learning: LearningConfig = LearningConfig()
@@ -183,6 +205,7 @@ class Config:
     visualization: VisualizationConfig = VisualizationConfig()
     logging: LoggingConfig = LoggingConfig()
     tracing: TracingConfig = TracingConfig()
+    reflection: ReflectionConfig = ReflectionConfig()
 
 
 _KNOWN_SECTIONS = frozenset(
@@ -202,6 +225,7 @@ _KNOWN_SECTIONS = frozenset(
         "visualization",
         "logging",
         "tracing",
+        "reflection",
     }
 )
 
@@ -253,10 +277,23 @@ def load_config(path: str | Path | None = None) -> Config:
     visualization = _section(data, "visualization")
     logging_section = _section(data, "logging")
     tracing = _section(data, "tracing")
+    reflection = _section(data, "reflection")
 
     raw_tracing_enabled = tracing.get("enabled", True)
     if not isinstance(raw_tracing_enabled, bool):
         raise ValueError("tracing.enabled must be a boolean")
+
+    reflection_bools: dict[str, bool] = {}
+    for key in (
+        "enabled",
+        "dream_enabled",
+        "background_enabled",
+        "general_enabled",
+    ):
+        raw = reflection.get(key, True)
+        if not isinstance(raw, bool):
+            raise ValueError(f"reflection.{key} must be a boolean")
+        reflection_bools[key] = raw
 
     raw_sources = promotion.get("system_sources", list(DEFAULT_SYSTEM_SOURCES))
     if not isinstance(raw_sources, (list, tuple)) or not all(
@@ -383,6 +420,42 @@ def load_config(path: str | Path | None = None) -> Config:
             max_trace_claims=_integer(tracing, "max_trace_claims", 8),
             retention_days=_integer(tracing, "retention_days", 7),
         ),
+        reflection=ReflectionConfig(
+            enabled=reflection_bools["enabled"],
+            max_open_gestalts=_integer(reflection, "max_open_gestalts", 200),
+            itch_tension_weight=_number(
+                reflection, "itch_tension_weight", 1.0
+            ),
+            itch_occurrence_weight=_number(
+                reflection, "itch_occurrence_weight", 0.5
+            ),
+            itch_age_weight=_number(reflection, "itch_age_weight", 0.1),
+            itch_age_cap_hours=_number(
+                reflection, "itch_age_cap_hours", 168.0
+            ),
+            priority_threshold=_number(
+                reflection, "priority_threshold", 1.0
+            ),
+            dream_enabled=reflection_bools["dream_enabled"],
+            dream_min_open_gestalts=_integer(
+                reflection, "dream_min_open_gestalts", 1
+            ),
+            dream_supported_boost=_number(
+                reflection, "dream_supported_boost", 1.05
+            ),
+            dream_contradiction_penalty=_number(
+                reflection, "dream_contradiction_penalty", 0.95
+            ),
+            dream_min_supported_mentions=_integer(
+                reflection, "dream_min_supported_mentions", 2
+            ),
+            dream_max_ops=_integer(reflection, "dream_max_ops", 50),
+            background_enabled=reflection_bools["background_enabled"],
+            background_min_itch=_number(
+                reflection, "background_min_itch", 1.0
+            ),
+            general_enabled=reflection_bools["general_enabled"],
+        ),
     )
     _validate(cfg)
     return cfg
@@ -466,3 +539,35 @@ def _validate(cfg: Config) -> None:
         raise ValueError("tracing.max_trace_claims must be >= 0")
     if cfg.tracing.retention_days < 1:
         raise ValueError("tracing.retention_days must be >= 1")
+    if cfg.reflection.max_open_gestalts < 1:
+        raise ValueError("reflection.max_open_gestalts must be >= 1")
+    for name in (
+        "itch_tension_weight",
+        "itch_occurrence_weight",
+        "itch_age_weight",
+        "itch_age_cap_hours",
+    ):
+        if getattr(cfg.reflection, name) < 0.0:
+            raise ValueError(f"reflection.{name} must be >= 0")
+    if cfg.reflection.priority_threshold < 0.0:
+        raise ValueError("reflection.priority_threshold must be >= 0")
+    if cfg.reflection.background_min_itch < 0.0:
+        raise ValueError("reflection.background_min_itch must be >= 0")
+    if cfg.reflection.dream_min_open_gestalts < 1:
+        raise ValueError(
+            "reflection.dream_min_open_gestalts must be >= 1"
+        )
+    if cfg.reflection.dream_min_supported_mentions < 1:
+        raise ValueError(
+            "reflection.dream_min_supported_mentions must be >= 1"
+        )
+    if cfg.reflection.dream_max_ops < 1:
+        raise ValueError("reflection.dream_max_ops must be >= 1")
+    if cfg.reflection.dream_supported_boost <= 0.0:
+        raise ValueError("reflection.dream_supported_boost must be > 0")
+    if not (
+        0.0 < cfg.reflection.dream_contradiction_penalty <= 1.0
+    ):
+        raise ValueError(
+            "reflection.dream_contradiction_penalty must be in (0, 1]"
+        )
