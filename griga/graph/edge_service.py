@@ -26,6 +26,7 @@ from griga.graph.edge import (
 )
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
+from griga.graph.trust import TrustManager
 
 _SYSTEM_ORIGINS = frozenset({ORIGIN_SYSTEM})
 # Белый список метаданных промоушенного факта (анонимизация, вопрос 4).
@@ -115,6 +116,14 @@ class EdgeService:
         self.config = config or load_config()
         self.session_id = session_id or getattr(graph, "session_id", None)
         self.storage = graph.storage
+        # Блок 0.8: единый владелец формул/значений trust.
+        self.trust_manager = TrustManager(
+            graph,
+            self.config,
+            session_id=self.session_id,
+            edge_service=self,
+            clock=None,
+        )
 
     # --- helpers -------------------------------------------------------
 
@@ -262,8 +271,19 @@ class EdgeService:
             SCOPE_QUARANTINE,
         }:
             saved.owner_id = None
+        owner = getattr(self.graph, "owner_id", None)
+        contributors_before = list(saved.metadata.get("contributors") or [])
+        new_owner = (
+            owner is not None and str(owner) not in contributors_before
+        )
         self._contribute(saved)
         self._save_edge(saved)
+        # Блок 0.8: инициализация/подтверждение trust через TrustManager.
+        self.trust_manager.on_edge_created(saved)
+        if new_owner:
+            self.trust_manager.on_confirmation(
+                saved, owner, source="edge_service:add"
+            )
         self._maybe_auto_promote(saved)
         return saved
 
@@ -287,16 +307,28 @@ class EdgeService:
         )
 
     def negate_edge(self, edge, *, source=None, session_id=None) -> Edge:
-        return self.graph.negate_edge(
+        updated = self.graph.negate_edge(
             edge, source=source, session_id=session_id
         )
+        self.trust_manager.report_conflict(
+            updated,
+            reason="negated",
+            source="edge_service:negate",
+        )
+        return updated
 
     def retract_edge(
         self, edge, *, source=None, turn=None, session_id=None
     ) -> Edge:
-        return self.graph.retract_edge(
+        updated = self.graph.retract_edge(
             edge, source=source, turn=turn, session_id=session_id
         )
+        self.trust_manager.report_conflict(
+            updated,
+            reason="retracted",
+            source="edge_service:retract",
+        )
+        return updated
 
     def restore_edge(
         self,
@@ -354,6 +386,7 @@ class EdgeService:
             scope=scope,
             origin=canonical.origin,
         )
+        self.trust_manager.ensure_edge_trust(mirror)
         self.storage.save_edge(mirror)
         if mirror.source_id in self.graph.nodes and mirror.target_id in self.graph.nodes:
             self.graph._index_edge(mirror)
@@ -509,31 +542,23 @@ class EdgeService:
         return False
 
     def compute_trust(self, edge: Edge) -> tuple[float, int, bool]:
-        policy = self.trust_policy
-        owners = self.distinct_owners(edge)
-        count = len(owners)
-        trust = min(1.0, policy.distinct_owner_weight * count)
-        conflict = self.has_conflict(edge)
-        if conflict:
-            trust = round(trust * policy.conflict_penalty, 6)
-        edge.metadata["trust"] = round(trust, 6)
-        edge.metadata["distinct_owners"] = count
-        if conflict:
-            edge.metadata["conflict"] = True
-        return round(trust, 6), count, conflict
+        return self.trust_manager.compute_trust(edge)
 
     def _maybe_auto_promote(self, edge: Edge) -> Edge:
         if edge.effective_scope != SCOPE_QUARANTINE:
             return edge
+        if _is_system_edge(edge, self.promotion) or (
+            self.trust_manager.trust_origin(edge) == ORIGIN_SYSTEM
+        ):
+            return edge
         if not self.promotion.auto_promote or self.promotion.require_manual_confirm:
             return edge
-        trust, distinct, conflict = self.compute_trust(edge)
-        if conflict:
+        decision = self.trust_manager.evaluate_promotion(edge)
+        self._save_edge(edge)
+        if decision.conflict:
             self._audit_event(edge, "trust_penalty", owner_id=None, before=None)
             return edge
-        if distinct < self.trust_policy.min_distinct_owners:
-            return edge
-        if trust < self.trust_policy.trust_threshold:
+        if not decision.allowed:
             return edge
         try:
             return self.promote(edge.id, promoter_id=None, source="auto:promote")
@@ -558,18 +583,22 @@ class EdgeService:
         before: dict[str, Any] | None,
         source: str | None = None,
         scope: str | None = None,
+        after_extra: dict[str, Any] | None = None,
     ) -> None:
         logger = getattr(self.storage, "log_event", None)
         if logger is None:
             return
+        after: dict[str, Any] = {
+            "scope": edge.scope,
+            "origin": edge.origin,
+            "trust": edge.metadata.get("trust"),
+            "promoted_from": edge.metadata.get("promoted_from"),
+        }
+        if after_extra:
+            after.update(after_extra)
         kwargs: dict[str, Any] = {
             "before": before,
-            "after": {
-                "scope": edge.scope,
-                "origin": edge.origin,
-                "trust": edge.metadata.get("trust"),
-                "promoted_from": edge.metadata.get("promoted_from"),
-            },
+            "after": after,
             "source": source,
             "session_id": self.session_id,
             "owner_id": owner_id,
@@ -616,6 +645,16 @@ class EdgeService:
                 "personal_edge_requires_anonymization: "
                 "personal edge cannot be promoted"
             )
+        before_trust = self.trust_manager.trust_of(edge)
+        before_conflict = edge.metadata.get("conflict") is True
+        stored_distinct = edge.metadata.get("distinct_owners")
+        before_distinct = (
+            stored_distinct
+            if isinstance(stored_distinct, int)
+            and not isinstance(stored_distinct, bool)
+            else len(self.distinct_owners(edge))
+        )
+        raw_consent = edge.metadata.get("consent")
         trust, distinct, conflict = self.compute_trust(edge)
         if conflict and promoter is None:
             raise ValueError("conflict: auto-promotion blocked")
@@ -626,7 +665,21 @@ class EdgeService:
             raise ValueError("not enough distinct owners for promotion")
         if promoter is None and trust < self.trust_policy.trust_threshold:
             raise ValueError("trust below threshold")
+        consent_ok, consent_source = self.trust_manager.has_consent(
+            edge, distinct
+        )
+        if promoter is None and not consent_ok:
+            if consent_source == "consent_denied":
+                raise ValueError("consent denied")
+            raise ValueError("consent required")
+        if (
+            promoter is not None
+            and not admin
+            and raw_consent is False
+        ):
+            raise ValueError("consent denied")
 
+        promoted_trust = self.trust_manager.initial_trust(ORIGIN_PROMOTED)
         # Анонимизация: белый список метаданных.
         anonymized = bool(
             edge.metadata.get("anonymized")
@@ -648,7 +701,7 @@ class EdgeService:
                 "promoted_from": SCOPE_QUARANTINE,
                 "promoted_by": str(promoter) if promoter else "system",
                 "promoted_at": datetime.now(timezone.utc).isoformat(),
-                "trust": trust,
+                "trust": promoted_trust,
             }
         )
         before = {
@@ -661,6 +714,9 @@ class EdgeService:
         edge.owner_id = None
         edge.metadata = clean_metadata
         self._save_edge(edge)
+        self.trust_manager.ensure_source(
+            f"origin:{ORIGIN_PROMOTED}", origin=ORIGIN_PROMOTED
+        )
 
         # Концы-карантинные узлы становятся global (видны в общем срезе).
         for node_id in (edge.source_id, edge.target_id):
@@ -672,6 +728,11 @@ class EdgeService:
                 if node.id in self.graph.nodes:
                     self.graph._index_node(node)
 
+        after_extra: dict[str, Any] = {}
+        if isinstance(raw_consent, bool):
+            after_extra["consent"] = raw_consent
+        if consent_source:
+            after_extra["consent_source"] = consent_source
         self._audit_event(
             edge,
             "promote",
@@ -679,6 +740,19 @@ class EdgeService:
             before=before,
             source=source,
             scope=SCOPE_GLOBAL,
+            after_extra=after_extra or None,
+        )
+        self.trust_manager.record_origin_change(
+            edge,
+            before_trust=before_trust,
+            after_trust=promoted_trust,
+            reason="promote",
+            source=source,
+            origin=ORIGIN_PROMOTED,
+            actor_id=promoter,
+            before_conflict=before_conflict,
+            before_distinct=before_distinct,
+            conflict=False,
         )
         return edge
 
@@ -712,18 +786,32 @@ class EdgeService:
         )
         if not allowed:
             raise PermissionError("actor cannot unpromote this edge")
+        before_trust = self.trust_manager.trust_of(edge)
+        before_conflict = edge.metadata.get("conflict") is True
+        stored_distinct = edge.metadata.get("distinct_owners")
+        before_distinct = (
+            stored_distinct
+            if isinstance(stored_distinct, int)
+            and not isinstance(stored_distinct, bool)
+            else len(self.distinct_owners(edge))
+        )
         before = {
             "scope": edge.effective_scope,
             "origin": edge.origin,
             "owner_id": str(edge.owner_id) if edge.owner_id else None,
         }
+        legacy_trust = self.trust_manager.initial_trust(ORIGIN_LEGACY)
         edge.scope = SCOPE_QUARANTINE
         edge.origin = ORIGIN_LEGACY
         edge.owner_id = None
         edge.metadata["scope"] = SCOPE_QUARANTINE
         edge.metadata["origin"] = ORIGIN_LEGACY
         edge.metadata["unpromoted_by"] = str(actor) if actor else "cli"
+        edge.metadata["trust"] = legacy_trust
         self._save_edge(edge)
+        self.trust_manager.ensure_source(
+            f"origin:{ORIGIN_LEGACY}", origin=ORIGIN_LEGACY
+        )
         self._audit_event(
             edge,
             "unpromote",
@@ -731,5 +819,17 @@ class EdgeService:
             before=before,
             source=source,
             scope=SCOPE_GLOBAL,
+        )
+        self.trust_manager.record_origin_change(
+            edge,
+            before_trust=before_trust,
+            after_trust=legacy_trust,
+            reason="unpromote",
+            source=source,
+            origin=ORIGIN_LEGACY,
+            actor_id=actor,
+            before_conflict=before_conflict,
+            before_distinct=before_distinct,
+            conflict=False,
         )
         return edge

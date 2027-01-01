@@ -55,6 +55,8 @@ class MemoryStorage:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.user_quotas: dict[uuid.UUID, dict[str, Any]] = {}
         self.resource_pool: dict[str, dict[str, Any]] = {}
+        # Блок 0.8: агрегаты доверия источников (origin:* / user:*).
+        self.trust_sources: dict[str, dict[str, Any]] = {}
         self._events_seq = 0
 
     # --- users ---------------------------------------------------------
@@ -446,6 +448,56 @@ class MemoryStorage:
         row["disk_used_mb"] = max(0.0, row["disk_used_mb"] - disk_mb)
         return dict(row)
 
+    # --- trust sources (блок 0.8) -------------------------------------
+
+    def load_trust_source(self, source_key: str) -> dict[str, Any] | None:
+        row = self.trust_sources.get(source_key)
+        return dict(row) if row is not None else None
+
+    def load_trust_sources(self) -> list[dict[str, Any]]:
+        return [
+            dict(row) for _, row in sorted(self.trust_sources.items())
+        ]
+
+    def save_trust_source(
+        self,
+        source_key: str,
+        *,
+        trust: float,
+        confirmation_count: int | None = None,
+        conflict_count: int | None = None,
+    ) -> dict[str, Any]:
+        trust_value = round(min(1.0, max(0.0, float(trust))), 6)
+        existing = self.trust_sources.get(source_key)
+        if confirmation_count is None:
+            confirmation_count = (
+                int(existing["confirmation_count"]) if existing else 0
+            )
+        if conflict_count is None:
+            conflict_count = int(existing["conflict_count"]) if existing else 0
+        row = {
+            "source_key": source_key,
+            "trust": trust_value,
+            "confirmation_count": max(0, int(confirmation_count)),
+            "conflict_count": max(0, int(conflict_count)),
+            "updated_at": datetime.now(),
+        }
+        self.trust_sources[source_key] = row
+        return dict(row)
+
+    def ensure_trust_source(
+        self, source_key: str, trust: float
+    ) -> dict[str, Any]:
+        existing = self.trust_sources.get(source_key)
+        if existing is not None:
+            return dict(existing)
+        return self.save_trust_source(
+            source_key,
+            trust=trust,
+            confirmation_count=0,
+            conflict_count=0,
+        )
+
     # --- helpers -------------------------------------------------------
 
     def truncate_all(self) -> None:
@@ -456,4 +508,5 @@ class MemoryStorage:
         self.sessions.clear()
         self.user_quotas.clear()
         self.resource_pool.clear()
+        self.trust_sources.clear()
         self._events_seq = 0

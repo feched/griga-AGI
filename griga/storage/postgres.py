@@ -688,6 +688,81 @@ class PostgresStorage:
             row = cur.fetchone()
             return dict(row) if row else None
 
+    # --- trust sources (блок 0.8) -------------------------------------
+
+    def load_trust_source(self, source_key: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM trust_sources WHERE source_key = %s",
+                (source_key,),
+            )
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def load_trust_sources(self) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM trust_sources ORDER BY source_key"
+            )
+            return [dict(row) for row in cur.fetchall()]
+
+    def save_trust_source(
+        self,
+        source_key: str,
+        *,
+        trust: float,
+        confirmation_count: int | None = None,
+        conflict_count: int | None = None,
+    ) -> dict[str, Any]:
+        trust_value = round(min(1.0, max(0.0, float(trust))), 6)
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO trust_sources (
+                    source_key, trust, confirmation_count, conflict_count
+                )
+                VALUES (%s, %s, COALESCE(%s, 0), COALESCE(%s, 0))
+                ON CONFLICT (source_key) DO UPDATE SET
+                    trust = EXCLUDED.trust,
+                    confirmation_count = COALESCE(
+                        %s, trust_sources.confirmation_count
+                    ),
+                    conflict_count = COALESCE(
+                        %s, trust_sources.conflict_count
+                    ),
+                    updated_at = now()
+                RETURNING *
+                """,
+                (
+                    source_key,
+                    trust_value,
+                    confirmation_count,
+                    conflict_count,
+                    confirmation_count,
+                    conflict_count,
+                ),
+            )
+            return dict(cur.fetchone())
+
+    def ensure_trust_source(
+        self, source_key: str, trust: float
+    ) -> dict[str, Any]:
+        trust_value = round(min(1.0, max(0.0, float(trust))), 6)
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO trust_sources (source_key, trust)
+                VALUES (%s, %s)
+                ON CONFLICT (source_key) DO NOTHING
+                """,
+                (source_key, trust_value),
+            )
+            cur.execute(
+                "SELECT * FROM trust_sources WHERE source_key = %s",
+                (source_key,),
+            )
+            return dict(cur.fetchone())
+
     # --- maintenance ---------------------------------------------------
 
     def truncate_all(self) -> None:
@@ -695,7 +770,7 @@ class PostgresStorage:
         with self._cursor() as cur:
             cur.execute(
                 "TRUNCATE TABLE graph_events, edges, nodes, users, "
-                "sessions, user_quotas, resource_pool CASCADE"
+                "sessions, user_quotas, resource_pool, trust_sources CASCADE"
             )
 
     def close(self) -> None:

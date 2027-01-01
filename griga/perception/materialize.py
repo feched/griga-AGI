@@ -540,6 +540,14 @@ def _apply_statement(
         )
         if service is not None:
             service.add_edge(candidate, session_id=session_id)
+            if metadata_extra and metadata_extra.get("validation") == "conflict":
+                trust_manager = getattr(service, "trust_manager", None)
+                if trust_manager is not None:
+                    trust_manager.report_conflict(
+                        existing,
+                        reason="validation_conflict",
+                        source="materialize:validator",
+                    )
         else:
             graph.add_edge(candidate, session_id=session_id)
         return subject, obj, None, False
@@ -560,6 +568,14 @@ def _apply_statement(
     edge = _new_edge(subject, obj, statement, owner_id, weight, metadata)
     if service is not None:
         service.add_edge(edge, session_id=session_id)
+        if metadata.get("validation") == "conflict":
+            trust_manager = getattr(service, "trust_manager", None)
+            if trust_manager is not None:
+                trust_manager.report_conflict(
+                    edge,
+                    reason="validation_conflict",
+                    source="materialize:validator",
+                )
     else:
         graph.add_edge(edge, session_id=session_id)
     return subject, obj, edge, subject_created or object_created
@@ -1009,6 +1025,25 @@ def apply_parse(
         remember(subject)
         remember(obj)
         created_edges.append(edge)
+
+    # Блок 0.8: materialize только сообщает о конфликтах/погашении;
+    # trust понижает TrustManager (идемпотентно). Легаси (service=None)
+    # ничего не пишет.
+    if service is not None:
+        trust_manager = getattr(service, "trust_manager", None)
+        if trust_manager is not None:
+            for edge in retracted_edges:
+                trust_manager.report_conflict(
+                    edge,
+                    reason="retracted",
+                    source="materialize:retract",
+                )
+            for edge in negated_edges:
+                trust_manager.report_conflict(
+                    edge,
+                    reason="negated",
+                    source="materialize:negate",
+                )
 
     return AppliedParse(
         created_nodes=tuple(created_nodes),

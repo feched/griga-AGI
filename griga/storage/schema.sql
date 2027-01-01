@@ -182,3 +182,18 @@ CREATE TABLE IF NOT EXISTS resource_pool (
     CONSTRAINT chk_resource_pool_slots CHECK (slots_used <= slots_limit),
     CONSTRAINT chk_resource_pool_disk CHECK (disk_used_mb <= disk_limit_mb)
 );
+
+-- =====================================================================
+-- Блок 0.8 «Доверие (минимум)»: агрегат доверия источника.
+-- Аддитивно и идемпотентно; существующие таблицы/индексы не меняются.
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS trust_sources (
+    source_key TEXT PRIMARY KEY,
+    trust REAL NOT NULL CHECK (trust >= 0.0 AND trust <= 1.0),
+    confirmation_count INTEGER NOT NULL DEFAULT 0
+        CHECK (confirmation_count >= 0),
+    conflict_count INTEGER NOT NULL DEFAULT 0
+        CHECK (conflict_count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -463,6 +463,15 @@ class Reflection:
             # Менялись только метаданные — сохраняем ребро целиком через
             # сервис (не пишем в storage в обход, D-02).
             self.edge_service.save_edge(edge)
+        # Блок 0.8: Reflection только сообщает о конфликте; trust понижает
+        # единый TrustManager в EdgeService (идемпотентно по активному
+        # конфликту). conflict_slot trust не штрафует.
+        if changed:
+            self.edge_service.trust_manager.report_conflict(
+                edge,
+                reason="conflict_triple",
+                source="reflection:conflict_triple",
+            )
         if changed:
             record(
                 EdgeChange(
