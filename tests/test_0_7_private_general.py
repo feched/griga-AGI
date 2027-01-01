@@ -481,7 +481,7 @@ def test_acl_user_graph_cannot_write_global_inferred():
             )
         )
     # Системный безвладельческий контекст пишет global+inferred без ошибки.
-    system_graph = KnowledgeGraph(storage, owner_id=None)
+    system_graph = KnowledgeGraph(storage, owner_id=None, system_context=True)
     good = system_graph.add_node(
         Node(
             "good_global",
@@ -602,6 +602,6 @@ def test_reflection_aggregate_delta_is_pure_and_contains_no_ids():
     assert UUID_RE.search(raw) is None
     assert "owner_id" not in data and "session_id" not in data
     legacy = Dialogue(
-        KnowledgeGraph(MemoryStorage()), _config(), learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), _config(), learning=False
     )
     assert legacy.reflection_aggregate_delta() is None

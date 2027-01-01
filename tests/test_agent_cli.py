@@ -142,7 +142,7 @@ def test_agent_parser_defaults():
 
 
 def test_export_snapshot_writes_json(tmp_path):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     target = tmp_path / "snapshot.json"
 
     written = _export_snapshot(graph, str(target))

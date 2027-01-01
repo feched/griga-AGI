@@ -9,7 +9,7 @@ from griga.storage.memory import MemoryStorage
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def test_property_question_aggregates_all_values(graph):

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import uuid
 from collections import defaultdict
 from typing import Iterable
@@ -65,10 +68,14 @@ class KnowledgeGraph:
         include_quarantine: bool = False,
         enforce_acl: bool = True,
         session_meta: SessionMeta | None = None,
+        system_context: bool = False,
     ) -> None:
+        if owner_id is not None and system_context:
+            raise ValueError("system_context requires owner_id=None")
         self.storage = storage
         self.session_meta = session_meta
         self.owner_id = owner_id
+        self.system_context = bool(system_context)
         self.include_global = include_global
         # M47.3 (ADR-047 §5): при заданной сессии session-рёбра чужих
         # сессий не индексируются. None — старое поведение (тесты/eval).
@@ -121,17 +128,6 @@ class KnowledgeGraph:
             self._index_edge(edge)
         return self
 
-    def for_owner(self, owner_id: uuid.UUID) -> "KnowledgeGraph":
-        """Новое представление графа: общий слой + подграф пользователя."""
-        return KnowledgeGraph(
-            self.storage,
-            owner_id=owner_id,
-            session_id=self.session_id,
-            include_quarantine=self.include_quarantine,
-            enforce_acl=self.enforce_acl,
-            session_meta=self.session_meta,
-        )
-
     def for_session(self, session_id: str | None) -> "KnowledgeGraph":
         """Новое представление того же графа в контексте другой сессии."""
         return KnowledgeGraph(
@@ -143,6 +139,7 @@ class KnowledgeGraph:
             include_quarantine=self.include_quarantine,
             enforce_acl=self.enforce_acl,
             session_meta=self.session_meta,
+            system_context=self.system_context,
         )
 
     def clear(self) -> None:
@@ -383,18 +380,13 @@ class KnowledgeGraph:
     def get_in_edges(self, node_id: uuid.UUID) -> list[Edge]:
         return list(self._in_edges.get(node_id, []))
 
-    def neighbors(self, node_id: uuid.UUID) -> set[uuid.UUID]:
-        result = {edge.target_id for edge in self._out_edges.get(node_id, [])}
-        result.update(edge.source_id for edge in self._in_edges.get(node_id, []))
-        return result
-
     # --- writes --------------------------------------------------------
 
     def _is_user_context(self, session_id: str | None = None) -> bool:
-        # Легаси-контекст KnowledgeGraph(storage) без владельца сохраняет
-        # прежнее поведение (риск-митигация плана 0.2); ACL-запрет записи в
-        # general действует в графе пользователя (owner_id задан).
-        return self.owner_id is not None
+        # D-05: ACL активен всегда, независимо от owner_id; явный
+        # system_context=True — единственный способ писать global без
+        # системного/промоутнутого origin.
+        return not self.system_context
 
     def _check_acl_write(
         self,
@@ -403,12 +395,14 @@ class KnowledgeGraph:
         origin: str | None,
         session_id: str | None = None,
     ) -> None:
-        """ACL-03: в пользовательском контексте general только system/promoted."""
-        if not self.enforce_acl or not self._is_user_context():
+        """ACL-03: general — только system/promoted или system_context."""
+        if not self.enforce_acl:
             return
         if scope != SCOPE_GLOBAL:
             return
         if origin in {ORIGIN_SYSTEM, ORIGIN_PROMOTED}:
+            return
+        if self.system_context:
             return
         raise ScopeViolationError(
             "direct write to general is forbidden; use quarantine/promotion"
@@ -420,6 +414,13 @@ class KnowledgeGraph:
         Если такой же (имя+тип+владелец) уже есть — возвращает существующий:
         дедупликация важнее, чем создание второго «Растения».
         """
+        # Блок 0.4: новые узлы не должны получать NULL scope/origin.
+        if node.scope is None or node.origin is None:
+            default_scope, default_origin = default_node_layer(node)
+            if node.scope is None:
+                node.scope = default_scope
+            if node.origin is None:
+                node.origin = default_origin
         scope = node.scope or str(node.metadata.get("scope") or "")
         origin = node.origin or (
             str(node.metadata.get("origin")) if node.metadata.get("origin") else None
@@ -428,13 +429,6 @@ class KnowledgeGraph:
             self._check_acl_write(
                 scope=scope, origin=origin, session_id=session_id
             )
-        # Блок 0.4: новые узлы не должны получать NULL scope/origin.
-        if node.scope is None or node.origin is None:
-            default_scope, default_origin = default_node_layer(node)
-            if node.scope is None:
-                node.scope = default_scope
-            if node.origin is None:
-                node.origin = default_origin
         existing = self.find_node(node.name, node.node_type, node.owner_id)
         if existing is not None:
             return existing
@@ -445,22 +439,14 @@ class KnowledgeGraph:
             "node",
             node.id,
             "create",
-            after=node.to_row(),
-            source=node.metadata.get("source"),
+            after=self._audit_entity_payload("node", node),
+            source=self._audit_source_code(node.metadata),
             session_id=session_id or self.session_id,
             scope=node.effective_scope,
         )
         return node
 
     def add_edge(self, edge: Edge, *, session_id: str | None = None) -> Edge:
-        scope = edge.scope or str(edge.metadata.get("scope") or "")
-        origin = edge.origin or (
-            str(edge.metadata.get("origin")) if edge.metadata.get("origin") else None
-        )
-        if scope:
-            self._check_acl_write(
-                scope=scope, origin=origin, session_id=session_id
-            )
         source = self.nodes.get(edge.source_id)
         target = self.nodes.get(edge.target_id)
         if source is None or target is None:
@@ -482,6 +468,14 @@ class KnowledgeGraph:
                 edge.scope = default_scope
             if edge.origin is None:
                 edge.origin = default_origin
+        scope = edge.scope or str(edge.metadata.get("scope") or "")
+        origin = edge.origin or (
+            str(edge.metadata.get("origin")) if edge.metadata.get("origin") else None
+        )
+        if scope:
+            self._check_acl_write(
+                scope=scope, origin=origin, session_id=session_id
+            )
 
         existing = self.find_edge(
             edge.source_id, edge.target_id, edge.relation_type
@@ -543,8 +537,8 @@ class KnowledgeGraph:
             "edge",
             edge.id,
             "create",
-            after=edge.to_row(),
-            source=edge.metadata.get("source"),
+            after=self._audit_entity_payload("edge", edge),
+            source=self._audit_source_code(edge.metadata),
             session_id=session_id
             or edge.metadata.get("session_id")
             or self.session_id,
@@ -986,6 +980,71 @@ class KnowledgeGraph:
                 self._by_name.pop(bucket_key, None)
 
     # --- audit ---------------------------------------------------------
+
+    _AUDIT_SOURCE_RE = re.compile(r"^[a-z0-9_:-]{1,32}$")
+
+    @staticmethod
+    def _metadata_sha256(metadata: dict | None) -> str:
+        canonical = json.dumps(
+            metadata or {},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _audit_source_code(cls, metadata: dict | None) -> str:
+        """Короткий код source для audit-события; сырой текст — redacted."""
+        meta = metadata or {}
+        if isinstance(meta.get("source_code"), str):
+            code = str(meta["source_code"])
+            if cls._AUDIT_SOURCE_RE.match(code):
+                return code
+        value = meta.get("source")
+        if isinstance(value, str) and cls._AUDIT_SOURCE_RE.match(value):
+            return value
+        return "redacted"
+
+    @classmethod
+    def _audit_entity_payload(cls, entity_type: str, entity) -> dict:
+        """Белый список полей create-аудита: без metadata-значений и имён."""
+        metadata = getattr(entity, "metadata", None) or {}
+        keys = sorted(str(key) for key in metadata)
+        payload = {
+            "id": getattr(entity, "id", None),
+            "scope": getattr(entity, "effective_scope", None),
+            "origin": getattr(entity, "origin", None),
+            "owner_id": getattr(entity, "owner_id", None),
+            "metadata_keys": keys,
+            "metadata_sha256": cls._metadata_sha256(metadata),
+        }
+        if entity_type == "node":
+            payload.update(
+                {
+                    "type": getattr(getattr(entity, "node_type", None), "value", None)
+                    or str(getattr(entity, "node_type", "")),
+                    "confidence": getattr(entity, "confidence", None),
+                    "name_sha256": hashlib.sha256(
+                        str(getattr(entity, "name", "")).encode("utf-8")
+                    ).hexdigest(),
+                }
+            )
+        else:
+            payload.update(
+                {
+                    "source_id": getattr(entity, "source_id", None),
+                    "target_id": getattr(entity, "target_id", None),
+                    "relation_type": getattr(
+                        getattr(entity, "relation_type", None), "value", None
+                    )
+                    or str(getattr(entity, "relation_type", "")),
+                    "weight": getattr(entity, "weight", None),
+                    "status": getattr(entity, "status", None),
+                }
+            )
+        return payload
 
     def _audit(
         self,

@@ -27,7 +27,7 @@ def parser():
 
 
 def make_graph() -> tuple[KnowledgeGraph, Node, Node]:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     essence = Node(name="сущность", node_type=NodeType.CONCEPT)
     node = Node(name="узел", node_type=NodeType.CONCEPT)
     graph.add_node(essence)

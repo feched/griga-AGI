@@ -119,6 +119,29 @@
 вызова стилиста. Хук `Spreader.on_activate(node, context)` — no-op по
 умолчанию, точка расширения для M51.
 
+### 2.4. Схема метаданных узлов и рёбер (DEBT-303)
+
+Метаданные — свободный JSON; обязательные/типовые поля (блок 0.2–0.9):
+
+- **Узел** (`Node.metadata`): `source` (короткий код или исходный текст факта — остаточное
+  ограничение Phase 0), `phrase`/`description` (текст происхождения), `pos`/`form` (часть речи
+  и форма), `seed` (`self_model`), `azbuka_section`, `case_sensitive`, `language`,
+  `scope`/`origin` (дублируются колонками, блок 0.2/0.4), `kind` для служебных узлов
+  (`gestalt`, `answer_trace`, `dream_replay`, `reflection`, `session_episode`,
+  `reflection_aggregate`, `general_reflection`), `service: bool`, `created_at` (ISO для
+  `answer_trace`), `date`/`date_label`/`time` (события M19), `action`/`action_form`,
+  `schema`.
+- **Ребро** (`Edge.metadata`): `status` (`asserted`/`confirmed`/`negated`/`retracted`/`strange`),
+  `label`, `source`, `asserted_by`/`asserted_turn`, `confirmed_by`/`confirmed_turn`/
+  `confirmed_session_id`, `retracted_by`/`retracted_turn`, `negated_by`,
+  `validation`/`conflicts_with`/`conflict_reason`, `trust` (0.8), `consent` (0.8),
+  `session_id` (scope=session), `kind`/`weak` (weak-метки BUG-014), `seed`.
+- **Pattern-узел** (`NodeType.PATTERN`, только системный in-memory граф): `schema`,
+  `pattern_id`, `kind` (`lexicon|regex|syntax|ontology|frame`), `language`, `priority`,
+  `enabled`, `match`, `emit`, `bank_version`, `source`, `order`, `service=True`.
+- **Audit-событие create** (`graph_events.after`): белый список — `id`, тип/владелец/слой,
+  `metadata_keys`, `metadata_sha256`; сырые значения metadata и имена не пишутся.
+
 ## 3. Восприятие
 
 Два парсера (`griga/perception/`):
@@ -291,20 +314,22 @@ restore_context}`. При равном покрытии побеждает symbo
 
 ## 10. Открытые вопросы
 
-Полный реестр — [DEBT.md](DEBT.md) (58 записей `open`/`partial`, включая
-8 P1: `DEBT-001`, `DEBT-003`, `DEBT-007`, `DEBT-013`, `DEBT-015`,
-`DEBT-101`, `DEBT-102`, `DEBT-112`).
-Ключевые архитектурные:
+Полный реестр — [DEBT.md](DEBT.md) (триаж 0.1: 130 уникальных ID; блок 0.9 закрыл
+7 долгов Phase 0.9 — `DEBT-004`, `DEBT-107`, `DEBT-110`, `DEBT-111`, `DEBT-301`,
+`DEBT-303`, `DEBT-304` — и `DEBT-015`, `DEBT-328`, `DEBT-101`, `DEBT-014`).
+Открытыми остаются, в частности:
 
-- причинность и заземление (`вызывает`/`предшествует`/`необходимо_для`,
-  `DEBT-003`, ADR-013 — TBD);
-- критерии `это`/`часть`/`свойство` (`DEBT-007`, `DEBT-006`);
-- транзакции, снапшоты/rollback, миграции схемы (`DEBT-101`–`103`);
-- `scope=shared` и общий доступ (`DEBT-331`, план M51);
-- логика убеждений/речевых актов и «ты понял?» по всей истории
-  (`DEBT-310`/`311`, M46-хвосты);
-- мультиязычность парсера и символических шаблонов (`DEBT-328`,
-  `DEBT-205`).
+- продуктово-юридические вопросы Phase 1: лицензия (`DEBT-001`), роли/approval-gate
+  (`DEBT-013`, позже — Phase 1/2);
+- причинность и заземление (`DEBT-003`, ADR-013 — TBD), критерии
+  `это`/`часть`/`свойство` (`DEBT-007`, `DEBT-006`);
+- снапшоты/rollback и версия схемы (`DEBT-102`, `DEBT-103`; атомарность
+  графа+аудита принята как ограничение single-process, `DEBT-101` закрыт);
+- `scope=shared` и общий доступ (`DEBT-331`);
+- мультиязычность парсера/шаблонов (`DEBT-205`; `DEBT-328` закрыт для ru-движка,
+  en/zh-данные — Phase 2).
+ADR 0.2–0.8 отсутствуют — их текст пишет пользователь (входы в
+`bug-reports/phase0-0X/12-adr-input.md`, индекс — `bug-reports/phase0-09/12-adr-input.md`).
 
 ## 11. ADR (журнал решений)
 
@@ -333,6 +358,9 @@ restore_context}`. При равном покрытии побеждает symbo
 | ADR-047 | Belief-state и Верификатор | accepted | `adr/0047-belief-state-and-verifier-granularity.md` |
 | ADR-048 | Азбука | accepted | `adr/0048-azbuka.md` |
 | ADR-050 | Контекст и остаточная активация | accepted | `adr/0050-context-and-lingering-activation.md` |
+| ADR-051 | Reflection v0 — пост-сессионный пересмотр графа (M51) | accepted | `adr/0051-reflection-v0.md` |
+| ADR 0.2–0.8 | Блоки Phase 0 «Разграничение», «Сессии», «Время/логи», «Realizer без LLM», «Трассировка», «Рефлексия v1», «Доверие» | отсутствует (текст — за пользователем) | — |
+| ADR 0.9 | «Хвосты» — вход/проект решений (не ADR) | отсутствует (за пользователем) | `bug-reports/phase0-09/12-adr-input.md` |
 
 ## 12. Ссылки
 

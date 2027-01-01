@@ -132,7 +132,7 @@ def test_config_has_only_realizer_backend_section():
 
 def test_dialogue_has_no_removed_fields_and_works_without_network():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), Config(), learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), Config(), learning=False
     )
     for name in (
         "sty" + "list",

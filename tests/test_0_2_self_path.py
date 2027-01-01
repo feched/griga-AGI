@@ -23,7 +23,7 @@ from griga.storage.memory import MemoryStorage
 
 def _self_graph():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     self_node = graph.add_node(
         Node("Гриша", NodeType.SELF, scope=SCOPE_GLOBAL, origin=ORIGIN_SYSTEM)
     )
@@ -57,10 +57,10 @@ def test_self_core_global_system_dynamic_self_scope():
     assert core.effective_scope == SCOPE_GLOBAL
     assert core.origin == ORIGIN_SYSTEM
     assert dynamic.effective_scope == SCOPE_SELF
-    ordinary = KnowledgeGraph(storage)
+    ordinary = KnowledgeGraph(storage, system_context=True)
     assert core.id in ordinary.edges
     assert dynamic.id not in ordinary.edges
-    with_self = KnowledgeGraph(storage, include_self=True)
+    with_self = KnowledgeGraph(storage, include_self=True, system_context=True)
     assert dynamic.id in with_self.edges
 
 

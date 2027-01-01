@@ -180,7 +180,7 @@ def test_heuristic_fallback_without_udpipe():
 
 
 def test_apply_parse_writes_only_facts(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     result = parser.parse(
         "Трава — это растение. Трава зелёная. Трава не синяя. "
         "Трава растёт на газоне?"
@@ -204,7 +204,7 @@ def test_apply_parse_writes_only_facts(parser):
 
 
 def test_apply_parse_is_idempotent(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     result = parser.parse("Трава — это растение. Трава растёт на газоне.")
 
     first = apply_parse(result, graph)

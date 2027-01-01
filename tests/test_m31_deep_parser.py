@@ -120,7 +120,7 @@ def test_sentence_split_does_not_break_abbreviations():
 
 def test_reingest_does_not_duplicate_facts():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     parser = _parser()
     text = (
         "Солнце — это звезда. "

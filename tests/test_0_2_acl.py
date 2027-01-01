@@ -79,7 +79,7 @@ def test_acl_02_activation_does_not_pull_other_user_edges():
     """ACL-02: активация не тянет из user:{other}."""
     storage = MemoryStorage()
     user_a, user_b = uuid.uuid4(), uuid.uuid4()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     root = graph.add_node(Node("root"))
     secret = graph.add_node(Node("секрет", owner_id=user_a, scope=SCOPE_USER))
     edge = graph.add_edge(
@@ -136,7 +136,7 @@ def test_acl_03_direct_general_write_refused():
 def test_acl_04_self_fact_is_not_world_fact():
     """ACL-04: self-узел/self-ребро не выводится как факт о мире."""
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     self_node = graph.add_node(
         Node("Гриша", NodeType.SELF, scope=SCOPE_GLOBAL, origin=ORIGIN_SYSTEM)
     )
@@ -166,9 +166,9 @@ def test_acl_04_self_fact_is_not_world_fact():
         metadata={"scope": SCOPE_SELF},
     )
     storage.save_edge(dynamic)
-    ordinary = KnowledgeGraph(storage)
+    ordinary = KnowledgeGraph(storage, system_context=True)
     assert dynamic.id not in ordinary.edges
-    with_self = KnowledgeGraph(storage, include_self=True)
+    with_self = KnowledgeGraph(storage, include_self=True, system_context=True)
     assert dynamic.id in with_self.edges
 
 

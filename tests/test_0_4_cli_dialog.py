@@ -265,7 +265,7 @@ def test_dialogue_resume_episode_restores_history_and_not_activation():
 
     with pytest.raises(ValueError, match="resume_episode mismatch"):
         Dialogue(
-            KnowledgeGraph(storage),
+            KnowledgeGraph(storage, system_context=True),
             cfg,
             session_id="other",
             resume_episode=episode,
@@ -274,7 +274,7 @@ def test_dialogue_resume_episode_restores_history_and_not_activation():
 
 def test_dialogue_legacy_without_meta_still_works():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         _cfg(),
         session_id="legacy-04",
         learning=False,

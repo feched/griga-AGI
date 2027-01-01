@@ -29,7 +29,7 @@ def parser():
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def make_dialogue(graph, parser):

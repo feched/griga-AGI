@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from griga.config import Config, LearningConfig
-from griga.graph.edge import Edge  # noqa: F401
 from griga.graph.edge_service import EdgeService
 from griga.graph.graph import KnowledgeGraph
 

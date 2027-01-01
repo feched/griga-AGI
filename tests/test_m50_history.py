@@ -36,7 +36,7 @@ def make_dialogue(
     graph: KnowledgeGraph | None = None,
 ) -> Dialogue:
     return Dialogue(
-        graph if graph is not None else KnowledgeGraph(MemoryStorage()),
+        graph if graph is not None else KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         learning=False,
     )
@@ -151,7 +151,7 @@ def test_restore_skips_restore_snapshots():
 
 
 def test_restore_uses_snapshot_final_response_without_realize():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = make_dialogue(graph=graph)
     node = graph.add_node(Node("A"))
     dialogue.session_history.append(
@@ -181,7 +181,7 @@ def test_restore_uses_snapshot_final_response_without_realize():
 
 
 def test_restore_activation_clamps_and_falls_back_for_missing_levels():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = make_dialogue(graph=graph)
     node = graph.add_node(Node("A"))
     missing = graph.add_node(Node("B"))

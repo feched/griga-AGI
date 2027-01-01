@@ -95,7 +95,7 @@ def test_parse_bug_turn_matches_log(parser):
 
 
 def test_indirect_role_negation_retracts_creator_edge_keeps_weight(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph,
         "создатель",
@@ -122,7 +122,7 @@ def test_indirect_role_negation_retracts_creator_edge_keeps_weight(parser):
 
 
 def test_retracted_creator_is_restorable(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph,
         "создатель",
@@ -142,7 +142,7 @@ def test_retracted_creator_is_restorable(parser):
 
 
 def test_negation_without_existing_edge_does_not_crash(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
 
     applied = apply_parse(
         parser.parse(BUG_TEXT), graph, turn_index=2
@@ -154,7 +154,7 @@ def test_negation_without_existing_edge_does_not_crash(parser):
 
 
 def test_retracted_creator_absent_from_next_plan_claims(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     creator_edge = seed_user_edge(
         graph,
         "создатель",
@@ -192,7 +192,7 @@ def test_retracted_creator_absent_from_next_plan_claims(parser):
 
 
 def test_direct_creator_negation_retracts_role_and_keeps_weight(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph,
         "создатель",
@@ -208,7 +208,7 @@ def test_direct_creator_negation_retracts_role_and_keeps_weight(parser):
 
 
 def test_place_and_weak_edge_not_retracted_by_negation(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     place_edge = seed_user_edge(
         graph,
         "магазин",
@@ -233,7 +233,7 @@ def test_place_and_weak_edge_not_retracted_by_negation(parser):
 
 
 def test_place_node_not_retracted_under_indirect_negation(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     place_edge = seed_user_edge(
         graph,
         "магазин",
@@ -252,7 +252,7 @@ def test_place_node_not_retracted_under_indirect_negation(parser):
 
 
 def test_indirect_name_negation_does_not_retract_name(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     name_edge = seed_user_edge(
         graph,
         "саша",
@@ -271,7 +271,7 @@ def test_indirect_name_negation_does_not_retract_name(parser):
 
 
 def test_direct_name_negation_does_not_erase_name_node_or_edge(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     name_edge = seed_user_edge(
         graph,
         "саша",
@@ -296,7 +296,7 @@ def test_direct_name_negation_does_not_erase_name_node_or_edge(parser):
 
 
 def test_asserted_role_in_same_turn_not_retracted():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph,
         "создатель",

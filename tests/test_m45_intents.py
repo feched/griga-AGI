@@ -29,7 +29,7 @@ def parser():
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def add_profile_edge(graph, lemma: str, label: str, node_type=NodeType.CONCEPT):
@@ -59,7 +59,7 @@ def test_davai_with_far_dialogue_verb_is_small_talk(parser):
 
 
 def test_command_with_action_verb_is_refused():
-    dialogue = Dialogue(KnowledgeGraph(MemoryStorage()), learning=False)
+    dialogue = Dialogue(KnowledgeGraph(MemoryStorage(), system_context=True), learning=False)
     turn = dialogue.turn("Расскажи анекдот.")
     assert turn.intent == "отказать"
 
@@ -70,7 +70,7 @@ def test_invitation_without_action_is_not_refused(parser):
 
 
 def test_long_meta_discussion_is_dialogue():
-    dialogue = Dialogue(KnowledgeGraph(MemoryStorage()), learning=False)
+    dialogue = Dialogue(KnowledgeGraph(MemoryStorage(), system_context=True), learning=False)
     turn = dialogue.turn(
         "смотри, мы только что обсуждали то, что я твой создатель, ты "
         "говоришь что это не так и что ты вообще не веришь мне, это "

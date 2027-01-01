@@ -19,7 +19,7 @@ from griga.graph.edge import (
     Edge,
 )
 from griga.graph.graph import KnowledgeGraph
-from griga.graph.node import Node, NodeType
+from griga.graph.node import Node
 from griga.graph.relations import RelationType
 from griga.storage.memory import MemoryStorage
 from griga.thinking.spreader import Spreader
@@ -32,7 +32,7 @@ CONFIG = Config(
 
 
 def make_graph() -> KnowledgeGraph:
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def add_node(graph: KnowledgeGraph, name: str) -> Node:

@@ -9,7 +9,6 @@ from griga.dialogue import Dialogue
 from griga.graph.edge import STATUS_CONFIRMED, Edge
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import NodeType
-from griga.graph.relations import RelationType
 from griga.interfaces.cli import _run_reflect, build_parser
 from griga.learning.episode import load_episode
 from griga.storage.memory import MemoryStorage
@@ -42,7 +41,7 @@ def find_edge_by_target(
 
 def test_session_reflection_visible_in_next_turn_memory():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = make_dialogue(graph, "s-reflection")
     dialogue.turn("я люблю кофе")
     dialogue.turn("я люблю кофе")
@@ -56,7 +55,7 @@ def test_session_reflection_visible_in_next_turn_memory():
     assert coffee_edge.status == STATUS_CONFIRMED
 
     # Следующий ход — в новой сессии на том же хранилище (как новый процесс).
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     next_dialogue = make_dialogue(graph2, "s-next")
     result = next_dialogue.turn("что я люблю?")
 
@@ -69,7 +68,7 @@ def test_session_reflection_visible_in_next_turn_memory():
 
 def test_reflection_event_and_episode_persisted():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = make_dialogue(graph, "s-persist")
     dialogue.turn("я живу в Москве")
     dialogue.turn("я живу в Питере")
@@ -132,7 +131,7 @@ def test_cli_reflect_command(capsys):
     assert args.session == "s-cli"
 
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = make_dialogue(graph, "s-cli")
     dialogue.turn("я живу в Москве")
     dialogue.turn("я живу в Питере")

@@ -5,7 +5,6 @@ import pytest
 from griga.config import Config
 from griga.graph.graph import KnowledgeGraph
 from griga.perception import PerceptionParser
-from griga.perception.models import Statement
 from griga.storage.memory import MemoryStorage
 from griga.speech.verifier import Verifier
 
@@ -17,7 +16,7 @@ def parser():
 
 @pytest.fixture()
 def verifier(parser):
-    return Verifier(parser=parser, graph=KnowledgeGraph(MemoryStorage()), language="ru")
+    return Verifier(parser=parser, graph=KnowledgeGraph(MemoryStorage(), system_context=True), language="ru")
 
 
 def test_speech_act_is_not_hallucination(verifier):

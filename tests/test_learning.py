@@ -33,7 +33,7 @@ class MemoryStorage:
 
 
 def make_graph():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     grass = graph.add_node(Node("трава"))
     plant = graph.add_node(Node("растение"))
     lawn = graph.add_node(Node("газон"))
@@ -171,7 +171,7 @@ def test_graph_update_edge_weight_clamps_and_persists():
 
 
 def test_dialogue_reinforces_edge_after_fact():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(graph)
 
     turn = dialogue.turn("Трава — это растение.")
@@ -187,7 +187,7 @@ def test_dialogue_reinforces_edge_after_fact():
 
 
 def test_dialogue_learning_can_be_disabled():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(graph, learning=False)
 
     turn = dialogue.turn("Трава — это растение.")
@@ -203,7 +203,7 @@ def test_dialogue_learning_can_be_disabled():
 
 
 def test_dialogue_forgets_every_configured_turn():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     config = Config(learning=LearningConfig(forgetting_every_turns=1))
     dialogue = Dialogue(graph, config)
 

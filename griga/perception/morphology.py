@@ -106,7 +106,19 @@ class Morphology:
     """Тонкая обёртка над pymorphy2 с кэшем разборов."""
 
     def __init__(self) -> None:
-        self._morph = pymorphy2.MorphAnalyzer()
+        import warnings
+
+        # DEBT-111: pymorphy2 0.9.1 использует inspect.getargspec() (Python
+        # 3.10 его ещё поддерживает, но выдаёт DeprecationWarning). Фильтр
+        # узкий: только это предупреждение из pymorphy2 на время init.
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=r"inspect\.getargspec\(\) is deprecated.*",
+                category=DeprecationWarning,
+                module=r"pymorphy2(\..*)?",
+            )
+            self._morph = pymorphy2.MorphAnalyzer()
         self._cache: dict[str, Any] = {}
         self._known_cache: dict[str, bool] = {}
         self._ordinal_cache: dict[str, bool] = {}

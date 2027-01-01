@@ -39,7 +39,7 @@ def parser() -> PerceptionParser:
 
 
 def make_dialogue(parser, tmp_path):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     grass = graph.add_node(Node("трава"))
     plant = graph.add_node(Node("растение"))
     graph.add_edge(
@@ -152,7 +152,7 @@ def test_dialogue_trace_records_verifier_rejection(tmp_path, parser):
 
 
 def test_dialogue_without_trace_creates_no_logger(tmp_path, parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         Config(),

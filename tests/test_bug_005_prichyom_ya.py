@@ -52,7 +52,7 @@ def parser():
 
 def make_graph() -> KnowledgeGraph:
     """Граф из живого лога бага + узел «узел» как ловушка fallback."""
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     user = graph.add_node(Node(name="пользователь", node_type=NodeType.USER))
     essence = graph.add_node(Node(name="сущность", node_type=NodeType.CONCEPT))
     friend = graph.add_node(Node(name="друг", node_type=NodeType.CONCEPT))

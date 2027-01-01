@@ -127,7 +127,7 @@ def test_http_live_endpoint_and_old_scopes():
 
 def test_max_nodes_truncates_snapshot():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     for name in ("а", "б", "в", "г", "д"):
         graph.add_node(Node(name, scope="global", origin="system"))
     config = Config(visualization=VisualizationConfig(max_nodes=2))

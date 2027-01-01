@@ -38,7 +38,6 @@ from griga.perception.morphology import (
 )
 from griga.speech.constructions import (
     Construction,
-    GraphPattern,
     SlotSpec,
     by_intent,
     load_constructions,

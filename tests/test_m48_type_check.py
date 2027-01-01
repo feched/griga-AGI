@@ -21,7 +21,7 @@ def parser():
 
 def make_dialogue(parser) -> Dialogue:
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(memory=MemoryConfig(top_k=8)),
         parser=parser,
         learning=False,
@@ -141,7 +141,7 @@ def test_incompatible_user_edge_is_not_visible_as_active(parser):
 
 
 def test_legacy_works_as_name_becomes_strange_in_dialogue(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     user = graph.add_node(Node("пользователь", NodeType.USER))
     sasha = graph.add_node(Node("саша", NodeType.CONCEPT))
     doctor = graph.add_node(Node("врач", NodeType.CONCEPT))

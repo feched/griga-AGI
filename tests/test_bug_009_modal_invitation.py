@@ -44,7 +44,7 @@ def parser(request):
 
 def make_dialogue(parser):
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         learning=False,
         parser=parser,
     )
@@ -72,7 +72,7 @@ def test_phrase_is_dialogue_invitation(parser, phrase):
 @pytest.mark.parametrize("phrase", PHRASES)
 def test_choose_intent_is_invitation_not_fact(parser, phrase):
     result = parser.parse(phrase)
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     memory = WorkingMemory((), 0.0, 5)
 
     decision = choose_intent(result, graph, memory)
@@ -102,7 +102,7 @@ def test_cleanup_intent_remains_action_not_invitation(parser):
     assert any(
         mention.lemma == "уборка" for mention in result.nodes
     )
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     decision = choose_intent(result, graph, WorkingMemory((), 0.0, 5))
     assert decision.intent not in {
         Intent.NARRATIVE_START,

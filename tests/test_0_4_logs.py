@@ -178,7 +178,7 @@ def test_dialogue_writes_jsonl_steps_without_raw_text(tmp_path):
     logger = SessionLogger(
         tmp_path, clock=clock, session_id="s2", channel="cli"
     )
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         Config(),
@@ -220,7 +220,7 @@ def test_dialogue_include_text_writes_raw_text(tmp_path):
         channel="cli",
         include_text=True,
     )
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph, Config(), learning=False, trace_logger=logger
     )
@@ -233,7 +233,7 @@ def test_logs_do_not_go_into_graph(tmp_path):
     from griga.config import Config
 
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     logger = SessionLogger(tmp_path, clock=FakeTimeProvider(START))
     dialogue = Dialogue(graph, Config(), learning=False, trace_logger=logger)
     before_nodes = len(graph.nodes)

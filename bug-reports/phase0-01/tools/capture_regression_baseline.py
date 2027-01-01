@@ -175,7 +175,7 @@ def run_turns(fixed_dt: datetime | None = None) -> list[dict]:
         else None
     )
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), config, parser=parser, learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), config, parser=parser, learning=False
     )
     verifier = Verifier(parser=dialogue.parser, graph=dialogue.graph, language="ru")
 
@@ -404,8 +404,33 @@ def normalised_json_sha256(doc: dict) -> str:
     return hashlib.sha256(normalised).hexdigest()
 
 
+def _strip_pytest_warnings(text: str) -> str:
+    """DEBT-111: блок warnings pytest нестабилен (фильтр pymorphy2); ответы не меняет."""
+    lines = []
+    skipping = False
+    for line in text.splitlines():
+        if line.startswith("============================== warnings summary"):
+            skipping = True
+            continue
+        if skipping:
+            if line.startswith("-- Docs:"):
+                skipping = False
+                continue
+            if line.strip() and re.search(r"\b\d+ passed", line):
+                skipping = False
+            else:
+                continue
+        line = re.sub(r", \d+ warnings\b", "", line)
+        line = re.sub(r", \d+ warning\b", "", line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def md_without_created(text: str) -> str:
-    return "\n".join(ln for ln in text.splitlines() if not ln.startswith("- **Создано:**"))
+    filtered = "\n".join(
+        ln for ln in text.splitlines() if not ln.startswith("- **Создано:**")
+    )
+    return _strip_pytest_warnings(filtered)
 
 
 def main(argv: list[str]) -> int:

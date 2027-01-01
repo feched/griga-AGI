@@ -3,10 +3,7 @@
 import pytest
 
 from griga.config import Config, PerceptionConfig
-from griga.graph.edge import STATUS_ASSERTED, Edge
 from griga.graph.graph import KnowledgeGraph
-from griga.graph.node import Node, NodeType
-from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser, apply_parse
 from griga.storage.memory import MemoryStorage
 from griga.speech.verifier import (
@@ -32,7 +29,7 @@ def allowed_from(parser: PerceptionParser, *texts: str) -> list:
 
 
 def seeded_graph(parser: PerceptionParser, *, name: bool = True) -> KnowledgeGraph:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     texts = ["я пошёл в военкомат", "я преподаватель в колледже"]
     if name:
         texts.insert(0, "я саша")
@@ -110,7 +107,7 @@ def test_verifier_allowed_related_to_work_in_maps_to_works_in(parser):
     # «я работаю в колледже» парсер пишет как related_to/работать_в;
     # белый список должен канонизироваться так же, как ответ realizer'а.
     allowed = allowed_from(parser, "я работаю в колледже")
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 
     result = verifier.verify(
@@ -122,7 +119,7 @@ def test_verifier_allowed_related_to_work_in_maps_to_works_in(parser):
 
 def test_verifier_allowed_related_to_work_maps_to_works_as(parser):
     allowed = allowed_from(parser, "я работаю преподавателем")
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 
     result = verifier.verify(
@@ -146,7 +143,7 @@ def test_verifier_rejects_wrong_work_place(parser):
 
 
 def test_verifier_allows_service_question_and_help_phrase(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 
     result = verifier.verify(
@@ -159,7 +156,7 @@ def test_verifier_allows_service_question_and_help_phrase(parser):
 
 
 def test_verifier_allows_soft_evaluative_has_property(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 
     assert verifier.verify(
@@ -171,7 +168,7 @@ def test_verifier_allows_soft_evaluative_has_property(parser):
 
 
 def test_verifier_still_blocks_plain_property(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 
     result = verifier.verify("Трава красная.", allowed_facts=[])

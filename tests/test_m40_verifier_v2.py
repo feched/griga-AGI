@@ -123,7 +123,7 @@ def test_subject_substitution_is_blocked():
 
 
 def _graph_with_synonym() -> KnowledgeGraph:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dog = graph.add_node(Node("собака"))
     hound = graph.add_node(Node("пёс"))
     animal = graph.add_node(Node("животное"))
@@ -159,7 +159,7 @@ def test_synonym_from_graph_is_allowed():
 
 
 def test_synonym_without_edge_is_blocked():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     graph.add_node(Node("собака"))
     graph.add_node(Node("животное"))
     allowed = [fact("собака", RelationType.IS_A, "животное")]
@@ -177,7 +177,7 @@ def test_synonym_without_edge_is_blocked():
 
 @pytest.fixture()
 def octopus_graph() -> KnowledgeGraph:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     graph.add_node(Node("осьминог"))
     return graph
 
@@ -255,7 +255,7 @@ def octopus_paragraph() -> str:
 
 @pytest.fixture()
 def learned_dialogue(octopus_paragraph) -> Dialogue:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     config = Config(memory=MemoryConfig(top_k=6))
     dialogue = Dialogue(
         graph,

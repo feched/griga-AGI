@@ -68,7 +68,7 @@ def test_azbuka_json_context_section_has_three_facts():
 
 
 def test_load_azbuka_creates_typed_context_edges():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
 
     result = load_azbuka(graph)
 
@@ -111,7 +111,7 @@ def test_load_azbuka_creates_typed_context_edges():
 
 
 def test_azbuka_context_edges_are_includes_only_and_excludes_blocked():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     spreader = Spreader(graph, ActivationConfig())
     ege = node_named(graph, "ЕГЭ")
@@ -131,7 +131,7 @@ def test_azbuka_context_edges_are_includes_only_and_excludes_blocked():
 
 
 def test_excludes_relation_never_propagates_without_azbuka_flag():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     root = graph.add_node(Node("root"))
     blocked = graph.add_node(Node("blocked"))
     included = graph.add_node(Node("included"))
@@ -198,7 +198,7 @@ def test_parser_context_coordination_splits_objects(parser):
 
 
 def test_apply_parse_materializes_typed_context_edge(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     applied = apply_parse(
         parser.parse("ЕГЭ включает профильную математику"),
         graph,
@@ -214,7 +214,7 @@ def test_apply_parse_materializes_typed_context_edge(parser):
 
 
 def test_dialogue_seeding_ege_activates_includes_not_excludes():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         CONFIG,
@@ -230,7 +230,7 @@ def test_dialogue_seeding_ege_activates_includes_not_excludes():
 
 
 def test_dialogue_acknowledges_context_relations():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         CONFIG,

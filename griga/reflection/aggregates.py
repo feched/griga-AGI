@@ -46,9 +46,12 @@ def _system_graph(storage_or_graph: Any) -> KnowledgeGraph:
     if (
         isinstance(storage_or_graph, KnowledgeGraph)
         and storage_or_graph.owner_id is None
+        and storage_or_graph.system_context
     ):
         return storage_or_graph
-    return KnowledgeGraph(_storage_of(storage_or_graph), owner_id=None)
+    return KnowledgeGraph(
+        _storage_of(storage_or_graph), owner_id=None, system_context=True
+    )
 
 
 def _aggregate_metadata(

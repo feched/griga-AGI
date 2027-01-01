@@ -202,7 +202,7 @@ def test_parser_integration_concert_scenario():
     cfg = Config(perception=PerceptionConfig(use_syntax=False))
     fake = FakeTimeProvider(datetime(2026, 12, 27, 10, 0, tzinfo=UTC))
     parser = PerceptionParser(cfg, clock=fake.now)
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(graph, cfg, parser=parser, learning=False)
     dialogue.turn("я вчера ходил на концерт в 21:00")
 

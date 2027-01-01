@@ -17,7 +17,7 @@ from griga.thinking.spreader import Spreader
 
 
 def make_graph() -> KnowledgeGraph:
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def add_node(graph: KnowledgeGraph, name: str) -> Node:

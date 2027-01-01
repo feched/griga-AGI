@@ -30,7 +30,7 @@ def parser():
 
 
 def make_dialogue() -> Dialogue:
-    return Dialogue(KnowledgeGraph(MemoryStorage()), Config(), learning=False)
+    return Dialogue(KnowledgeGraph(MemoryStorage(), system_context=True), Config(), learning=False)
 
 
 def edge_to(graph: KnowledgeGraph, target_name: str) -> Edge | None:
@@ -58,7 +58,7 @@ def add_edge_without_status(graph: KnowledgeGraph) -> Edge:
 
 
 def test_edge_without_status_reads_as_asserted():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = add_edge_without_status(graph)
 
     assert edge.status == STATUS_ASSERTED
@@ -70,7 +70,7 @@ def test_edge_without_status_reads_as_asserted():
 
 
 def test_graph_set_status_updates_weight_and_activation():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = add_edge_without_status(graph)
 
     graph.set_status(edge.id, STATUS_RETRACTED)
@@ -116,7 +116,7 @@ def test_auto_confirm_on_repeat_in_next_turn():
 
 
 def test_repeat_within_same_turn_stays_asserted(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     for _ in range(2):
         apply_parse(
             parser.parse("трава зеленая"), graph, turn_index=3
@@ -130,7 +130,7 @@ def test_repeat_within_same_turn_stays_asserted(parser):
 def test_negated_edge_is_restored_to_asserted_not_confirmed(parser):
     # M47.2 (DEBT-316): положительное повторное утверждение чинит negated
     # через restore_edge в asserted, но не перескакивает в confirmed.
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(parser.parse("трава синяя"), graph, turn_index=0)
     edge = edge_to(graph, "синий")
     assert edge is not None
@@ -144,7 +144,7 @@ def test_negated_edge_is_restored_to_asserted_not_confirmed(parser):
 
 
 def test_confirmed_edge_keeps_first_confirmation_turn(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     for turn in (0, 1, 2):
         apply_parse(parser.parse("яблоко красное"), graph, turn_index=turn)
     edge = edge_to(graph, "красный")
@@ -154,7 +154,7 @@ def test_confirmed_edge_keeps_first_confirmation_turn(parser):
 
 
 def test_apply_parse_stamps_ingest_origin(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(
         parser.parse("трава зеленая"),
         graph,
@@ -172,7 +172,7 @@ def test_apply_parse_stamps_ingest_origin(parser):
 def test_verifier_reports_stale_reference_for_retracted(parser):
     verifier = Verifier(
         parser=parser,
-        graph=KnowledgeGraph(MemoryStorage()),
+        graph=KnowledgeGraph(MemoryStorage(), system_context=True),
         language="ru",
     )
     fact = list(parser.parse("трава зеленая").facts())[0]
@@ -192,7 +192,7 @@ def test_verifier_reports_stale_reference_for_retracted(parser):
 def test_verifier_allows_asserted_confirmed_and_legacy_facts(parser):
     verifier = Verifier(
         parser=parser,
-        graph=KnowledgeGraph(MemoryStorage()),
+        graph=KnowledgeGraph(MemoryStorage(), system_context=True),
         language="ru",
     )
     for status in (None, STATUS_ASSERTED, STATUS_CONFIRMED):

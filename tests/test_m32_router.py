@@ -58,7 +58,7 @@ def storage():
 
 @pytest.fixture
 def graph(storage):
-    return KnowledgeGraph(storage)
+    return KnowledgeGraph(storage, system_context=True)
 
 
 MARS_TEXT = (

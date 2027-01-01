@@ -775,7 +775,7 @@ def _run_ingest(cfg, file_path: str | None, storage=None) -> int:
             )
             return 1
 
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     before_nodes = len(graph.nodes)
     before_edges = len(graph.edges)
     try:

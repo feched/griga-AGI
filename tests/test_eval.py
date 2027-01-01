@@ -37,7 +37,7 @@ class MemoryStorage:
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def test_eval_corpus_and_questions_are_valid():

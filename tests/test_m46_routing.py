@@ -17,7 +17,7 @@ SOCIAL_QUESTION = (
 
 def make_dialogue(*, with_friendship: bool = False) -> Dialogue:
     config = Config(memory=MemoryConfig(top_k=8))
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     if with_friendship:
         friend = graph.add_node(Node("дружба"))
         relation = graph.add_node(Node("отношение"))

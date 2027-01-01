@@ -4,7 +4,6 @@
 in-memory хранилище, поэтому не зависят от UDPipe и PostgreSQL.
 """
 
-import uuid
 from datetime import date
 
 import pytest
@@ -29,7 +28,7 @@ def parser():
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 # --- 1. «ты» → [Гриша] -------------------------------------------------

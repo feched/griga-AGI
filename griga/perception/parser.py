@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -60,425 +60,118 @@ from griga.perception.timeutil import (
     event_date,
     find_date_expression,
 )
+from griga.perception.pattern_bank import (
+    PatternBank,
+    constant as _C,
+    current_pattern_bank,
+    load_pattern_bank,
+    with_parser_patterns,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
+
+class _LazyPatternConstant(Mapping):
+    """Совместимость: mapping-константа, читаемая из банка паттернов."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def _value(self) -> dict:
+        return _C(self._name)
+
+    def __getitem__(self, key):
+        return self._value()[key]
+
+    def __iter__(self):
+        return iter(self._value())
+
+    def __len__(self) -> int:
+        return len(self._value())
+
+    def get(self, key, default=None):
+        return self._value().get(key, default)
+
+    def __contains__(self, key) -> bool:
+        return key in self._value()
+
+
+# Совместимость для griga.learning.reflection (импортирует имя).
+_EMOTION_LEXICON = _LazyPatternConstant("_EMOTION_LEXICON")
+
 # --- закрытые лексиконы маркеров (не растут как правила графа) ---------
 
-_GREETINGS: tuple[str, ...] = (
-    "доброе утро",
-    "добрый день",
-    "добрый вечер",
-    "доброй ночи",
-    "здравствуйте",
-    "приветствую",
-    "здравствуй",
-    "привет",
-    "здорово",
-    "здарова",
-    "здаров",
-    "салют",
-    "хай",
-    "ку",
-)
-_GREETING_LEMMAS = frozenset(
-    {
-        "привет",
-        "приветствие",
-        "здравствуй",
-        "здравствуйте",
-        "здорово",
-        "здарова",
-        "здаров",
-        "салют",
-        "хай",
-        "ку",
-    }
-)
 # «Снова привет», «ну привет»: наречия/частицы перед приветствием не
 # мешают распознать реплику (M14).
-_GREETING_PREFIX_POS = frozenset(
-    {"ADVB", "ADV", "PRCL", "PART", "INTJ", "CONJ"}
-)
 
-_QUESTION_WORDS = frozenset(
-    {
-        "кто",
-        "что",
-        "где",
-        "когда",
-        "почему",
-        "зачем",
-        "как",
-        "какой",
-        "какая",
-        "какое",
-        "какие",
-        "каков",
-        "чей",
-        "сколько",
-        "куда",
-        "откуда",
-        "разве",
-        "неужели",
-        "чего",
-        "отчего",
-    }
-)
 # Вопросительные слова, которые могут открывать вопрос без «?»
 # («чего ты перепутал»). «чего то…» / «чего это…» — не вопросы.
-_BARE_QUESTION_WORDS = frozenset({"чего", "отчего"})
-_BARE_QUESTION_LEAD = frozenset({"а", "и", "ну", "да", "так"})
 # M48: возраст из «мне 21 год» / «в 21 год» (в т.ч. внутри ingested-текста).
-_AGE_RE = re.compile(
-    r"(?<![а-яёa-z])(?:"
-    r"(?:мне|у\s+меня)\s+(?:уже\s+|сейчас\s+)?|в\s+"
-    r")(\d{1,3})\s*(?:год(?:а|ов)?|лет)(?![а-яёa-z])",
-    re.IGNORECASE,
-)
 
 # слово → метка эмоции
-_EMOTION_LEXICON: dict[str, str] = {
-    "радость": "радость",
-    "радостно": "радость",
-    "рад": "радость",
-    "рада": "радость",
-    "счастлив": "радость",
-    "счастлива": "радость",
-    "весело": "радость",
-    "отлично": "радость",
-    "супер": "радость",
-    "класс": "радость",
-    "ура": "радость",
-    "грусть": "грусть",
-    "грустно": "грусть",
-    "печаль": "грусть",
-    "печально": "грусть",
-    "тоска": "грусть",
-    "плохо": "грусть",
-    "устал": "усталость",
-    "устала": "усталость",
-    "усталость": "усталость",
-    "злость": "агрессия",
-    "злюсь": "агрессия",
-    "злой": "агрессия",
-    "злая": "агрессия",
-    "бесит": "агрессия",
-    "ненавижу": "агрессия",
-    "страх": "тревога",
-    "страшно": "тревога",
-    "тревога": "тревога",
-    "тревожно": "тревога",
-    "боюсь": "тревога",
-    "обида": "обида",
-    "обидно": "обида",
-    "жаль": "обида",
-    "спасибо": "благодарность",
-    "благодарю": "благодарность",
-}
-_EMOTION_LEMMAS = frozenset(_EMOTION_LEXICON)
 
 # BUG-003: «супер» перед наречием или прилагательным — усилитель
 # («супер подробно», «супер быстрый»), а не самостоятельная эмоция.
-_INTENSIFIER_EMOTIONS = frozenset({"супер"})
-_INTENSIFIER_TARGET_POS = frozenset(
-    {"ADVB", "ADV", "ADJF", "ADJS", "COMP"}
-)
 
-_UNCERTAINTY_WORDS = frozenset(
-    {
-        "наверное",
-        "возможно",
-        "кажется",
-        "вроде",
-        "похоже",
-        "вероятно",
-        "пожалуй",
-        "думаю",
-        "полагаю",
-        "наверно",
-    }
-)
 
-_ATTRIBUTION_LEMMAS = frozenset(
-    {
-        "сказать",
-        "говорить",
-        "ответить",
-        "спросить",
-        "написать",
-        "сообщить",
-        "заявить",
-        "пояснить",
-        "уточнить",
-        "добавить",
-        "рассказать",
-        "рассказывать",
-    }
-)
 
-_COPULA_LEMMAS = frozenset(
-    {"быть", "являться", "называться", "значить", "представлять"}
-)
-_CONTAINER_LEMMAS = frozenset({"содержать", "иметь"})
 # BUG-014: онтологические виды типовых глагольно-предложных связей.
 # Правила опираются только на грамматику: лемму глагола, предлог и падеж
 # объекта, а не на конкретные существительные.
-_ONTOLOGY_KIND_VISIT = "ходить_в"
-_ONTOLOGY_KIND_ARRIVE = "приехать_в"
-_ONTOLOGY_KIND_LOCATED = "бывать_в"
-_ONTOLOGY_KIND_LIVE = "жить_в"
-_ONTOLOGY_KIND_WORK = "работать_в"
-_ONTOLOGY_KIND_LIKE = "любить"
-_ONTOLOGY_KIND_HAVE = "иметь"
-_ONTOLOGY_KIND_GENERIC = "общая_связь"
-_ONTOLOGY_VISIT_VERBS = frozenset(
-    {
-        "идти",
-        "пойти",
-        "ходить",
-        "сходить",
-        "ездить",
-        "съездить",
-        "ехать",
-        "поехать",
-        "зайти",
-        "заходить",
-        "забежать",
-        "забегать",
-        "посетить",
-        "посещать",
-        "бывать",
-        "побывать",
-    }
-)
-_ONTOLOGY_ARRIVAL_VERBS = frozenset(
-    {
-        "приехать",
-        "приезжать",
-        "прийти",
-        "приходить",
-        "прибыть",
-        "прибывать",
-        "добраться",
-        "добираться",
-        "попасть",
-        "попадать",
-        "переехать",
-        "переезжать",
-    }
-)
-_ONTOLOGY_BE_VERBS = frozenset(
-    {
-        "быть",
-        "бывать",
-        "побывать",
-        "находиться",
-        "присутствовать",
-        "оказаться",
-        "оказываться",
-    }
-)
-_ONTOLOGY_LIVE_VERBS = frozenset({"жить", "проживать", "обитать"})
-_ONTOLOGY_WORK_VERBS = frozenset(
-    {
-        "работать",
-        "поработать",
-        "служить",
-        "трудиться",
-        "стажироваться",
-        "подрабатывать",
-    }
-)
-_ONTOLOGY_LIKE_VERBS = frozenset(
-    {
-        "любить",
-        "полюбить",
-        "обожать",
-        "предпочитать",
-        "нравиться",
-    }
-)
-_ONTOLOGY_LOCATIVE_PREPOSITIONS = frozenset({"в", "во", "на"})
-_ACCUSATIVE_CASES = frozenset({"acc", "accs", "accusative"})
-_LOCATIVE_CASES = frozenset(
-    {"loc", "loct", "loc1", "loc2", "prep", "prepositional"}
-)
 # M50 (ADR-050): контекстные глаголы с типизированными отношениями.
-_CONTEXT_VERB_LEMMAS = frozenset(
-    {"включать", "включить", "исключать", "исключить"}
-)
-_PART_LEMMAS = frozenset(
-    {"часть", "элемент", "компонент", "деталь", "составляющая"}
-)
 
-_DASH_RE = re.compile(r"^(?P<left>.+?)\s+[—–-]\s+(?P<right>.+)$")
-_COPULA_RE = re.compile(
-    r"^(?P<left>[^,;:]+?)\s*,?\s+(?:—\s+)?"
-    r"(?:это|является|называется|значит)\s+(?P<right>[^,;:]+)$",
-    re.IGNORECASE,
-)
 # «Что такое чёрная дыра?» — вопрос об определении составного термина
 # (DEBT-211). «Что такое Москва?» тоже сюда, термин из одного слова.
-_DEFINITION_RE = re.compile(
-    r"^\s*что\s+такое\s+(?P<term>[^?!.]+?)\s*[?!.]?\s*$",
-    re.IGNORECASE,
-)
 # «Давай разберём, что такое X»: просьба объяснить слово может быть
 # встроена в предложение, а не стоять в начале (M14).
-_DEFINITION_CUE_RE = re.compile(
-    r"\bчто\s+такое\s+(?P<term>[^?!.,;:]+)",
-    re.IGNORECASE,
-)
 # «Что значит X?», «Что означает X?» — мета-вопрос об определении (M15).
-_META_DEFINITION_RE = re.compile(
-    r"^\s*что\s+(?P<verb>[А-Яа-яЁёA-Za-z]+)\b(?P<rest>.*)$",
-    re.IGNORECASE,
-)
-_META_MEANING_LEMMAS = frozenset(
-    {"значить", "означать", "обозначать", "понимать"}
-)
 # pymorphy2 не всегда приводит «значит» к инфинитиву (видит союз),
 # поэтому проверяем и поверхностную форму.
-_META_MEANING_FORMS = frozenset(
-    {"значит", "означает", "обозначает", "понимает", "понимать"}
-)
-_META_MEANING_SENTENCE_RE = re.compile(
-    r"^\s*(?:(?:слово|термин|понятие|выражение|лексема)\s+)?"
-    r"(?P<subject>[^,;:]+?)\s+"
-    r"(?:обозначает|означает|значит)\s+"
-    r"(?P<object>[^,;:.!?]+?)\s*[.!?]?\s*$",
-    re.IGNORECASE,
-)
 # Вопросы о мнении/вере — не справка о Грише (M15).
 # M48 P1.3: «чувствуешь себя живым?» — вопрос о самоощущении, а не о вере.
-_BELIEF_LEMMAS = frozenset(
-    {"верить", "думать", "считать", "полагать", "надеяться"}
-)
 # «О чём мы говорили?», «Что я рассказывал?» — просьба пересказать
 # контекст диалога, а не вопрос о факте графа (M16).
-_SUMMARY_CONTEXT_RE = re.compile(
-    r"(?:"
-    r"\bо\s+ч[её]м\b.*\b(?:говор|обсужда|рассказ)"
-    r"|\bчто\s+(?:мы|я|ты)\b.*\b(?:обсужда|рассказ|говор)"
-    r")",
-    re.IGNORECASE,
-)
 # BUG-006: «а причем тут я?», «при чём здесь я?», «как это связано со мной?» —
 # вопрос о связи темы с говорящим, а не факт.
-_CONNECTION_QUESTION_RE = re.compile(
-    r"(?:"
-    r"\bпри\s*ч[её]м\b[^?!.]{0,40}\b(?:я|меня|мне|мной|мы|нас|нам)\b"
-    r"|\b(?:я|меня|мне|мной|мы|нас|нам)\b[^?!.]{0,40}\bпри\s*ч[её]м\b"
-    r"|\bкак\b[^?!.]{0,30}\bсвязан\w*\b[^?!.]{0,20}\bсо\s+мной\b"
-    r"|\bкакое\b[^?!.]{0,20}\bотношени\w*\b[^?!.]{0,20}\bко\s+мне\b"
-    r")",
-    re.IGNORECASE,
-)
 # Части речи и падежи — грамматика вне компетенции v0.1 (M16).
-_LINGUISTIC_TERMS = frozenset(
-    {
-        "глагол",
-        "наречие",
-        "прилагательное",
-        "падеж",
-        "существительное",
-        "местоимение",
-        "причастие",
-        "деепричастие",
-        "числительное",
-        "предлог",
-        "союз",
-        "частица",
-    }
-)
 # Слова-обёртки, за которыми стоит настоящий термин: «слово опять…».
-_META_WORD_LEMMAS = frozenset(
-    {"слово", "термин", "понятие", "выражение", "лексема"}
-)
 # Части речи, которые могут быть термином в мета-вопросе.
-_META_TERM_POS = frozenset(
-    {"NOUN", "PROPN", "ADJF", "ADJS", "ADVB", "ADV"}
-)
-_NOMINAL_POS = frozenset({"NOUN", "PROPN"})
 # Начало объяснения слова: «X это …», «X — это …». Нужно именно начало,
 # потому что дальше может идти пример через запятую (M14).
-_DEFINITION_HEAD_RE = re.compile(
-    r"^(?P<left>[^,;:]+?)\s+(?:[—–-]\s+)?"
-    r"(?:это|является|называется|значит|есть)\b",
-    re.IGNORECASE,
-)
 # Продолжение объяснения слова: «Это значит, что…», «То есть…».
 # Анафора/вводный оборот отсылает к предыдущему определению (M14).
-_DEFINITION_CONTINUATION_RE = re.compile(
-    r"^\s*(?:"
-    r"это|то|значит|сиречь|"
-    r"то\s+есть|иными\s+словами|другими\s+словами|"
-    r"иначе\s+говоря|проще\s+говоря|например"
-    r")\b",
-    re.IGNORECASE,
-)
-_WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?")
 # M45: латинское слово-термин. Латиницу не лемматизируем и не чиним.
-_LATIN_WORD_RE = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")
 # M43: слова-заполнители не несут факта. Раньше «прям» попадало в
 # unknown_words, и Гриша отвечал «не знаю, что такое прям».
-_FILLER_WORDS = frozenset(
-    {
-        "прям",
-        "просто",
-        "реально",
-        "вообще",
-        "типа",
-        "вот",
-        "ну",
-        "вощем",
-        "воощем",
-        "чё",
-        "че",
-    }
-)
 # M43: повтор подряд («о себе о себе») — оговорка, а не два факта.
-_REPEAT_RE = re.compile(
-    r"(?i)\b([А-Яа-яЁёA-Za-z]+(?:\s+[А-Яа-яЁёA-Za-z]+)?)(?:\s+\1\b)+"
-)
 # M43: «Прям о себе рассказать?» — вводный заполнитель в начале, не тема.
 # M48: «вообще-то» — цельный заполнитель: дефис не должен обрезаться
 # границей слова и оставлять «-то» в теме.
-_LEADING_FILLER_RE = re.compile(
-    r"(?i)^\s*(?:(?:а|ну|вот|прям|просто|реально|вообще-то|вообще|"
-    r"типа|вощем|воощем|чё|че)(?![\w-])[\s,]*)+"
-)
 # M48: сокращение — 2+ заглавных буквы (ПО, МГУ, РФ).
-_ABBREVIATION_RE = re.compile(r"[А-ЯЁA-Z]{2,}")
 # M43: «как X, так и Y» — перечисление, а не свойство X у Y.
-_CONJ_FLIP_RE = re.compile(
-    r"\bкак\s+[^,;.!?…]+,\s*так\s+и\s+[^,;.!?…]+",
-    re.IGNORECASE,
-)
 
 
 def _strip_repeated_phrases(text: str) -> str:
     previous = None
     while previous != text:
         previous = text
-        text = _REPEAT_RE.sub(r"\1", text)
+        text = _C("_REPEAT_RE").sub(r"\1", text)
     return text
 
 
 def _strip_leading_fillers(text: str) -> str:
-    cleaned = _LEADING_FILLER_RE.sub("", text, count=1).strip()
+    cleaned = _C("_LEADING_FILLER_RE").sub("", text, count=1).strip()
     return cleaned or text
 
 
 def _strip_meta_phrases(text: str) -> str:
     """M48: «по сообщению», «по твоему сообщению» — мета-оборот, не факт."""
     changed = False
+    bank = current_pattern_bank()
     for phrase in sorted(azbuka_meta_phrases(), key=len, reverse=True):
-        pattern = re.compile(
-            r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])",
-            re.IGNORECASE,
+        pattern = bank.regex_from_template(
+            "_META_PHRASE_TEMPLATE", phrase=phrase
         )
         text, count = pattern.subn(" ", text)
         changed = changed or count > 0
@@ -486,488 +179,87 @@ def _strip_meta_phrases(text: str) -> str:
         return text
     cleaned = " ".join(text.split()).strip(" ,;:—–-")
     return cleaned or text
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 # «…, который передаёт знания» — придаточное определительное (M24).
 # Разбираем его как отдельное предложение, подставив антецедент.
-_RELATIVE_CLAUSE_RE = re.compile(
-    r",\s*котор(?:ый|ая|ое|ые|ого|ому|ым|ой|ую|ых|ыми|ом)\b",
-    re.IGNORECASE,
-)
 # «…, а …», «…, и …», «…, но …»: сочинительная связь. UDPipe может
 # отдать её как conj, parataxis или cc, поэтому делим по союзу и
 # разбираем каждую часть отдельно (M15).
-_COORDINATION_SPLIT_RE = re.compile(
-    r"\s*,\s*(?:а|и|но|или)\s+", re.IGNORECASE
-)
 # «X это Y и Z это W» без запятой: делим, только если обе части
 # содержат связку «это». Так «я люблю кофе и чай» и «Саша живёт в
 # Москве и работает в школе» остаются одним предложением (M15).
-_COPULAR_COORDINATION_RE = re.compile(
-    r"^(?P<left>.+?\bэто\b.+?)\s+и\s+(?P<right>.+?\bэто\b.+?)$",
-    re.IGNORECASE,
-)
 # Причина (M20): «…, потому что …», «…, так как …», «… из-за …».
 # Эффект — главная часть, причина — зависимая. Сначала ищем союзную
 # причину: «из-за» может встретиться и внутри эффекта («стоял из-за угла»).
-_CAUSAL_CLAUSE_RE = re.compile(
-    r"^(?P<effect>.+?)(?:[,;]\s*|\s+)"
-    r"(?P<marker>потому\s+что|так\s+как|из-за\s+того\s+что|поскольку)"
-    r"\s+(?P<cause>.+)$",
-    re.IGNORECASE,
-)
-_CAUSAL_NOUN_RE = re.compile(
-    r"^(?P<effect>.+?)\s+(?P<marker>из-за)\s+(?P<cause>.+)$",
-    re.IGNORECASE,
-)
 # Слова-маркеры, которые не входят в фразу причины.
-_CAUSAL_MARKER_WORDS = frozenset(
-    {"потому", "поскольку", "так", "что", "из-за", "того", "как"}
-)
 # Первое лицо в причине звучит от лица Гриши: «мне нужна» → «тебе нужна» (M20).
-_FIRST_TO_SECOND = {
-    "я": "ты",
-    "меня": "тебя",
-    "мне": "тебе",
-    "мной": "тобой",
-    "мною": "тобой",
-    "мой": "твой",
-    "моя": "твоя",
-    "мое": "твое",
-    "мои": "твои",
-    "моего": "твоего",
-    "моей": "твоей",
-    "моему": "твоему",
-    "моим": "твоим",
-    "моих": "твоих",
-    "моими": "твоими",
-}
-_TERMINAL_RE = re.compile(r"[\s.!?…\"'»)]+$")
 
 # «Нет, …» / «Не, …» в начале реплики — маркер коррекции, а не отрицание
 # всего утверждения (DEBT-209). Запятая после «нет» тоже допустима.
-_NEGATION_RE = re.compile(
-    r"(?<![А-Яа-яЁёA-Za-z])(?:не|нет|ни)(?![А-Яа-яЁёA-Za-z])",
-    re.IGNORECASE,
-)
-_CORRECTION_RE = re.compile(
-    r"^\s*(?:нет|не)\s*[,:;—–-]\s*\S", re.IGNORECASE
-)
 # M47.2: «я не обзор, я саша» — две клаузы, вторая тоже от первого лица.
 # Только именная ретракция «я не X» (не «я не рассказывал, …»): иначе
 # запятая с «я» рвёт обычные продолжения и коррекции.
-_RETRACTION_CLAUSE_RE = re.compile(
-    r"^(?P<left>(?:я|мы)\s+(?:больше\s+)?не\s+[А-Яа-яЁёA-Za-z]+)"
-    r"\s*,\s*(?=(?:я|мы)\b)",
-    re.IGNORECASE,
-)
 
 # Местоимения и притяжательные формы первого лица → узел «пользователь».
-_FIRST_PERSON_FORMS = frozenset(
-    {
-        "я",
-        "меня",
-        "мне",
-        "мной",
-        "мною",
-        "мой",
-        "моя",
-        "моё",
-        "мое",
-        "мои",
-        "моих",
-        "моим",
-        "моими",
-        "моей",
-        "моем",
-        "моём",
-        "наш",
-        "наша",
-        "наше",
-        "наши",
-    }
-)
-_NAME_VERBS = frozenset({"звать", "называть", "называться"})
 # M45: «я человек» — это класс, «я преподаватель» — профессия, а
 # «я обзор / ночь» — обрывок без глагольной связи.
-_HUMAN_NOUNS = frozenset(
-    {
-        "человек",
-        "люди",
-        "бог",
-        "мужчина",
-        "женщина",
-        "ребенок",
-        "друг",
-        "врач",
-        "учитель",
-        "преподаватель",
-        "программист",
-        "инженер",
-        "студент",
-        "ученик",
-        "создатель",
-        "автор",
-        "творец",
-        "пользователь",
-        "собеседник",
-        "помощник",
-        "ассистент",
-    }
-)
-_HUMAN_SUFFIXES = (
-    "тель",
-    "ник",
-    "ист",
-    "ец",
-    "чик",
-    "щик",
-    "ент",
-    "ант",
-    "олог",
-    "вед",
-)
-_ROLE_NOUNS = frozenset(
-    {"создатель", "бог", "автор", "творец", "владелец", "хозяин"}
-)
 
 # Притяжательные формы первого лица: «Ульяна моя девушка» (M26).
-_FIRST_PERSON_POSSESSIVES = frozenset(
-    {
-        "мой",
-        "моя",
-        "моё",
-        "мое",
-        "мои",
-        "моего",
-        "моей",
-        "моему",
-        "моим",
-        "моих",
-        "моими",
-        "моем",
-        "моём",
-        "наш",
-        "наша",
-        "наше",
-        "наши",
-        "нашего",
-        "нашей",
-        "нашему",
-        "нашим",
-        "наших",
-        "нашими",
-    }
-)
 
 # Притяжательные определения для приложения «Твоя девушка Ульяна» (M29).
 # Первое лицо уже покрыто _FIRST_PERSON_POSSESSIVES; здесь — остальные
 # формы, которые встречаются в ответах realizer'а.
-_POSSESSIVE_DETERMINERS = _FIRST_PERSON_POSSESSIVES | frozenset(
-    {
-        "твой",
-        "твоя",
-        "твоё",
-        "твое",
-        "твои",
-        "твоего",
-        "твоей",
-        "твоему",
-        "твоим",
-        "твоих",
-        "твоими",
-        "твоем",
-        "ваш",
-        "ваша",
-        "ваше",
-        "ваши",
-        "вашего",
-        "вашей",
-        "вашему",
-        "вашим",
-        "ваших",
-        "вашими",
-        "вашем",
-        "его",
-        "ее",
-        "их",
-    }
-)
 
 # Местоимения, которые могут отсылать к предыдущему существительному:
 # «про Ульяну, это моя девушка, я её люблю» (M26).
-_ANAPHORIC_PRONOUNS = frozenset(
-    {
-        "это",
-        "этот",
-        "эта",
-        "эти",
-        "тот",
-        "та",
-        "те",
-        "он",
-        "она",
-        "оно",
-        "они",
-        "его",
-        "ее",
-        "её",
-        "их",
-        "ему",
-        "ей",
-        "им",
-        "ими",
-        "него",
-        "нее",
-        "неё",
-        "них",
-        "нем",
-        "ней",
-        "ним",
-        "ними",
-    }
-)
 
 # Императивы восприятия в начале реплики — дискурсивные маркеры, а не
 # команда что-то сделать: «Смотри, я поел суп» (M22).
-_DISCOURSE_MARKERS = frozenset({"смотри", "слушай", "представь", "гляди"})
-_DISCOURSE_MARKER_RE = re.compile(
-    r"^\s*(?:смотри|слушай|представь|гляди)(?:\s*[-–—]\s*ка)?"
-    r"\s*[,:;—–-]\s*",
-    re.IGNORECASE,
-)
 
-_PROPERTY_POS = frozenset({"ADJF", "ADJS", "COMP", "PRTF", "PRTS"})
 # M45: оценочные предикаты о пользователе («мне сложно», «мне скучно») —
 # это состояние разговора, а не свойство, которое стоит записывать в граф.
-_EVALUATIVE_PROPERTIES = frozenset(
-    {
-        "сложно",
-        "сложный",
-        "просто",
-        "интересно",
-        "нормально",
-        "хорошо",
-        "плохо",
-        "скучно",
-        "грустно",
-        "весело",
-        "конкретный",
-    }
-)
 
 # M46: мета-действия в ответе — речевой акт, а не факт о мире.
 # «Ты правильно определил», «удалось настроиться»: субъект — не тот,
 # кто действовал, а сам разговор (ADR-046).
-_GENERATED_META_ACTIONS = frozenset(
-    {
-        "понять",
-        "определить",
-        "прочитать",
-        "удаться",
-        "сказать",
-        "говорить",
-        "ответить",
-        "объяснить",
-    }
-)
 
 # Части речи, которые могут быть синонимами: наречия и прилагательные.
 # «Снова — это заново» — synonym_of, а не is_a (M14).
-_SYNONYM_POS = frozenset(
-    {"ADVB", "ADV", "ADJF", "ADJS", "COMP"}
-)
 
 # Слова-связки, которые могут стоять в правой части объяснения слова.
-_SYNONYM_COPULA_WORDS = frozenset(
-    {"это", "является", "значит", "есть", "называется"}
-)
 
 # Части речи, при которых «X — это Y» объясняет слово, а не мир (M14).
-_WORD_DEFINITION_POS = frozenset(
-    {"ADVB", "ADV", "ADJF", "ADJS", "COMP", "INFN", "VERB", "PRTF", "PRTS"}
-)
 
 # Модальные глаголы, после которых инфинитив вводит рассказ (M12 фаза 5).
-_MODAL_LEMMAS = frozenset({"хотеть", "мочь", "собираться", "намереваться"})
 # «Сущность должна быть уникальной»: модальная связка + инфинитив «быть»
 # + прилагательное. Свойством становится прилагательное, а модальность
 # сохраняется в metadata (M27).
-_MODAL_PROPERTY_LEMMAS = {
-    "должный": "obligation",
-    "должен": "obligation",
-    "мочь": "possibility",
-    "хотеть": "desire",
-}
 # Вопрос о непонимании: «ты/тебе» + «понять/понятно».
-_UNDERSTANDING_LEMMAS = frozenset(
-    {"понять", "понимать", "понятный", "понятно"}
-)
 # M45: «что тебе не понятно?» — запрос объяснения, а не проверка.
-_EXPLAIN_FAILURE_RE = re.compile(
-    r"\bчто\b[^.!?…]{0,30}\b(?:не\s*понятно|непонятно|не\s*ясно|неясно|"
-    r"не\s*понял(?:а|и)?|не\s*разобрал(?:а|и)?)\b"
-)
 # «Ты понял?», «Тебе всё понятно?», «Всё ли понятно?» — проверка.
-_UNDERSTANDING_CHECK_RE = re.compile(
-    r"\b(?:ты|вы|тебе|вам)\b[^.!?…]{0,25}"
-    r"\b(?:понял|поняла|поняли|понятно)\b"
-    r"|^\s*(?:вс[её]\s+)?(?:ли\s+)?понятно\b"
-)
-_SECOND_PERSON_FORMS = frozenset(
-    {
-        "ты",
-        "тебе",
-        "тебя",
-        "тобой",
-        "твой",
-        "твоя",
-        "твое",
-        "твои",
-        "твоего",
-        "твоему",
-        "твоим",
-        "твоей",
-        "твою",
-        "твоих",
-        "твоими",
-        "твоем",
-    }
-)
 
 # Глаголы речи: «хочу рассказать…», «давай я расскажу…» — это начало
 # рассказа, а не факт для графа (M13). Не список фраз, а класс глаголов.
-_NARRATIVE_VERBS = frozenset(
-    {
-        "рассказать",
-        "рассказывать",
-        "описать",
-        "описывать",
-        "поведать",
-        "поделиться",
-        "сообщить",
-        "говорить",
-    }
-)
 
 # BUG-009: краткие прилагательные «намерен» и «готов» с инфинитивом:
 # «я намерен поговорить», «я готов обсудить». Без инфинитива это
 # обычное свойство («Я намерен», «Готов к экзамену»), поэтому форма
 # проверяется только вместе с инфинитивом.
-_INVITATION_MODAL_ADJECTIVE_FORMS = frozenset(
-    {
-        "намерен",
-        "намерена",
-        "намерено",
-        "намерены",
-        "готов",
-        "готова",
-        "готово",
-        "готовы",
-    }
-)
 # pymorphy2 разбирает «намерена/намерены» как причастие от «намерить»,
 # поэтому дополнительно проверяем лемму, если разбор дал прилагательное.
-_INVITATION_MODAL_ADJECTIVE_LEMMAS = frozenset({"намеренный", "готовый"})
 # Диалоговые глаголы: модальная связка + такой инфинитив — намерение
 # поговорить (приглашение), а не факт-действие.
-_DIALOGUE_VERBS = frozenset(
-    {
-        "поговорить",
-        "поболтать",
-        "побеседовать",
-        "пообщаться",
-        "потрещать",
-        "обсудить",
-        "обсуждать",
-        "спросить",
-        "рассказать",
-        "рассказывать",
-        "говорить",
-        "разговаривать",
-    }
-)
 
 # Время события (M13): наречия и часы.
-_TEMPORAL_ADVERBS = frozenset(
-    {
-        "сегодня",
-        "вчера",
-        "завтра",
-        "сейчас",
-        "утром",
-        "днем",
-        "вечером",
-        "ночью",
-        "позавчера",
-        "послезавтра",
-        "раньше",
-        "позже",
-        "потом",
-    }
-)
-_CLOCK_RE = re.compile(r"^\d{1,2}(?::\d{2})?$")
 
 # Служебные глаголы вопроса: «Что я делал?», «Где я был?» — они не
 # уточняют, какое именно событие искать (M19).
-_GENERIC_QUESTION_ACTIONS = frozenset(
-    {"быть", "делать", "происходить", "случаться", "случиться"}
-)
 
 # Время суток: «в обед», «утром» — часть события, а не объект (M13).
-_TIME_OF_DAY = frozenset(
-    {"утро", "день", "вечер", "ночь", "обед", "полдень", "полночь"}
-)
 
 # Глаголы, которые не описывают событие: связки, модальные, речь,
 # называние. Список — это класс служебных глаголов, а не фразы.
 # Свойства события: «поел суп» → еда, «зашел в помещение» → место (M19).
-_EVENT_FOOD_ACTIONS = frozenset(
-    {
-        "поесть",
-        "есть",
-        "съесть",
-        "попить",
-        "пить",
-        "выпить",
-        "завтракать",
-        "обедать",
-        "ужинать",
-    }
-)
-_EVENT_PLACE_ACTIONS = frozenset(
-    {
-        "зайти",
-        "пойти",
-        "поехать",
-        "прийти",
-        "приехать",
-        "вернуться",
-        "идти",
-        "ехать",
-        "гулять",
-    }
-)
 
-_EVENT_EXCLUDED_LEMMAS = (
-    frozenset(
-        {
-            "быть",
-            "являться",
-            "становиться",
-            "стать",
-            "называться",
-            "звать",
-            "называть",
-            "хотеть",
-            "мочь",
-            "собираться",
-            "намереваться",
-            "уметь",
-        }
-    )
-    | _NARRATIVE_VERBS
-    | _ATTRIBUTION_LEMMAS
-)
 
 
 def _normalize_clock(value: str) -> str:
@@ -996,11 +288,11 @@ def _unique_time_parts(parts: list[str]) -> list[str]:
 
 
 def _strip_terminal(text: str) -> str:
-    return _TERMINAL_RE.sub("", text.strip())
+    return _C("_TERMINAL_RE").sub("", text.strip())
 
 
 def _split_sentences(text: str) -> tuple[str, ...]:
-    parts = [part.strip() for part in _SENTENCE_SPLIT_RE.split(text.strip())]
+    parts = [part.strip() for part in _C("_SENTENCE_SPLIT_RE").split(text.strip())]
     return tuple(part for part in parts if part)
 
 
@@ -1010,7 +302,7 @@ def _strip_discourse_markers(text: str) -> str:
     for sentence in _split_sentences(text):
         rest = sentence
         while True:
-            stripped = _DISCOURSE_MARKER_RE.sub("", rest, count=1).strip()
+            stripped = _C("_DISCOURSE_MARKER_RE").sub("", rest, count=1).strip()
             if not stripped or stripped == rest:
                 break
             rest = stripped
@@ -1030,18 +322,18 @@ def _split_coordinated(sentences: tuple[str, ...]) -> tuple[str, ...]:
     for sentence in sentences:
         # M47.2: «я не обзор, я саша» — две клаузы от первого лица.
         # Отрицание в первой не должно гасить имя во второй.
-        match = _RETRACTION_CLAUSE_RE.match(sentence.strip())
+        match = _C("_RETRACTION_CLAUSE_RE").match(sentence.strip())
         pieces = (
             [match.group("left"), sentence.strip()[match.end() :]]
             if match is not None
             else [sentence]
         )
         for piece in pieces:
-            for part in _COORDINATION_SPLIT_RE.split(piece):
+            for part in _C("_COORDINATION_SPLIT_RE").split(piece):
                 part = part.strip()
                 if not part:
                     continue
-                match = _COPULAR_COORDINATION_RE.match(part)
+                match = _C("_COPULAR_COORDINATION_RE").match(part)
                 if match is None:
                     parts.append(part)
                     continue
@@ -1066,7 +358,7 @@ def _split_relative_clauses(
     """
     parts: list[str] = []
     for sentence in sentences:
-        match = _RELATIVE_CLAUSE_RE.search(sentence)
+        match = _C("_RELATIVE_CLAUSE_RE").search(sentence)
         if match is None:
             parts.append(sentence)
             continue
@@ -1074,7 +366,7 @@ def _split_relative_clauses(
         head_text = sentence[: match.start()].strip()
         tail = sentence[match.end() :].strip()
         antecedent = None
-        for word in reversed(_WORD_RE.findall(head_text)):
+        for word in reversed(_C("_WORD_RE").findall(head_text)):
             if morph.pos(word) in {"NOUN", "PROPN"}:
                 antecedent = word
                 break
@@ -1088,21 +380,21 @@ def _split_relative_clauses(
 
 
 def _has_negation(sentence: str) -> bool:
-    return bool(_NEGATION_RE.search(" " + sentence + " "))
+    return bool(_C("_NEGATION_RE").search(" " + sentence + " "))
 
 
 def _starts_with_bare_question_word(sentence: str) -> bool:
     """«Чего ты перепутал» — вопрос, даже если забыт «?»."""
-    words = _WORD_RE.findall(normalize_word(sentence))
+    words = _C("_WORD_RE").findall(normalize_word(sentence))
     index = 0
-    while index < len(words) and words[index] in _BARE_QUESTION_LEAD:
+    while index < len(words) and words[index] in _C("_BARE_QUESTION_LEAD"):
         index += 1
-    if index >= len(words) or words[index] not in _BARE_QUESTION_WORDS:
+    if index >= len(words) or words[index] not in _C("_BARE_QUESTION_WORDS"):
         return False
     if (
-        words[index] == "чего"
+        words[index] == _C("_RUNTIME_WHAT_GEN")
         and index + 1 < len(words)
-        and words[index + 1] in {"то", "это"}
+        and words[index + 1] in {_C("_RUNTIME_THAT_WORD"), _C("_RUNTIME_THIS_WORD")}
     ):
         return False
     return True
@@ -1131,10 +423,12 @@ class PerceptionParser:
         syntax: DependencyParser | None = None,
         clock: Callable[[], datetime] | None = None,
         session_meta: object | None = None,
+        patterns: PatternBank | None = None,
     ) -> None:
         from griga.session.time_provider import SystemTimeProvider
 
         self.config = config or load_config()
+        self.patterns = patterns or load_pattern_bank()
         self.morph = morph or Morphology()
         self.clock = clock or SystemTimeProvider().now
         self.session_meta = session_meta
@@ -1153,6 +447,7 @@ class PerceptionParser:
 
     # --- публичный вход ------------------------------------------------
 
+    @with_parser_patterns
     def parse(self, text: str, *, source: str = "user") -> ParseResult:
         raw = " ".join(text.replace("\u00a0", " ").split())
         if not raw:
@@ -1160,7 +455,7 @@ class PerceptionParser:
         raw = _strip_repeated_phrases(raw)
         raw = _strip_meta_phrases(raw)
         raw = _strip_leading_fillers(raw)
-        raw = _CONJ_FLIP_RE.sub(" ", raw)
+        raw = _C("_CONJ_FLIP_RE").sub(" ", raw)
 
         unknown_words = self._collect_unknown_words(raw)
 
@@ -1307,7 +602,7 @@ class PerceptionParser:
             copula_statements: list[Statement] = []
             # «Слово X значит Y» уже разобрано как мета-факт; обычная
             # связка не должна добавлять второй факт про «слово» (M15).
-            if _META_MEANING_SENTENCE_RE.match(sentence) is None:
+            if _C("_META_MEANING_SENTENCE_RE").match(sentence) is None:
                 copula_mentions, copula_statements = self._parse_copula(
                     sentence, markers, is_question
                 )
@@ -1384,7 +679,7 @@ class PerceptionParser:
                 if not (
                     mention.node_type is NodeType.PROPERTY
                     and mention.lemma
-                    in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+                    in _C("_INVITATION_MODAL_ADJECTIVE_LEMMAS")
                 )
             ]
         deduped_statements = self._dedupe_statements(statements)
@@ -1396,21 +691,21 @@ class PerceptionParser:
                 statement.relation is RelationType.HAS_PROPERTY
                 and statement.subject.node_type
                 in {NodeType.USER, NodeType.SELF}
-                and statement.object.lemma in _EVALUATIVE_PROPERTIES
+                and statement.object.lemma in _C("_EVALUATIVE_PROPERTIES")
             )
         ]
         # «…, в данном случае тебя» — оборот речи, а не факт «человек
         # создаёт случай». Убираем мусорные рёбра вокруг «случай» (M45).
-        if re.search(r"\bв\s+данном\s+случае\b", normalize_word(normalized)):
+        if _C("_IN_CASE_RE").search(normalize_word(normalized)):
             deduped_statements = [
                 statement
                 for statement in deduped_statements
-                if statement.subject.lemma not in {"случай", "данный"}
-                and statement.object.lemma not in {"случай", "данный"}
+                if statement.subject.lemma not in {_C("_RUNTIME_CASE_WORD"), _C("_RUNTIME_GIVEN_WORD")}
+                and statement.object.lemma not in {_C("_RUNTIME_CASE_WORD"), _C("_RUNTIME_GIVEN_WORD")}
             ]
         # «…, и это я» может быть отделено сочинительным делением.
         # Возвращаем связь «пользователь — предмет владения» (M45).
-        if re.search(r"\bэто\s+я\b", normalize_word(normalized)):
+        if _C("_THIS_IS_ME_RE").search(normalize_word(normalized)):
             identity = [
                 self._statement(
                     self._user_mention(),
@@ -1528,7 +823,7 @@ class PerceptionParser:
             and not self._is_generated_meta_action(statement.object)
             and not (
                 statement.label
-                and normalize_word(statement.label) in _GENERATED_META_ACTIONS
+                and normalize_word(statement.label) in _C("_GENERATED_META_ACTIONS")
             )
             and not self._is_event_mention(statement.subject)
             and not self._is_event_mention(statement.object)
@@ -1590,10 +885,10 @@ class PerceptionParser:
         """Мета-действие («понял», «определил», «удалось») — не факт."""
         action = mention.features.get("action")
         if isinstance(action, str) and action:
-            return self.morph.normal_form(action) in _GENERATED_META_ACTIONS
+            return self.morph.normal_form(action) in _C("_GENERATED_META_ACTIONS")
         if mention.node_type is NodeType.EVENT:
             base = mention.lemma.split("_", 1)[0]
-            return self.morph.normal_form(base) in _GENERATED_META_ACTIONS
+            return self.morph.normal_form(base) in _C("_GENERATED_META_ACTIONS")
         return False
 
     # --- маркеры -------------------------------------------------------
@@ -1605,7 +900,7 @@ class PerceptionParser:
         tree: SyntaxTree | None = None,
     ) -> Markers:
         lowered = normalize_word(text)
-        words = _WORD_RE.findall(lowered)
+        words = _C("_WORD_RE").findall(lowered)
 
         greeting = self._detect_greeting(sentences)
         is_question = "?" in text or any(
@@ -1613,45 +908,45 @@ class PerceptionParser:
             for sentence in (sentences or (text,))
         )
         question_word = next(
-            (word for word in words if word in _QUESTION_WORDS), None
+            (word for word in words if word in _C("_QUESTION_WORDS")), None
         )
 
         emotion = None
         for index, word in enumerate(words):
-            label = _EMOTION_LEXICON.get(word)
+            label = _C("_EMOTION_LEXICON").get(word)
             if label is None:
-                label = _EMOTION_LEXICON.get(self.morph.normal_form(word))
+                label = _C("_EMOTION_LEXICON").get(self.morph.normal_form(word))
             if label is not None:
                 # BUG-003: «супер подробно» — усилитель при наречии или
                 # прилагательном, а не эмоция. Самостоятельное «Супер!»
                 # остаётся «радостью».
                 if (
-                    word in _INTENSIFIER_EMOTIONS
+                    word in _C("_INTENSIFIER_EMOTIONS")
                     and index + 1 < len(words)
                     and self.morph.pos(words[index + 1])
-                    in _INTENSIFIER_TARGET_POS
+                    in _C("_INTENSIFIER_TARGET_POS")
                 ):
                     continue
                 emotion = label
                 break
 
         attribution = self._detect_attribution(sentences)
-        modality = next((w for w in words if w in _UNCERTAINTY_WORDS), None)
+        modality = next((w for w in words if w in _C("_UNCERTAINTY_WORDS")), None)
         has_negation = _has_negation(text)
-        correction = any(_CORRECTION_RE.match(sentence) for sentence in sentences)
+        correction = any(_C("_CORRECTION_RE").match(sentence) for sentence in sentences)
         command = self._is_command(sentences)
         meta_definition = self._is_meta_definition(
             sentences[0] if sentences else text
         )
         definition = any(
-            _DEFINITION_RE.match(sentence) for sentence in sentences
+            _C("_DEFINITION_RE").match(sentence) for sentence in sentences
         )
         # «Ты не знаешь, что такое вредная?»: определение может быть
         # встроено в вопрос, а не стоять в его начале. «Что такое» важнее
         # обращения к «ты» (M27).
         if not definition and is_question:
             definition = any(
-                _DEFINITION_CUE_RE.search(sentence) for sentence in sentences
+                _C("_DEFINITION_CUE_RE").search(sentence) for sentence in sentences
             )
         # «Что значит X?» — вопрос об определении, даже если слова
         # идут без «такое» (M15).
@@ -1663,7 +958,7 @@ class PerceptionParser:
         # действий вместо честной границы знания (M14).
         if not definition and command:
             definition = any(
-                _DEFINITION_CUE_RE.search(sentence)
+                _C("_DEFINITION_CUE_RE").search(sentence)
                 for sentence in sentences
             )
             if definition:
@@ -1693,16 +988,16 @@ class PerceptionParser:
             self._is_word_definition(sentence) for sentence in sentences
         )
         belief = any(
-            self.morph.normal_form(word) in _BELIEF_LEMMAS
+            self.morph.normal_form(word) in _C("_BELIEF_LEMMAS")
             for word in words
         )
-        summarize_context = bool(_SUMMARY_CONTEXT_RE.search(lowered))
+        summarize_context = bool(_C("_SUMMARY_CONTEXT_RE").search(lowered))
         connection_question = bool(is_question) and bool(
-            _CONNECTION_QUESTION_RE.search(lowered)
+            _C("_CONNECTION_QUESTION_RE").search(lowered)
         )
         linguistic_limit = bool(is_question or definition) and any(
-            normalize_word(word) in _LINGUISTIC_TERMS
-            or self.morph.normal_form(word) in _LINGUISTIC_TERMS
+            normalize_word(word) in _C("_LINGUISTIC_TERMS")
+            or self.morph.normal_form(word) in _C("_LINGUISTIC_TERMS")
             for word in words
         )
         past_tense = any(
@@ -1712,19 +1007,19 @@ class PerceptionParser:
             text, self.clock()
         )
         why_question = is_question and (
-            any(word in {"почему", "отчего", "зачем"} for word in words)
-            or "из-за чего" in lowered
-            or "из за чего" in lowered
+            any(word in {_C("_RUNTIME_WHY_WORD"), _C("_RUNTIME_WHY_FROM"), _C("_RUNTIME_WHY_PURPOSE")} for word in words)
+            or _C("_RUNTIME_WHY_IZ_ZA") in lowered
+            or _C("_RUNTIME_WHY_IZ_ZA_SPACED") in lowered
             # BUG-004: «за что ты рад?» — вопрос о причине состояния,
             # а не «что ты…?» (иначе уходит в ANSWER_SELF).
-            or re.search(r"\bза\s+что\b", lowered) is not None
+            or _C("_ZA_CHTO_RE").search(lowered) is not None
         )
         why_kind = None
         if why_question:
-            if any(word == "зачем" for word in words):
+            if any(word == _C("_RUNTIME_WHY_PURPOSE") for word in words):
                 # «Зачем?» — вопрос о цели, а не о прошлой причине (M40).
                 why_kind = "purpose"
-            elif "из-за чего" in lowered or "из за чего" in lowered:
+            elif _C("_RUNTIME_WHY_IZ_ZA") in lowered or _C("_RUNTIME_WHY_IZ_ZA_SPACED") in lowered:
                 why_kind = "iz_za"
             else:
                 why_kind = "why"
@@ -1737,7 +1032,7 @@ class PerceptionParser:
                     if self.morph.pos(word) == "VERB"
                     and self.morph.feature(word, "tense") == "past"
                     and self.morph.normal_form(word)
-                    not in _GENERIC_QUESTION_ACTIONS
+                    not in _C("_GENERIC_QUESTION_ACTIONS")
                 ),
                 None,
             )
@@ -1808,18 +1103,18 @@ class PerceptionParser:
                 if verb.feats.get("Person") != "1":
                     continue
                 lemma = self.morph.normal_form(verb.form)
-                if lemma in _MODAL_LEMMAS:
+                if lemma in _C("_MODAL_LEMMAS"):
                     for child in verb.children:
                         if (
                             child.deprel == "xcomp"
                             and child.is_verb
                             and child.feats.get("VerbForm") == "Inf"
                             and self.morph.normal_form(child.form)
-                            in _NARRATIVE_VERBS
+                            in _C("_NARRATIVE_VERBS")
                         ):
                             return True
                 if (
-                    lemma in _NARRATIVE_VERBS
+                    lemma in _C("_NARRATIVE_VERBS")
                     and verb.feats.get("VerbForm") == "Fin"
                 ):
                     if any(
@@ -1830,7 +1125,7 @@ class PerceptionParser:
                     # «Расскажу о поездке», «Поведаю, как всё было»:
                     # глагол речи с «как/о» — начало рассказа (M22).
                     if any(
-                        child.form.lower() in {"как", "о", "об", "про"}
+                        child.form.lower() in {_C("_RUNTIME_HOW_WORD"), _C("_RUNTIME_ABOUT_O"), _C("_RUNTIME_ABOUT_OB"), _C("_RUNTIME_ABOUT_PRO")}
                         or child.deprel == "mark"
                         for child in verb.children
                     ):
@@ -1838,34 +1133,34 @@ class PerceptionParser:
                     # Предлог может быть ребёнком существительного
                     # («расскажу [о поездке]»), поэтому смотрим слова.
                     if any(
-                        normalize_word(word) in {"как", "о", "об", "про"}
-                        for word in _WORD_RE.findall(sentence)
+                        normalize_word(word) in {_C("_RUNTIME_HOW_WORD"), _C("_RUNTIME_ABOUT_O"), _C("_RUNTIME_ABOUT_OB"), _C("_RUNTIME_ABOUT_PRO")}
+                        for word in _C("_WORD_RE").findall(sentence)
                     ):
                         return True
             return False
 
-        words = _WORD_RE.findall(sentence)
+        words = _C("_WORD_RE").findall(sentence)
         for index, word in enumerate(words):
             if self.morph.feature(word, "person") != "1per":
                 continue
             lemma = self.morph.normal_form(word)
-            if lemma in _MODAL_LEMMAS:
+            if lemma in _C("_MODAL_LEMMAS"):
                 for following in words[index + 1 :]:
                     pos = self.morph.pos(following)
                     if pos == "INFN":
                         return (
                             self.morph.normal_form(following)
-                            in _NARRATIVE_VERBS
+                            in _C("_NARRATIVE_VERBS")
                         )
                     if pos in {"NOUN", "ADJF"}:
                         break
-            if lemma in _NARRATIVE_VERBS and self.morph.pos(word) == "VERB":
+            if lemma in _C("_NARRATIVE_VERBS") and self.morph.pos(word) == "VERB":
                 rest = words[index + 1 :]
                 if any(self.morph.pos(item) == "VERB" for item in rest):
                     return True
                 # «Расскажу о поездке», «Поведаю, как всё было» (M22).
                 if any(
-                    normalize_word(item) in {"как", "о", "об", "про"}
+                    normalize_word(item) in {_C("_RUNTIME_HOW_WORD"), _C("_RUNTIME_ABOUT_O"), _C("_RUNTIME_ABOUT_OB"), _C("_RUNTIME_ABOUT_PRO")}
                     for item in rest
                 ):
                     return True
@@ -1894,11 +1189,11 @@ class PerceptionParser:
         stripped = sentence.strip()
         if stripped.endswith("?"):
             return None
-        words = _WORD_RE.findall(stripped)
+        words = _C("_WORD_RE").findall(stripped)
         if not words:
             return None
         explicit_first = any(
-            normalize_word(word) in {"я", "мы"} for word in words
+            normalize_word(word) in {_C("_RUNTIME_PRONOUN_I"), _C("_RUNTIME_PRONOUN_WE")} for word in words
         )
 
         if tree is not None:
@@ -1911,7 +1206,7 @@ class PerceptionParser:
                         or self.morph.pos(child.form) == "INFN"
                     ):
                         lemma = self.morph.normal_form(child.form)
-                        if lemma in _DIALOGUE_VERBS:
+                        if lemma in _C("_DIALOGUE_VERBS"):
                             return (lemma, child.form.lower())
                 # Инфинитив может быть не прямым ребёнком (например,
                 # разорван обстоятельством): ищем зависимый xcomp/inf.
@@ -1921,7 +1216,7 @@ class PerceptionParser:
                     if self.morph.pos(child.form) != "INFN":
                         continue
                     lemma = self.morph.normal_form(child.form)
-                    if lemma in _DIALOGUE_VERBS:
+                    if lemma in _C("_DIALOGUE_VERBS"):
                         return (lemma, child.form.lower())
             return None
 
@@ -1929,12 +1224,12 @@ class PerceptionParser:
         for index, word in enumerate(words):
             norm = normalize_word(word)
             lemma = self.morph.normal_form(word)
-            if norm in _INVITATION_MODAL_ADJECTIVE_FORMS:
+            if norm in _C("_INVITATION_MODAL_ADJECTIVE_FORMS"):
                 modal_index = index
                 continue
             if (
                 self.morph.pos(word) == "VERB"
-                and lemma in _MODAL_LEMMAS
+                and lemma in _C("_MODAL_LEMMAS")
                 and (
                     self.morph.feature(word, "person") == "1per"
                     or explicit_first
@@ -1947,7 +1242,7 @@ class PerceptionParser:
             if self.morph.pos(word) != "INFN":
                 continue
             lemma = self.morph.normal_form(word)
-            if lemma in _DIALOGUE_VERBS:
+            if lemma in _C("_DIALOGUE_VERBS"):
                 return (lemma, word.lower())
         return None
 
@@ -1958,11 +1253,11 @@ class PerceptionParser:
         norm = normalize_word(token.form)
         lemma = self.morph.normal_form(token.form)
         if token.is_adjective and (
-            norm in _INVITATION_MODAL_ADJECTIVE_FORMS
-            or lemma in _INVITATION_MODAL_ADJECTIVE_LEMMAS
+            norm in _C("_INVITATION_MODAL_ADJECTIVE_FORMS")
+            or lemma in _C("_INVITATION_MODAL_ADJECTIVE_LEMMAS")
         ):
             return True
-        if token.is_verb and lemma in _MODAL_LEMMAS:
+        if token.is_verb and lemma in _C("_MODAL_LEMMAS"):
             return token.feats.get("Person") == "1" or explicit_first
         return False
 
@@ -1972,12 +1267,12 @@ class PerceptionParser:
         M45: «Ты понял?» и «Тебе всё понятно?» — не тот же вопрос, а
         проверка понимания. Их разбирает :meth:`_is_understanding_check`.
         """
-        return bool(_EXPLAIN_FAILURE_RE.search(normalize_word(sentence)))
+        return bool(_C("_EXPLAIN_FAILURE_RE").search(normalize_word(sentence)))
 
     def _is_understanding_check(self, sentence: str) -> bool:
         """«Ты понял?», «Тебе всё понятно?» — проверка понимания (M45)."""
         return bool(
-            _UNDERSTANDING_CHECK_RE.search(normalize_word(sentence))
+            _C("_UNDERSTANDING_CHECK_RE").search(normalize_word(sentence))
         )
 
     def _is_word_definition(self, sentence: str) -> bool:
@@ -1988,32 +1283,32 @@ class PerceptionParser:
         обычное определение («Трава — это растение»), его не трогаем.
         """
         body = _strip_terminal(sentence)
-        match = _DEFINITION_HEAD_RE.match(body)
+        match = _C("_DEFINITION_HEAD_RE").match(body)
         if match is None:
-            match = _DASH_RE.match(body)
+            match = _C("_DASH_RE").match(body)
         if match is None:
             return False
 
-        words = _WORD_RE.findall(match.group("left"))
+        words = _C("_WORD_RE").findall(match.group("left"))
         if not words:
             return False
         return all(
-            self.morph.pos(word) in _WORD_DEFINITION_POS for word in words
+            self.morph.pos(word) in _C("_WORD_DEFINITION_POS") for word in words
         )
 
     def _is_definition_continuation(self, sentence: str) -> bool:
         """Предложение продолжает объяснение слова («Это значит…»)."""
-        return bool(_DEFINITION_CONTINUATION_RE.match(sentence))
+        return bool(_C("_DEFINITION_CONTINUATION_RE").match(sentence))
 
     def _is_meta_definition(self, sentence: str) -> bool:
         """«Что значит X?» / «Что означает X?» — вопрос об определении."""
-        match = _META_DEFINITION_RE.match(sentence.strip())
+        match = _C("_META_DEFINITION_RE").match(sentence.strip())
         if match is None:
             return False
         word = normalize_word(match.group("verb"))
         return (
-            word in _META_MEANING_FORMS
-            or self.morph.normal_form(word) in _META_MEANING_LEMMAS
+            word in _C("_META_MEANING_FORMS")
+            or self.morph.normal_form(word) in _C("_META_MEANING_LEMMAS")
         )
 
     def _collect_unknown_words(self, text: str) -> tuple[str, ...]:
@@ -2024,10 +1319,10 @@ class PerceptionParser:
         """
         unknown: list[str] = []
         seen: set[str] = set()
-        for word in _WORD_RE.findall(text):
+        for word in _C("_WORD_RE").findall(text):
             if len(word) < 2:
                 continue
-            if word.casefold() in _FILLER_WORDS:
+            if word.casefold() in _C("_FILLER_WORDS"):
                 continue
             if self.morph.word_is_known(word):
                 continue
@@ -2078,7 +1373,7 @@ class PerceptionParser:
                 )
             return None
 
-        for word in _WORD_RE.findall(raw_text):
+        for word in _C("_WORD_RE").findall(raw_text):
             if self.morph.word_is_known(word):
                 continue
             if self.morph.correct_typo(word) is not None:
@@ -2093,9 +1388,9 @@ class PerceptionParser:
     def _detect_greeting(self, sentences: tuple[str, ...]) -> str | None:
         if not sentences:
             return None
-        words = _WORD_RE.findall(normalize_word(sentences[0]))
-        for greeting in _GREETINGS:
-            parts = _WORD_RE.findall(greeting)
+        words = _C("_WORD_RE").findall(normalize_word(sentences[0]))
+        for greeting in _C("_GREETINGS"):
+            parts = _C("_WORD_RE").findall(greeting)
             if not parts:
                 continue
             for start in range(len(words) - len(parts) + 1):
@@ -2104,7 +1399,7 @@ class PerceptionParser:
                 # «Снова привет»: перед приветствием могут стоять только
                 # наречия и частицы (M14).
                 if all(
-                    self.morph.pos(word) in _GREETING_PREFIX_POS
+                    self.morph.pos(word) in _C("_GREETING_PREFIX_POS")
                     for word in words[:start]
                 ):
                     return greeting
@@ -2117,11 +1412,11 @@ class PerceptionParser:
         Если вся реплика состоит из приветствия и допустимых частиц
         перед ним, синтаксис не должен создавать узлы (M26).
         """
-        words = _WORD_RE.findall(normalize_word(sentence))
+        words = _C("_WORD_RE").findall(normalize_word(sentence))
         if not words:
             return False
-        for greeting in _GREETINGS:
-            parts = _WORD_RE.findall(greeting)
+        for greeting in _C("_GREETINGS"):
+            parts = _C("_WORD_RE").findall(greeting)
             if not parts:
                 continue
             if words == parts:
@@ -2130,7 +1425,7 @@ class PerceptionParser:
                 len(words) > len(parts)
                 and words[-len(parts) :] == parts
                 and all(
-                    self.morph.pos(word) in _GREETING_PREFIX_POS
+                    self.morph.pos(word) in _C("_GREETING_PREFIX_POS")
                     for word in words[: -len(parts)]
                 )
             ):
@@ -2147,17 +1442,14 @@ class PerceptionParser:
         greeting = self._detect_greeting((first,))
         if greeting is None:
             return sentences
-        match = re.search(
-            rf"(?<![А-Яа-яЁёA-Za-z]){re.escape(greeting)}"
-            r"(?![А-Яа-яЁёA-Za-z])",
-            first,
-            re.IGNORECASE,
-        )
+        match = self.patterns.regex_from_template(
+            "_GREETING_BOUNDARY_TEMPLATE", greeting=greeting
+        ).search(first)
         if match is None:
             return sentences
-        prefix_words = _WORD_RE.findall(first[: match.start()])
+        prefix_words = _C("_WORD_RE").findall(first[: match.start()])
         if any(
-            self.morph.pos(word) not in _GREETING_PREFIX_POS
+            self.morph.pos(word) not in _C("_GREETING_PREFIX_POS")
             for word in prefix_words
         ):
             return sentences
@@ -2169,7 +1461,7 @@ class PerceptionParser:
     def _age_statements(self, text: str) -> list[Statement]:
         """«Мне 21 год» / «в 21 год» → пользователь — возраст — 21 (M48)."""
         normalized = normalize_word(text)
-        match = _AGE_RE.search(normalized)
+        match = _C("_AGE_RE").search(normalized)
         if match is None:
             return []
         age = int(match.group(1))
@@ -2189,7 +1481,7 @@ class PerceptionParser:
                 user,
                 RelationType.RELATED_TO,
                 age_mention,
-                "возраст",
+                _C("_RUNTIME_AGE_WORD"),
                 polarity=Polarity.ASSERTED,
                 is_question=False,
                 sentence=text,
@@ -2199,9 +1491,9 @@ class PerceptionParser:
 
     def _detect_attribution(self, sentences: tuple[str, ...]) -> str | None:
         for sentence in sentences:
-            words = _WORD_RE.findall(sentence)
+            words = _C("_WORD_RE").findall(sentence)
             for index, word in enumerate(words[:-1]):
-                if self.morph.normal_form(word) in _ATTRIBUTION_LEMMAS:
+                if self.morph.normal_form(word) in _C("_ATTRIBUTION_LEMMAS"):
                     for candidate in reversed(words[:index]):
                         if self.morph.pos(candidate) == "NOUN":
                             return candidate
@@ -2211,7 +1503,7 @@ class PerceptionParser:
     def _is_command(self, sentences: tuple[str, ...]) -> bool:
         if not sentences:
             return False
-        first_word = _WORD_RE.findall(sentences[0])
+        first_word = _C("_WORD_RE").findall(sentences[0])
         if not first_word:
             return False
         return self.morph.is_imperative(first_word[0])
@@ -2223,8 +1515,8 @@ class PerceptionParser:
     ) -> Polarity:
         if negated:
             return Polarity.NEGATED
-        words = set(_WORD_RE.findall(normalize_word(sentence)))
-        if words & _UNCERTAINTY_WORDS:
+        words = set(_C("_WORD_RE").findall(normalize_word(sentence)))
+        if words & _C("_UNCERTAINTY_WORDS"):
             return Polarity.UNSURE
         return Polarity.ASSERTED
 
@@ -2232,7 +1524,7 @@ class PerceptionParser:
         self, sentence: str, markers: Markers
     ) -> Polarity:
         """Отрицание, но не «Нет, …» — это коррекция, а не отказ от факта."""
-        correction = bool(_CORRECTION_RE.match(sentence.strip()))
+        correction = bool(_C("_CORRECTION_RE").match(sentence.strip()))
         return self._polarity(
             _has_negation(sentence) and not correction,
             markers,
@@ -2253,9 +1545,9 @@ class PerceptionParser:
         negating = {
             child.form.lower()
             for child in adjective.children
-            if child.form.lower() in {"не", "нет", "ни"}
+            if child.form.lower() in {_C("_RUNTIME_NEGATION_NE"), _C("_RUNTIME_NO_WORD"), _C("_RUNTIME_NEGATION_NI")}
         }
-        return bool(negating & {"не", "ни"})
+        return bool(negating & {_C("_RUNTIME_NEGATION_NE"), _C("_RUNTIME_NEGATION_NI")})
 
     def _confidence(
         self, polarity: Polarity, is_question: bool
@@ -2293,7 +1585,7 @@ class PerceptionParser:
             and statement_metadata.get("rule") == "possession"
             and "weak" not in statement_metadata
         ):
-            statement_metadata["kind"] = _ONTOLOGY_KIND_HAVE
+            statement_metadata["kind"] = _C("_ONTOLOGY_KIND_HAVE")
             statement_metadata["weak"] = False
         return Statement(
             subject=subject,
@@ -2305,7 +1597,7 @@ class PerceptionParser:
             is_question=is_question,
             source_text=sentence,
             metadata=statement_metadata,
-            correction=bool(_CORRECTION_RE.match(sentence.strip())),
+            correction=bool(_C("_CORRECTION_RE").match(sentence.strip())),
             retraction=retraction,
         )
 
@@ -2323,26 +1615,26 @@ class PerceptionParser:
         normalized_lemma = normalize_word(lemma)
         prep = normalize_word(preposition) if preposition else None
         normalized_case = (case or "").casefold()
-        accusative = not normalized_case or normalized_case in _ACCUSATIVE_CASES
-        locative = not normalized_case or normalized_case in _LOCATIVE_CASES
+        accusative = not normalized_case or normalized_case in _C("_ACCUSATIVE_CASES")
+        locative = not normalized_case or normalized_case in _C("_LOCATIVE_CASES")
         kind: str | None = None
-        if prep in _ONTOLOGY_LOCATIVE_PREPOSITIONS:
+        if prep in _C("_ONTOLOGY_LOCATIVE_PREPOSITIONS"):
             if locative:
-                if normalized_lemma in _ONTOLOGY_LIVE_VERBS:
-                    kind = _ONTOLOGY_KIND_LIVE
-                elif normalized_lemma in _ONTOLOGY_WORK_VERBS:
-                    kind = _ONTOLOGY_KIND_WORK
-                elif normalized_lemma in _ONTOLOGY_BE_VERBS:
-                    kind = _ONTOLOGY_KIND_LOCATED
+                if normalized_lemma in _C("_ONTOLOGY_LIVE_VERBS"):
+                    kind = _C("_ONTOLOGY_KIND_LIVE")
+                elif normalized_lemma in _C("_ONTOLOGY_WORK_VERBS"):
+                    kind = _C("_ONTOLOGY_KIND_WORK")
+                elif normalized_lemma in _C("_ONTOLOGY_BE_VERBS"):
+                    kind = _C("_ONTOLOGY_KIND_LOCATED")
             if kind is None and accusative:
-                if normalized_lemma in _ONTOLOGY_ARRIVAL_VERBS:
-                    kind = _ONTOLOGY_KIND_ARRIVE
-                elif normalized_lemma in _ONTOLOGY_VISIT_VERBS:
-                    kind = _ONTOLOGY_KIND_VISIT
-        elif prep is None and normalized_lemma in _ONTOLOGY_LIKE_VERBS:
-            kind = _ONTOLOGY_KIND_LIKE
+                if normalized_lemma in _C("_ONTOLOGY_ARRIVAL_VERBS"):
+                    kind = _C("_ONTOLOGY_KIND_ARRIVE")
+                elif normalized_lemma in _C("_ONTOLOGY_VISIT_VERBS"):
+                    kind = _C("_ONTOLOGY_KIND_VISIT")
+        elif prep is None and normalized_lemma in _C("_ONTOLOGY_LIKE_VERBS"):
+            kind = _C("_ONTOLOGY_KIND_LIKE")
         if kind is None:
-            return {"kind": _ONTOLOGY_KIND_GENERIC, "weak": True}
+            return {"kind": _C("_ONTOLOGY_KIND_GENERIC"), "weak": True}
         return {"kind": kind, "weak": False}
 
     def _verb_relation(
@@ -2362,18 +1654,18 @@ class PerceptionParser:
         Тип связи остаётся ``RELATED_TO``, чтобы не менять перечисление
         ``RelationType`` и существующую схему хранения.
         """
-        if lemma in _COPULA_LEMMAS:
-            return RelationType.IS_A, "это", False, {}
-        if lemma in {"включать", "включить"}:
-            return RelationType.INCLUDES, "включает", False, {}
-        if lemma in {"исключать", "исключить"}:
-            return RelationType.EXCLUDES, "исключает", False, {}
-        if lemma == "состоять" and preposition == "из":
-            return RelationType.PART_OF, "часть", True, {}
-        if lemma in _CONTAINER_LEMMAS:
-            return RelationType.PART_OF, "часть", True, {}
-        if lemma == "входить" and preposition == "в":
-            return RelationType.PART_OF, "часть", False, {}
+        if lemma in _C("_COPULA_LEMMAS"):
+            return RelationType.IS_A, _C("_RUNTIME_THIS_WORD"), False, {}
+        if lemma in {_C("_RUNTIME_INCLUDES_VERB_INF"), _C("_RUNTIME_INCLUDES_VERB_PERF")}:
+            return RelationType.INCLUDES, _C("_RUNTIME_INCLUDES_VERB_PRES"), False, {}
+        if lemma in {_C("_RUNTIME_EXCLUDES_VERB_INF"), _C("_RUNTIME_EXCLUDES_VERB_PERF")}:
+            return RelationType.EXCLUDES, _C("_RUNTIME_EXCLUDES_VERB_PRES"), False, {}
+        if lemma == _C("_RUNTIME_CONSIST_VERB") and preposition == _C("_RUNTIME_PREPOSITION_IZ"):
+            return RelationType.PART_OF, _C("_RUNTIME_PART_WORD"), True, {}
+        if lemma in _C("_CONTAINER_LEMMAS"):
+            return RelationType.PART_OF, _C("_RUNTIME_PART_WORD"), True, {}
+        if lemma == _C("_RUNTIME_ENTER_VERB") and preposition == _C("_RUNTIME_PREPOSITION_V"):
+            return RelationType.PART_OF, _C("_RUNTIME_PART_WORD"), False, {}
         metadata = self._verb_ontology_metadata(lemma, preposition, case)
         if preposition:
             return (
@@ -2390,14 +1682,14 @@ class PerceptionParser:
     def _is_first_person(token: SyntaxToken) -> bool:
         # UDPipe тегирует «мой» то как PRON, то как DET, поэтому форму
         # проверяем до части речи.
-        if normalize_word(token.form) in _FIRST_PERSON_FORMS:
+        if normalize_word(token.form) in _C("_FIRST_PERSON_FORMS"):
             return True
         if not token.is_pronoun:
             return False
         return token.feats.get("Person") == "1"
 
     def _is_first_person_word(self, word: str) -> bool:
-        if normalize_word(word) in _FIRST_PERSON_FORMS:
+        if normalize_word(word) in _C("_FIRST_PERSON_FORMS"):
             return True
         return (
             self.morph.is_pronoun(word)
@@ -2406,12 +1698,12 @@ class PerceptionParser:
 
     @staticmethod
     def _is_second_person(token: SyntaxToken) -> bool:
-        if normalize_word(token.form) in _SECOND_PERSON_FORMS:
+        if normalize_word(token.form) in _C("_SECOND_PERSON_FORMS"):
             return True
         return token.is_pronoun and token.feats.get("Person") == "2"
 
     def _is_second_person_word(self, word: str) -> bool:
-        if normalize_word(word) in _SECOND_PERSON_FORMS:
+        if normalize_word(word) in _C("_SECOND_PERSON_FORMS"):
             return True
         return (
             self.morph.is_pronoun(word)
@@ -2427,7 +1719,7 @@ class PerceptionParser:
         """
         return Mention(
             lemma=USER_LEMMA,
-            form="я",
+            form=_C("_RUNTIME_PRONOUN_I"),
             pos="PRON",
             node_type=NodeType.USER,
             features={"person": "1"},
@@ -2438,7 +1730,7 @@ class PerceptionParser:
         """«Ты/тебе/тебя» — сам Гриша, отдельный узел типа self (M13)."""
         return Mention(
             lemma=SELF_LEMMA,
-            form="ты",
+            form=_C("_RUNTIME_PRONOUN_YOU"),
             pos="PRON",
             node_type=NodeType.SELF,
             features={"person": "2"},
@@ -2454,7 +1746,7 @@ class PerceptionParser:
         name = event.name or event.action_form
         if event.name is None and event.date:
             name = f"{name}_{event.date}"
-            clock = re.search(r"\b(\d{1,2}:\d{2})\b", event.time or "")
+            clock = _C("_CLOCK_HHMM_RE").search(event.time or "")
             if clock is not None:
                 name = f"{name}_{clock.group(1)}"
 
@@ -2484,7 +1776,7 @@ class PerceptionParser:
         """Время суток или часы события, без относительной даты (M19)."""
         text = event.time or ""
         metadata: dict[str, str] = {}
-        clock = re.search(r"\b(\d{1,2}:\d{2})\b", text)
+        clock = _C("_CLOCK_HHMM_RE").search(text)
         if clock is not None:
             metadata["time"] = clock.group(1)
             return metadata
@@ -2515,7 +1807,7 @@ class PerceptionParser:
         best: tuple[Mention, str | None] | None = None
         best_score = -1
         for mention, preposition in items:
-            if preposition == "по" and mention.lemma in PATH_NOUNS:
+            if preposition == _C("_RUNTIME_PREPOSITION_PO") and mention.lemma in PATH_NOUNS:
                 continue
             score = (
                 2 if preposition in DESTINATION_PREPOSITIONS else 1
@@ -2524,14 +1816,6 @@ class PerceptionParser:
                 best = (mention, preposition)
                 best_score = score
         return best
-
-    def _best_event_object(
-        self,
-        items: list[tuple[Mention, str | None]],
-    ) -> Mention | None:
-        """Объект события: предпочитаем место, а не «по пути» (M19)."""
-        pair = self._best_event_object_pair(items)
-        return pair[0] if pair is not None else None
 
     # --- причинно-следственные связи (M20) ----------------------------
 
@@ -2547,12 +1831,12 @@ class PerceptionParser:
             if token.deprel != "mark":
                 continue
             form = normalize_word(token.form)
-            if form not in {"потому", "поскольку", "так"}:
+            if form not in {_C("_RUNTIME_BECAUSE_WORD"), _C("_RUNTIME_SINCE_WORD"), _C("_RUNTIME_SO_WORD")}:
                 continue
             # «так» — причинный маркер только вместе с «как»: «так как».
-            if form == "так" and not any(
+            if form == _C("_RUNTIME_SO_WORD") and not any(
                 child.deprel == "fixed"
-                and normalize_word(child.form) == "как"
+                and normalize_word(child.form) == _C("_RUNTIME_HOW_WORD")
                 for child in token.children
             ):
                 continue
@@ -2568,7 +1852,7 @@ class PerceptionParser:
                     marker_ids.add(child.id)
                     marker_ids.update(item.id for item in child.children)
             for item in self._subtree_tokens(cause):
-                if normalize_word(item.form) in {"из-за", "того"}:
+                if normalize_word(item.form) in {_C("_RUNTIME_BECAUSE_OF"), _C("_RUNTIME_TOGO_WORD")}:
                     marker_ids.add(item.id)
             return _CausalLink(
                 cause=cause,
@@ -2581,7 +1865,7 @@ class PerceptionParser:
         for token in tree.tokens:
             if token.upos != "ADP":
                 continue
-            if normalize_word(token.form) != "из-за":
+            if normalize_word(token.form) != _C("_RUNTIME_BECAUSE_OF"):
                 continue
             cause = tree.token(token.head)
             if cause is None:
@@ -2589,14 +1873,14 @@ class PerceptionParser:
 
             # «…, из-за того что комиссар не подписал справку»:
             # «того» — местоимение, а причина — целая клауза.
-            if normalize_word(cause.form) in {"того", "то"}:
+            if normalize_word(cause.form) in {_C("_RUNTIME_TOGO_WORD"), _C("_RUNTIME_THAT_WORD")}:
                 verb = tree.token(cause.head)
                 if verb is not None and verb.is_verb:
                     marker_ids = {token.id, cause.id}
                     for child in verb.children:
                         if (
                             child.deprel == "mark"
-                            and normalize_word(child.form) == "что"
+                            and normalize_word(child.form) == _C("_RUNTIME_WHAT_WORD")
                         ):
                             marker_ids.add(child.id)
                     effect = tree.token(verb.head)
@@ -2623,7 +1907,7 @@ class PerceptionParser:
     @staticmethod
     def _second_person_word(word: str) -> str:
         """«мне» → «тебе», остальные слова сохраняют исходную форму."""
-        return _FIRST_TO_SECOND.get(normalize_word(word), word)
+        return _C("_FIRST_TO_SECOND").get(normalize_word(word), word)
 
     def _clause_phrase(
         self,
@@ -2637,7 +1921,7 @@ class PerceptionParser:
                 continue
             word = normalize_word(token.form)
             if (
-                word in _CAUSAL_MARKER_WORDS
+                word in _C("_CAUSAL_MARKER_WORDS")
                 and token.deprel in {"mark", "fixed", "case"}
             ):
                 continue
@@ -2647,9 +1931,9 @@ class PerceptionParser:
 
     def _clause_event_name(self, phrase: str, date: str | None) -> str:
         words = [
-            normalize_word(word) for word in _WORD_RE.findall(phrase)
+            normalize_word(word) for word in _C("_WORD_RE").findall(phrase)
         ][:6]
-        slug = "_".join(words) or "причина"
+        slug = "_".join(words) or _C("_RUNTIME_REASON_SLUG")
         if date:
             slug = f"{slug}_{date}"
         return slug
@@ -2819,7 +2103,7 @@ class PerceptionParser:
         for token in tree.tokens:
             if (
                 token.upos == "ADV"
-                and normalize_word(token.form) in _TEMPORAL_ADVERBS
+                and normalize_word(token.form) in _C("_TEMPORAL_ADVERBS")
             ):
                 parts.append(normalize_word(token.form))
 
@@ -2839,13 +2123,13 @@ class PerceptionParser:
                 clock = _normalize_clock(token.form)
                 break
         if clock:
-            parts.append(f"в {clock}")
+            parts.append(_C("_RUNTIME_PREPOSITION_V_SPACE") + str(clock))
 
         if not parts:
             for token in tree.tokens:
                 if token.upos != "NOUN":
                     continue
-                if self.morph.normal_form(token.form) not in _TIME_OF_DAY:
+                if self.morph.normal_form(token.form) not in _C("_TIME_OF_DAY"):
                     continue
                 head = tree.token(token.head)
                 if (
@@ -2870,31 +2154,26 @@ class PerceptionParser:
         """Время события без синтаксиса (M13)."""
         parts: list[str] = []
         for word in words:
-            if normalize_word(word) in _TEMPORAL_ADVERBS:
+            if normalize_word(word) in _C("_TEMPORAL_ADVERBS"):
                 parts.append(normalize_word(word))
 
         clock: str | None = None
         if sentence is not None:
-            match = re.search(
-                r"(?<![А-Яа-яЁёA-Za-z])в\s+(\d{1,2}(?::\d{2})?)"
-                r"(?![\d:])",
-                sentence,
-                re.IGNORECASE,
-            )
+            match = _C("_EVENT_CLOCK_SENTENCE_RE").search(sentence)
             if match is not None:
                 clock = _normalize_clock(match.group(1))
         if clock:
-            parts.append(f"в {clock}")
+            parts.append(_C("_RUNTIME_PREPOSITION_V_SPACE") + str(clock))
 
         if not parts:
             for index in range(verb_index + 1, len(words)):
                 word = normalize_word(words[index])
                 if (
-                    word in _TIME_OF_DAY
+                    word in _C("_TIME_OF_DAY")
                     and index > 0
-                    and normalize_word(words[index - 1]) == "в"
+                    and normalize_word(words[index - 1]) == _C("_RUNTIME_PREPOSITION_V")
                 ):
-                    parts.append(f"в {word}")
+                    parts.append(_C("_RUNTIME_PREPOSITION_V_SPACE") + str(word))
                     break
 
         return " ".join(_unique_time_parts(parts)) or None
@@ -2902,9 +2181,9 @@ class PerceptionParser:
     @staticmethod
     def _event_object_label(action: str) -> str:
         """Семантическая метка свойства события (M19)."""
-        if action in _EVENT_FOOD_ACTIONS:
+        if action in _C("_EVENT_FOOD_ACTIONS"):
             return EVENT_FOOD_LABEL
-        if action in _EVENT_PLACE_ACTIONS:
+        if action in _C("_EVENT_PLACE_ACTIONS"):
             return EVENT_PLACE_LABEL
         return EVENT_OBJECT_LABEL
 
@@ -3008,7 +2287,7 @@ class PerceptionParser:
     @staticmethod
     def _open_mention(question_word: str | None) -> Mention:
         """Заполнитель для вопроса, где искомый объект не назван."""
-        form = question_word or "что"
+        form = question_word or _C("_RUNTIME_WHAT_WORD")
         return Mention(
             lemma=form,
             form=form,
@@ -3075,9 +2354,9 @@ class PerceptionParser:
                 negating = {
                     child.form.lower()
                     for child in verb.children
-                    if child.form.lower() in {"не", "нет", "ни"}
+                    if child.form.lower() in {_C("_RUNTIME_NEGATION_NE"), _C("_RUNTIME_NO_WORD"), _C("_RUNTIME_NEGATION_NI")}
                 }
-                if not (negating & {"не", "ни"}):
+                if not (negating & {_C("_RUNTIME_NEGATION_NE"), _C("_RUNTIME_NEGATION_NI")}):
                     return self._polarity(False, markers, sentence)
             return Polarity.NEGATED
         return self._polarity(False, markers, sentence)
@@ -3112,7 +2391,7 @@ class PerceptionParser:
         """Анафора «это/её» → ближайшее предшествующее имя (M26)."""
         if not token.is_pronoun:
             return None
-        if normalize_word(token.form) not in _ANAPHORIC_PRONOUNS:
+        if normalize_word(token.form) not in _C("_ANAPHORIC_PRONOUNS"):
             return None
         candidates = [
             item
@@ -3138,7 +2417,7 @@ class PerceptionParser:
                 continue
             if any(
                 child.deprel in {"det", "poss"}
-                and normalize_word(child.form) in _FIRST_PERSON_POSSESSIVES
+                and normalize_word(child.form) in _C("_FIRST_PERSON_POSSESSIVES")
                 for child in noun.children
             ):
                 return True
@@ -3163,7 +2442,7 @@ class PerceptionParser:
         for noun in tree.nouns:
             if not any(
                 child.deprel in {"det", "poss"}
-                and normalize_word(child.form) in _FIRST_PERSON_POSSESSIVES
+                and normalize_word(child.form) in _C("_FIRST_PERSON_POSSESSIVES")
                 for child in noun.children
             ):
                 continue
@@ -3199,7 +2478,7 @@ class PerceptionParser:
                     subject,
                     RelationType.IS_A,
                     obj,
-                    "притяжательное",
+                    _C("_RUNTIME_POSSESSIVE_LABEL"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -3230,7 +2509,7 @@ class PerceptionParser:
         for noun in tree.nouns:
             has_possessive = any(
                 child.deprel in {"det", "poss"}
-                and normalize_word(child.form) in _POSSESSIVE_DETERMINERS
+                and normalize_word(child.form) in _C("_POSSESSIVE_DETERMINERS")
                 for child in noun.children
             )
             if not has_possessive:
@@ -3262,7 +2541,7 @@ class PerceptionParser:
                     subject,
                     RelationType.IS_A,
                     obj,
-                    "притяжательное",
+                    _C("_RUNTIME_POSSESSIVE_LABEL"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -3286,7 +2565,7 @@ class PerceptionParser:
         глагол уже разобран и обычные правила к нему применять не нужно.
         """
         lemma = self.morph.normal_form(verb.form)
-        if lemma not in _NAME_VERBS:
+        if lemma not in _C("_NAME_VERBS"):
             return None, False
 
         # «Меня» — местоимение, поэтому objects_of (только существительные)
@@ -3317,7 +2596,7 @@ class PerceptionParser:
         if name is None:
             if not is_question:
                 return None, True
-            name = self._open_mention(markers.question_word or "что")
+            name = self._open_mention(markers.question_word or _C("_RUNTIME_WHAT_WORD"))
 
         statement = self._statement(
             user,
@@ -3407,17 +2686,17 @@ class PerceptionParser:
         """«Моё имя Васильев Александр Ильич» → пользователь -[имя]-> … (M22)."""
         if is_question:
             return None
-        words = _WORD_RE.findall(sentence)
+        words = _C("_WORD_RE").findall(sentence)
         normalized = [normalize_word(word) for word in words]
-        if "имя" not in normalized:
+        if _C("_RUNTIME_NAME_WORD") not in normalized:
             return None
-        index = normalized.index("имя")
-        if not any(word in _FIRST_PERSON_FORMS for word in normalized[:index]):
+        index = normalized.index(_C("_RUNTIME_NAME_WORD"))
+        if not any(word in _C("_FIRST_PERSON_FORMS") for word in normalized[:index]):
             return None
 
         proper: list[str] = []
         for word in words[index + 1 :]:
-            if normalize_word(word) in {"это", "является", "есть"}:
+            if normalize_word(word) in {_C("_RUNTIME_THIS_WORD"), _C("_RUNTIME_IS_COPULA"), _C("_RUNTIME_BE_PRESENT")}:
                 continue
             if self.morph.is_proper_word(word):
                 proper.append(word)
@@ -3477,7 +2756,7 @@ class PerceptionParser:
         context_adjective_ids = {
             child.id
             for verb in tree.verbs
-            if self.morph.normal_form(verb.form) in _CONTEXT_VERB_LEMMAS
+            if self.morph.normal_form(verb.form) in _C("_CONTEXT_VERB_LEMMAS")
             for object_token in tree.objects_of(verb)
             for child in object_token.children
             if child.deprel == "amod"
@@ -3517,7 +2796,7 @@ class PerceptionParser:
             # но структура — именная связка (M27).
             if copula_left_forms and (
                 normalize_word(verb.form) in copula_left_forms
-                or lemma in _COPULA_LEMMAS
+                or lemma in _C("_COPULA_LEMMAS")
             ):
                 continue
             verb_polarity = self._verb_polarity(
@@ -3526,7 +2805,7 @@ class PerceptionParser:
 
             # «Вася сказал, что ...» — глагол речи с придаточным:
             # сам по себе он не факт, придаточное разберётся отдельно.
-            if lemma in _ATTRIBUTION_LEMMAS and any(
+            if lemma in _C("_ATTRIBUTION_LEMMAS") and any(
                 child.deprel == "ccomp" for child in verb.children
             ):
                 continue
@@ -3565,7 +2844,7 @@ class PerceptionParser:
             if (
                 subject is None
                 and subject_token is not None
-                and lemma in _CONTEXT_VERB_LEMMAS
+                and lemma in _C("_CONTEXT_VERB_LEMMAS")
             ):
                 # «ЕГЭ включает …»: аббревиатура-подлежащее — законный
                 # узел-свойство, а не только концепт (M50).
@@ -3583,7 +2862,7 @@ class PerceptionParser:
             ] = []
             for token in tree.objects_of(verb):
                 mention = self._mention(token)
-                if mention is not None and lemma in _CONTEXT_VERB_LEMMAS:
+                if mention is not None and lemma in _C("_CONTEXT_VERB_LEMMAS"):
                     mention = self._context_object_mention(mention, token)
                 if mention is not None:
                     object_items.append((token, token.preposition, mention))
@@ -3653,7 +2932,7 @@ class PerceptionParser:
                 not is_question
                 and not copula_left_forms
                 and verb.feats.get("Tense") == "Past"
-                and lemma not in _EVENT_EXCLUDED_LEMMAS
+                and lemma not in _C("_EVENT_EXCLUDED_LEMMAS")
                 and subject.lemma in {USER_LEMMA, SELF_LEMMA}
                 and verb.id not in skip_event_ids
             ):
@@ -3711,7 +2990,7 @@ class PerceptionParser:
         #    факт «дыра чёрная» (DEBT-211).
         has_copula = any(
             token.deprel == "cop"
-            or token.form.lower() in {"это", "является"}
+            or token.form.lower() in {_C("_RUNTIME_THIS_WORD"), _C("_RUNTIME_IS_COPULA")}
             for token in tree.tokens
         )
         # «Сущность должна быть уникальной»: свойство — «уникальная»,
@@ -3727,7 +3006,7 @@ class PerceptionParser:
                     subject,
                     RelationType.HAS_PROPERTY,
                     obj,
-                    "свойство",
+                    _C("_RUNTIME_PROPERTY_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -3801,7 +3080,7 @@ class PerceptionParser:
                     subject,
                     RelationType.HAS_PROPERTY,
                     obj,
-                    "свойство",
+                    _C("_RUNTIME_PROPERTY_WORD"),
                     polarity=adjective_polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -3830,7 +3109,7 @@ class PerceptionParser:
                     subject,
                     RelationType.IS_A,
                     obj,
-                    "это",
+                    _C("_RUNTIME_THIS_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -3912,8 +3191,8 @@ class PerceptionParser:
             lemma = profession.lemma
             # «Я — обзор / ночь»: существительное без глагольной
             # связи не делает пользователя обзором (M45).
-            is_human = lemma in _HUMAN_NOUNS or lemma.endswith(
-                _HUMAN_SUFFIXES
+            is_human = lemma in _C("_HUMAN_NOUNS") or lemma.endswith(
+                _C("_HUMAN_SUFFIXES")
             )
             if case and case not in {"nom", "nominative"}:
                 # M47.2: неодушевлённое «я не обзор» UDPipe помечает
@@ -3941,7 +3220,7 @@ class PerceptionParser:
                             user,
                             RelationType.IS_A,
                             profession,
-                            "это",
+                            _C("_RUNTIME_THIS_WORD"),
                             polarity=polarity,
                             is_question=is_question,
                             sentence=sentence,
@@ -3957,7 +3236,7 @@ class PerceptionParser:
                             user,
                             RelationType.IS_A,
                             profession,
-                            "это",
+                            _C("_RUNTIME_THIS_WORD"),
                             polarity=polarity,
                             is_question=is_question,
                             sentence=sentence,
@@ -3973,7 +3252,7 @@ class PerceptionParser:
                         user,
                         RelationType.IS_A,
                         profession,
-                        "это",
+                        _C("_RUNTIME_THIS_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -3982,7 +3261,7 @@ class PerceptionParser:
                 )
                 continue
 
-            if lemma in _ROLE_NOUNS:
+            if lemma in _C("_ROLE_NOUNS"):
                 statements.append(
                     self._statement(
                         user,
@@ -4013,7 +3292,7 @@ class PerceptionParser:
                 if (
                     child.deprel not in {"nmod", "obl"}
                     or not child.is_noun
-                    or child.preposition not in {"в", "на"}
+                    or child.preposition not in {_C("_RUNTIME_PREPOSITION_V"), _C("_RUNTIME_PREPOSITION_NA")}
                 ):
                     continue
                 place = self._mention(child)
@@ -4051,9 +3330,9 @@ class PerceptionParser:
         for verb in tree.verbs:
             form = normalize_word(verb.form)
             lemma = self.morph.normal_form(verb.form)
-            if form not in {"есть", "имеется", "имеются"} and lemma not in {
-                "иметь",
-                "владеть",
+            if form not in {_C("_RUNTIME_BE_PRESENT"), _C("_RUNTIME_THERE_IS"), _C("_RUNTIME_THERE_ARE")} and lemma not in {
+                _C("_RUNTIME_HAVE_VERB"),
+                _C("_RUNTIME_OWN_VERB"),
             }:
                 continue
             item_token = tree.subject_of(verb)
@@ -4063,7 +3342,7 @@ class PerceptionParser:
             for child in verb.children:
                 if child.deprel not in {"obl", "nmod"}:
                     continue
-                if normalize_word(child.preposition or "") != "у":
+                if normalize_word(child.preposition or "") != _C("_RUNTIME_PREPOSITION_U"):
                     continue
                 if child.is_noun:
                     owner = self._mention(child)
@@ -4080,20 +3359,20 @@ class PerceptionParser:
                     item,
                     RelationType.RELATED_TO,
                     owner,
-                    "есть_у" if form in {"есть", "имеется", "имеются"} else lemma,
+                    _C("_RUNTIME_HAVE_RELATION") if form in {_C("_RUNTIME_BE_PRESENT"), _C("_RUNTIME_THERE_IS"), _C("_RUNTIME_THERE_ARE")} else lemma,
                     polarity=polarity,
                     is_question=False,
                     sentence=sentence,
                     metadata={
                         "rule": "possession",
-                        "kind": _ONTOLOGY_KIND_HAVE,
+                        "kind": _C("_ONTOLOGY_KIND_HAVE"),
                         "weak": False,
                     },
                 )
             )
             if (
                 owner.node_type is NodeType.SELF
-                and re.search(r"\bэто\s+я\b", normalize_word(sentence))
+                and _C("_THIS_IS_ME_RE").search(normalize_word(sentence))
             ):
                 statements.append(
                     self._statement(
@@ -4111,9 +3390,9 @@ class PerceptionParser:
 
     def _pronoun_owner_mention(self, token: SyntaxToken) -> Mention | None:
         form = normalize_word(token.form)
-        if form in {"я", "меня", "мне", "мной"}:
+        if form in {_C("_RUNTIME_PRONOUN_I"), _C("_RUNTIME_PRONOUN_ME_GEN"), _C("_RUNTIME_PRONOUN_ME_DAT"), _C("_RUNTIME_PRONOUN_ME_INS")}:
             return self._user_mention()
-        if form in {"ты", "тебя", "тебе", "тобой"}:
+        if form in {_C("_RUNTIME_PRONOUN_YOU"), _C("_RUNTIME_PRONOUN_YOU_GEN"), _C("_RUNTIME_PRONOUN_YOU_DAT"), _C("_RUNTIME_PRONOUN_YOU_INS")}:
             return self._self_mention()
         return None
 
@@ -4126,8 +3405,8 @@ class PerceptionParser:
         high = max(subject.id, noun.id)
         for token in tree.tokens:
             if low <= token.id <= high and token.form.lower() in {
-                "это",
-                "этот",
+                _C("_RUNTIME_THIS_WORD"),
+                _C("_RUNTIME_THIS_DET"),
             }:
                 return True
         return False
@@ -4139,11 +3418,11 @@ class PerceptionParser:
         прошедшего времени. Если pymorphy2 видит слева существительное,
         а справа — существительное, это связка ``is_a``, а не событие.
         """
-        match = _COPULA_RE.match(_strip_terminal(sentence))
+        match = _C("_COPULA_RE").match(_strip_terminal(sentence))
         if match is None:
             return set()
-        left_words = _WORD_RE.findall(match.group("left"))
-        right_words = _WORD_RE.findall(match.group("right"))
+        left_words = _C("_WORD_RE").findall(match.group("left"))
+        right_words = _C("_WORD_RE").findall(match.group("right"))
         if not left_words or not right_words:
             return set()
         if any(
@@ -4151,11 +3430,11 @@ class PerceptionParser:
         ):
             return set()
         if not any(
-            self.morph.pos(word) in _NOMINAL_POS for word in left_words
+            self.morph.pos(word) in _C("_NOMINAL_POS") for word in left_words
         ):
             return set()
         if not any(
-            self.morph.pos(word) in _NOMINAL_POS for word in right_words
+            self.morph.pos(word) in _C("_NOMINAL_POS") for word in right_words
         ):
             return set()
         return {normalize_word(word) for word in left_words}
@@ -4171,8 +3450,8 @@ class PerceptionParser:
         be_tokens = [
             token
             for token in tree.tokens
-            if normalize_word(token.form) == "быть"
-            or self.morph.normal_form(token.form) == "быть"
+            if normalize_word(token.form) == _C("_RUNTIME_BE_LEMMA")
+            or self.morph.normal_form(token.form) == _C("_RUNTIME_BE_LEMMA")
         ]
         if not be_tokens:
             return []
@@ -4180,7 +3459,7 @@ class PerceptionParser:
         chains: list[tuple[SyntaxToken, SyntaxToken, str]] = []
         used: set[int] = set()
         for token in [*tree.adjectives, *tree.verbs]:
-            modality = _MODAL_PROPERTY_LEMMAS.get(
+            modality = _C("_MODAL_PROPERTY_LEMMAS").get(
                 self.morph.normal_form(token.form)
             )
             if modality is None or token.id in used:
@@ -4204,7 +3483,7 @@ class PerceptionParser:
             if adjective.id == modal.id:
                 continue
             if self.morph.normal_form(adjective.form) in (
-                _MODAL_PROPERTY_LEMMAS
+                _C("_MODAL_PROPERTY_LEMMAS")
             ):
                 continue
             linked_to_be = any(
@@ -4277,7 +3556,7 @@ class PerceptionParser:
                     head,
                     RelationType.HAS_PROPERTY,
                     prop,
-                    "свойство",
+                    _C("_RUNTIME_PROPERTY_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -4342,7 +3621,7 @@ class PerceptionParser:
                         head,
                         RelationType.PART_OF,
                         dependent,
-                        "часть",
+                        _C("_RUNTIME_PART_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -4365,7 +3644,7 @@ class PerceptionParser:
         is_question: bool,
     ) -> tuple[list[Mention], list[Statement]]:
         body = _strip_terminal(sentence)
-        match = _DASH_RE.match(body)
+        match = _C("_DASH_RE").match(body)
         if match is None:
             return [], []
 
@@ -4373,7 +3652,7 @@ class PerceptionParser:
             self._phrase_mentions(match.group("left"), allow_service=True)
         )
         right_text = match.group("right")
-        long_definition = len(_WORD_RE.findall(body)) > 5
+        long_definition = len(_C("_WORD_RE").findall(body)) > 5
         right_mentions = self._phrase_mentions(right_text)
         # M32: в длинном определении порядковое числительное не склеиваем
         # с существительным — иначе «четвёртая планета» станет узлом.
@@ -4407,7 +3686,7 @@ class PerceptionParser:
                 subject = user
         if subject is not None and subject.features.get("service_word"):
             # «на это ушёл весь вечер» — предлог, а не подлежащее связки.
-            classes = azbuka_service_classes() | _LINGUISTIC_TERMS
+            classes = azbuka_service_classes() | _C("_LINGUISTIC_TERMS")
             if not any(item.lemma in classes for item in right):
                 subject = None
         if subject is None or not right:
@@ -4425,11 +3704,11 @@ class PerceptionParser:
         polarity = self._sentence_polarity(body, markers)
         statements: list[Statement] = []
 
-        if any(item.lemma in _PART_LEMMAS for item in right):
+        if any(item.lemma in _C("_PART_LEMMAS") for item in right):
             whole = [
                 item
                 for item in right
-                if item.is_concept and item.lemma not in _PART_LEMMAS
+                if item.is_concept and item.lemma not in _C("_PART_LEMMAS")
             ]
             if whole:
                 statements.append(
@@ -4437,7 +3716,7 @@ class PerceptionParser:
                         subject,
                         RelationType.PART_OF,
                         whole[-1],
-                        "часть",
+                        _C("_RUNTIME_PART_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -4464,7 +3743,7 @@ class PerceptionParser:
                     subject,
                     relation,
                     obj,
-                    "это" if obj.is_concept else "свойство",
+                    _C("_RUNTIME_THIS_WORD") if obj.is_concept else _C("_RUNTIME_PROPERTY_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -4495,11 +3774,11 @@ class PerceptionParser:
         Требуем ровно один концепт слева и отсутствие глагола: иначе это
         сложное предложение, и им занимается синтаксис.
         """
-        match = _COPULA_RE.match(_strip_terminal(sentence))
+        match = _C("_COPULA_RE").match(_strip_terminal(sentence))
         if match is None:
             return [], []
 
-        left_words = _WORD_RE.findall(match.group("left"))
+        left_words = _C("_WORD_RE").findall(match.group("left"))
         if any(
             self.morph.pos(word) in {"VERB", "INFN"} for word in left_words
         ):
@@ -4510,7 +3789,7 @@ class PerceptionParser:
         )
         right_text = match.group("right")
         long_definition = (
-            len(_WORD_RE.findall(_strip_terminal(sentence))) > 5
+            len(_C("_WORD_RE").findall(_strip_terminal(sentence))) > 5
         )
         right_mentions = self._phrase_mentions(right_text)
         right = (
@@ -4528,7 +3807,7 @@ class PerceptionParser:
             len(subjects) == 1
             and subjects[0].features.get("service_word")
         ):
-            classes = azbuka_service_classes() | _LINGUISTIC_TERMS
+            classes = azbuka_service_classes() | _C("_LINGUISTIC_TERMS")
             if not any(item.lemma in classes for item in right):
                 service_lemma = subjects[0].lemma
                 left = [
@@ -4551,11 +3830,11 @@ class PerceptionParser:
             return left + right, []
 
         polarity = self._sentence_polarity(sentence, markers)
-        if any(item.lemma in _PART_LEMMAS for item in right):
+        if any(item.lemma in _C("_PART_LEMMAS") for item in right):
             whole = [
                 item
                 for item in right
-                if item.is_concept and item.lemma not in _PART_LEMMAS
+                if item.is_concept and item.lemma not in _C("_PART_LEMMAS")
             ]
             if not whole:
                 return left + right, []
@@ -4563,7 +3842,7 @@ class PerceptionParser:
                 subjects[0],
                 RelationType.PART_OF,
                 whole[-1],
-                "часть",
+                _C("_RUNTIME_PART_WORD"),
                 polarity=polarity,
                 is_question=is_question,
                 sentence=sentence,
@@ -4590,7 +3869,7 @@ class PerceptionParser:
             subjects[0],
             relation,
             obj,
-            "это" if obj.is_concept else "свойство",
+            _C("_RUNTIME_THIS_WORD") if obj.is_concept else _C("_RUNTIME_PROPERTY_WORD"),
             polarity=polarity,
             is_question=is_question,
             sentence=sentence,
@@ -4633,13 +3912,13 @@ class PerceptionParser:
         """
         left_words = [
             word
-            for word in _WORD_RE.findall(left_text)
-            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+            for word in _C("_WORD_RE").findall(left_text)
+            if normalize_word(word) not in _C("_SYNONYM_COPULA_WORDS")
         ]
         right_words = [
             word
-            for word in _WORD_RE.findall(right_text)
-            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+            for word in _C("_WORD_RE").findall(right_text)
+            if normalize_word(word) not in _C("_SYNONYM_COPULA_WORDS")
         ]
         if len(left_words) != 1 or len(right_words) != 1:
             return [], []
@@ -4653,16 +3932,16 @@ class PerceptionParser:
             return [], []
         # Два существительных — обычное is_a («Трава — это растение»),
         # его разбирает _parse_copula/_parse_dash.
-        if left_pos in _NOMINAL_POS and right_pos in _NOMINAL_POS:
+        if left_pos in _C("_NOMINAL_POS") and right_pos in _C("_NOMINAL_POS"):
             return [], []
         if (
-            left_pos not in _SYNONYM_POS
-            and left_pos not in _NOMINAL_POS
+            left_pos not in _C("_SYNONYM_POS")
+            and left_pos not in _C("_NOMINAL_POS")
         ):
             return [], []
         if (
-            right_pos not in _SYNONYM_POS
-            and right_pos not in _NOMINAL_POS
+            right_pos not in _C("_SYNONYM_POS")
+            and right_pos not in _C("_NOMINAL_POS")
         ):
             return [], []
 
@@ -4676,7 +3955,7 @@ class PerceptionParser:
             subject,
             RelationType.SYNONYM,
             obj,
-            "синоним",
+            _C("_RUNTIME_SYNONYM_SLUG"),
             polarity=polarity,
             is_question=is_question,
             sentence=sentence,
@@ -4701,8 +3980,8 @@ class PerceptionParser:
         """
         lemma = self.morph.normal_form(verb.form)
         if (
-            normalize_word(verb.form) not in _META_MEANING_FORMS
-            and lemma not in _META_MEANING_LEMMAS
+            normalize_word(verb.form) not in _C("_META_MEANING_FORMS")
+            and lemma not in _C("_META_MEANING_LEMMAS")
         ):
             return None
 
@@ -4731,7 +4010,7 @@ class PerceptionParser:
             return None
 
         actual: SyntaxToken | None = None
-        if subject_token.lemma in _META_WORD_LEMMAS:
+        if subject_token.lemma in _C("_META_WORD_LEMMAS"):
             actual = next(
                 (
                     child
@@ -4768,7 +4047,7 @@ class PerceptionParser:
             subject,
             RelationType.IS_A,
             obj,
-            "это",
+            _C("_RUNTIME_THIS_WORD"),
             polarity=polarity,
             is_question=is_question,
             sentence=sentence,
@@ -4778,8 +4057,8 @@ class PerceptionParser:
         """Упоминание из короткого текста: слово, наречие или термин."""
         words = [
             word
-            for word in _WORD_RE.findall(text)
-            if normalize_word(word) not in _SYNONYM_COPULA_WORDS
+            for word in _C("_WORD_RE").findall(text)
+            if normalize_word(word) not in _C("_SYNONYM_COPULA_WORDS")
         ]
         if not words:
             return None
@@ -4789,7 +4068,7 @@ class PerceptionParser:
             mention = self._mention_from_form(word, pos)
             if mention is None:
                 mention = self._service_word_mention(word)
-            if mention is None and pos in _SYNONYM_POS:
+            if mention is None and pos in _C("_SYNONYM_POS"):
                 mention = self._synonym_mention(word, pos)
             return mention
         merged = self._merge_terms(self._phrase_mentions(text))
@@ -4806,7 +4085,7 @@ class PerceptionParser:
         markers: Markers,
     ) -> tuple[Mention, list[Mention], list[Statement]] | None:
         """Событие из клаузы без синтаксиса (M20)."""
-        words = _WORD_RE.findall(text)
+        words = _C("_WORD_RE").findall(text)
         analyzed = [
             (word, self.morph.pos(word), self._mention_from_form(word))
             for word in words
@@ -4908,12 +4187,12 @@ class PerceptionParser:
         if effect_mention is None:
             return effect_mentions, effect_statements, effect_events
 
-        cause_words = _WORD_RE.findall(cause_text)
+        cause_words = _C("_WORD_RE").findall(cause_text)
         marker = normalize_word(match.group("marker"))
         has_verb = any(
             self.morph.pos(word) in {"VERB", "INFN"} for word in cause_words
         )
-        if marker.startswith("из-за") and not has_verb:
+        if marker.startswith(_C("_RUNTIME_BECAUSE_OF")) and not has_verb:
             # «из-за дождя» → причина «дождь», а не «дождя».
             phrase = " ".join(
                 self.morph.normal_form(word) for word in cause_words
@@ -4922,7 +4201,7 @@ class PerceptionParser:
             phrase = " ".join(
                 self._second_person_word(word)
                 for word in cause_words
-                if normalize_word(word) not in _CAUSAL_MARKER_WORDS
+                if normalize_word(word) not in _C("_CAUSAL_MARKER_WORDS")
             )
         if not phrase:
             return effect_mentions, effect_statements, effect_events
@@ -4933,7 +4212,7 @@ class PerceptionParser:
                 word
                 for word in cause_words
                 if self.morph.pos(word) in {"VERB", "INFN"}
-                or self.morph.pos(word) in _PROPERTY_POS
+                or self.morph.pos(word) in _C("_PROPERTY_POS")
             ),
             phrase.split()[0],
         )
@@ -4980,7 +4259,7 @@ class PerceptionParser:
             (
                 index
                 for index, (word, _, _) in enumerate(analyzed)
-                if normalize_word(word) in {"я", "мы"}
+                if normalize_word(word) in {_C("_RUNTIME_PRONOUN_I"), _C("_RUNTIME_PRONOUN_WE")}
             ),
             None,
         )
@@ -4994,7 +4273,7 @@ class PerceptionParser:
             if index <= first:
                 continue
             normalized = normalize_word(word)
-            if normalized in {"в", "на"}:
+            if normalized in {_C("_RUNTIME_PREPOSITION_V"), _C("_RUNTIME_PREPOSITION_NA")}:
                 preposition = normalized
                 continue
             if pos != "NOUN" or mention is None:
@@ -5004,7 +4283,7 @@ class PerceptionParser:
             elif (
                 profession_index is not None
                 and place_index is None
-                and preposition in {"в", "на"}
+                and preposition in {_C("_RUNTIME_PREPOSITION_V"), _C("_RUNTIME_PREPOSITION_NA")}
             ):
                 place_index = index
                 break
@@ -5036,7 +4315,7 @@ class PerceptionParser:
                     user,
                     RelationType.IS_A,
                     profession,
-                    "это",
+                    _C("_RUNTIME_THIS_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -5046,8 +4325,8 @@ class PerceptionParser:
         # M48: не-человек после «я» — это is_a; type check в materialize
         # пометит несовместимое («я ночь») как strange.
         if (
-            profession.lemma not in _HUMAN_NOUNS
-            and not profession.lemma.endswith(_HUMAN_SUFFIXES)
+            profession.lemma not in _C("_HUMAN_NOUNS")
+            and not profession.lemma.endswith(_C("_HUMAN_SUFFIXES"))
             and polarity is Polarity.ASSERTED
         ):
             return [
@@ -5055,7 +4334,7 @@ class PerceptionParser:
                     user,
                     RelationType.IS_A,
                     profession,
-                    "это",
+                    _C("_RUNTIME_THIS_WORD"),
                     polarity=polarity,
                     is_question=is_question,
                     sentence=sentence,
@@ -5098,14 +4377,14 @@ class PerceptionParser:
     ) -> tuple[list[Mention], list[Statement], list[EventInfo]]:
         if allow_causal and not is_question:
             stripped = _strip_terminal(sentence)
-            causal = _CAUSAL_CLAUSE_RE.match(
+            causal = _C("_CAUSAL_CLAUSE_RE").match(
                 stripped
-            ) or _CAUSAL_NOUN_RE.match(stripped)
+            ) or _C("_CAUSAL_NOUN_RE").match(stripped)
             if causal is not None:
                 return self._parse_causal_heuristic(
                     sentence, causal, markers
                 )
-        words = _WORD_RE.findall(sentence)
+        words = _C("_WORD_RE").findall(sentence)
         mentions = [
             item
             for word in words
@@ -5138,7 +4417,7 @@ class PerceptionParser:
 
         # «Слово опять обозначает повторение» — модель-независимый
         # аналог обработки мета-глагола (M15).
-        meta = _META_MEANING_SENTENCE_RE.match(sentence)
+        meta = _C("_META_MEANING_SENTENCE_RE").match(sentence)
         if meta is not None:
             subject = self._text_mention(meta.group("subject"))
             obj = self._text_mention(meta.group("object"))
@@ -5151,7 +4430,7 @@ class PerceptionParser:
                             subject,
                             RelationType.IS_A,
                             obj,
-                            "это",
+                            _C("_RUNTIME_THIS_WORD"),
                             polarity=polarity,
                             is_question=is_question,
                             sentence=sentence,
@@ -5164,10 +4443,10 @@ class PerceptionParser:
         # не должна добавлять второй, неверный факт (M12 фаза 5):
         # иначе «день это промежуток времени от … солнца» даст
         # «день — это солнце».
-        copula = _COPULA_RE.match(_strip_terminal(sentence))
+        copula = _C("_COPULA_RE").match(_strip_terminal(sentence))
         if copula is not None and not any(
             self.morph.pos(word) in {"VERB", "INFN"}
-            for word in _WORD_RE.findall(copula.group("left"))
+            for word in _C("_WORD_RE").findall(copula.group("left"))
         ):
             return mentions, [], []
 
@@ -5187,7 +4466,7 @@ class PerceptionParser:
             verb_word, _, _ = analyzed[verb_index]
             lemma = self.morph.normal_form(verb_word)
 
-            if lemma in _NAME_VERBS and first_person:
+            if lemma in _C("_NAME_VERBS") and first_person:
                 name_mentions = [
                     mention
                     for index, (_, pos, mention) in enumerate(analyzed)
@@ -5246,7 +4525,7 @@ class PerceptionParser:
             if subject is None and any(
                 self._is_second_person_word(analyzed[i][0])
                 and (
-                    normalize_word(analyzed[i][0]) == "ты"
+                    normalize_word(analyzed[i][0]) == _C("_RUNTIME_PRONOUN_YOU")
                     or self.morph.case(analyzed[i][0]) == "nomn"
                 )
                 for i in range(verb_index)
@@ -5319,7 +4598,7 @@ class PerceptionParser:
                 and subject is not None
                 and subject.lemma in {USER_LEMMA, SELF_LEMMA}
                 and self.morph.feature(verb_word, "tense") == "past"
-                and action_lemma not in _EVENT_EXCLUDED_LEMMAS
+                and action_lemma not in _C("_EVENT_EXCLUDED_LEMMAS")
             ):
                 event_pair = self._best_event_object_pair(
                     [
@@ -5372,14 +4651,14 @@ class PerceptionParser:
                 if self.morph.feature(word, "tense") != "past":
                     continue
                 action = self.morph.normal_form(word)
-                if action in _EVENT_EXCLUDED_LEMMAS:
+                if action in _C("_EVENT_EXCLUDED_LEMMAS"):
                     continue
                 # Сочинение должно связывать именно глаголы: между «и/а/но»
                 # и кандидатом не должно быть другого подлежащего, иначе
                 # «я поел, и мама пришла» припишет событие пользователю.
                 coordinated = False
                 for j in range(verb_index + 1, index):
-                    if normalize_word(analyzed[j][0]) not in {"и", "а", "но"}:
+                    if normalize_word(analyzed[j][0]) not in {_C("_RUNTIME_CONJ_I"), _C("_RUNTIME_CONJ_A"), _C("_RUNTIME_CONJ_NO")}:
                         continue
                     if any(
                         token_pos in {"NOUN", "PRON", "PROPN"}
@@ -5479,7 +4758,7 @@ class PerceptionParser:
                 if pos == "NOUN" and mention is not None
             ]
             has_copula = any(
-                normalize_word(word) in {"это", "является", "есть", "называется"}
+                normalize_word(word) in {_C("_RUNTIME_THIS_WORD"), _C("_RUNTIME_IS_COPULA"), _C("_RUNTIME_BE_PRESENT"), _C("_RUNTIME_CALLED_VERB")}
                 for word in words
             )
             if has_copula and len(concepts) >= 2:
@@ -5488,7 +4767,7 @@ class PerceptionParser:
                         concepts[0],
                         RelationType.IS_A,
                         concepts[-1],
-                        "это",
+                        _C("_RUNTIME_THIS_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -5498,7 +4777,7 @@ class PerceptionParser:
             properties = [
                 mention
                 for _, pos, mention in analyzed
-                if pos in _PROPERTY_POS and mention is not None
+                if pos in _C("_PROPERTY_POS") and mention is not None
             ]
             if concepts and properties:
                 statements.append(
@@ -5506,7 +4785,7 @@ class PerceptionParser:
                         concepts[0],
                         RelationType.HAS_PROPERTY,
                         properties[0],
-                        "свойство",
+                        _C("_RUNTIME_PROPERTY_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -5518,7 +4797,7 @@ class PerceptionParser:
                         self._user_mention(),
                         RelationType.HAS_PROPERTY,
                         properties[0],
-                        "свойство",
+                        _C("_RUNTIME_PROPERTY_WORD"),
                         polarity=polarity,
                         is_question=is_question,
                         sentence=sentence,
@@ -5533,7 +4812,7 @@ class PerceptionParser:
         text = form.strip()
         if len(text) < 2:
             return False
-        match = _ABBREVIATION_RE.match(text)
+        match = _C("_ABBREVIATION_RE").match(text)
         return text in azbuka_abbreviations() or bool(
             match is not None and match.end() == len(text)
         )
@@ -5606,14 +4885,14 @@ class PerceptionParser:
         self, phrase: str, *, allow_service: bool = False
     ) -> list[Mention]:
         result: list[Mention] = []
-        words = _WORD_RE.findall(phrase)
+        words = _C("_WORD_RE").findall(phrase)
         single = len(words) == 1
         for word in words:
             normalized = normalize_word(word)
-            if normalized in _FIRST_PERSON_FORMS:
+            if normalized in _C("_FIRST_PERSON_FORMS"):
                 result.append(self._user_mention())
                 continue
-            if normalized in _SECOND_PERSON_FORMS:
+            if normalized in _C("_SECOND_PERSON_FORMS"):
                 result.append(self._self_mention())
                 continue
             if single and allow_service:
@@ -5750,23 +5029,23 @@ class PerceptionParser:
         Возвращает упоминание даже для одного наречия/прилагательного,
         чтобы честно ответить «не знаю, что такое X», а не терять тему.
         """
-        match = _DEFINITION_RE.match(sentence.strip())
+        match = _C("_DEFINITION_RE").match(sentence.strip())
         term_text: str | None = None
         if match is not None:
             term_text = match.group("term")
         else:
-            meta = _META_DEFINITION_RE.match(sentence.strip())
+            meta = _C("_META_DEFINITION_RE").match(sentence.strip())
             if meta is not None:
                 verb_word = normalize_word(meta.group("verb"))
                 if (
-                    verb_word in _META_MEANING_FORMS
+                    verb_word in _C("_META_MEANING_FORMS")
                     or self.morph.normal_form(verb_word)
-                    in _META_MEANING_LEMMAS
+                    in _C("_META_MEANING_LEMMAS")
                 ):
                     rest = meta.group("rest").strip(" ?!.,;:")
-                    rest_words = _WORD_RE.findall(rest)
+                    rest_words = _C("_WORD_RE").findall(rest)
                     if rest_words and all(
-                        self.morph.pos(word) in _META_TERM_POS
+                        self.morph.pos(word) in _C("_META_TERM_POS")
                         for word in rest_words
                     ):
                         term_text = rest
@@ -5774,12 +5053,12 @@ class PerceptionParser:
                 sentence.rstrip().endswith("?")
                 or self._is_command((sentence,))
             ):
-                cue = _DEFINITION_CUE_RE.search(sentence)
+                cue = _C("_DEFINITION_CUE_RE").search(sentence)
                 if cue is not None:
                     term_text = cue.group("term")
         if term_text is None:
             return None
-        words = _WORD_RE.findall(term_text)
+        words = _C("_WORD_RE").findall(term_text)
         if not words:
             return None
 
@@ -5801,7 +5080,7 @@ class PerceptionParser:
             word = words[0]
             term = self._service_word_mention(word)
             pos = self.morph.pos(word)
-            if term is None and pos in _SYNONYM_POS:
+            if term is None and pos in _C("_SYNONYM_POS"):
                 term = self._synonym_mention(word, pos)
             elif term is None and pos in {"INFN", "VERB", "PRTF", "PRTS"}:
                 lemma = self.morph.normal_form(word)
@@ -5828,9 +5107,9 @@ class PerceptionParser:
         pos = pos or self.morph.pos(form)
         if pos == "NOUN":
             return self._concept(form, pos, {})
-        if pos in _PROPERTY_POS:
+        if pos in _C("_PROPERTY_POS"):
             return self._property(form, pos, {})
-        latin_match = _LATIN_WORD_RE.match(form)
+        latin_match = _C("_LATIN_WORD_RE").match(form)
         if (
             latin_match is not None
             and latin_match.end() == len(form)
@@ -5880,11 +5159,11 @@ class PerceptionParser:
     def _is_node_word(self, lemma: str) -> bool:
         if len(lemma) < 2:
             return False
-        if lemma in _GREETING_LEMMAS or lemma in _EMOTION_LEMMAS:
+        if lemma in _C("_GREETING_LEMMAS") or lemma in _C("_EMOTION_LEMMAS"):
             return False
-        if lemma in _QUESTION_WORDS or lemma in _UNCERTAINTY_WORDS:
+        if lemma in _C("_QUESTION_WORDS") or lemma in _C("_UNCERTAINTY_WORDS"):
             return False
-        if lemma in {"это", "этот", "который", "весь", "свой", "мой", "твой"}:
+        if lemma in {_C("_RUNTIME_THIS_WORD"), _C("_RUNTIME_THIS_DET"), _C("_RUNTIME_WHICH_PRON"), _C("_RUNTIME_ALL_PRON"), _C("_RUNTIME_OWN_PRON"), _C("_RUNTIME_MY_PRON"), _C("_RUNTIME_YOUR_PRON")}:
             return False
         # M48: служебные слова, междометия и мета-лексика — не сущности мира.
         folded = normalize_word(lemma)
@@ -5903,7 +5182,7 @@ class PerceptionParser:
         seen: dict[tuple[str, NodeType], Mention] = {}
         for mention in mentions:
             # «часть» — служебное слово отношения, не самостоятельный концепт.
-            if mention.lemma in _PART_LEMMAS:
+            if mention.lemma in _C("_PART_LEMMAS"):
                 continue
             key = (mention.lemma.casefold(), mention.node_type)
             existing = seen.get(key)

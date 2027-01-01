@@ -1,0 +1,4312 @@
+{
+  "schema": "griga.parser_patterns.v1",
+  "bank_version": "parser-patterns.v1",
+  "language": "ru",
+  "source": "parser_patterns.json",
+  "patterns": [
+    {
+      "id": "lexicon.greetings",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "section": "greetings",
+        "name": "_GREETINGS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "доброе утро",
+          "добрый день",
+          "добрый вечер",
+          "доброй ночи",
+          "здравствуйте",
+          "приветствую",
+          "здравствуй",
+          "привет",
+          "здорово",
+          "здарова",
+          "здаров",
+          "салют",
+          "хай",
+          "ку"
+        ],
+        "value_type": "tuple"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.greeting_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 101,
+      "enabled": true,
+      "match": {
+        "section": "greeting_lemmas",
+        "name": "_GREETING_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "здаров",
+          "здарова",
+          "здорово",
+          "здравствуй",
+          "здравствуйте",
+          "ку",
+          "привет",
+          "приветствие",
+          "салют",
+          "хай"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.greeting_prefix_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 102,
+      "enabled": true,
+      "match": {
+        "section": "greeting_prefix_pos",
+        "name": "_GREETING_PREFIX_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADV",
+          "ADVB",
+          "CONJ",
+          "INTJ",
+          "PART",
+          "PRCL"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.question_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 103,
+      "enabled": true,
+      "match": {
+        "section": "question_words",
+        "name": "_QUESTION_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "где",
+          "зачем",
+          "как",
+          "какая",
+          "какие",
+          "каков",
+          "какое",
+          "какой",
+          "когда",
+          "кто",
+          "куда",
+          "неужели",
+          "откуда",
+          "отчего",
+          "почему",
+          "разве",
+          "сколько",
+          "чего",
+          "чей",
+          "что"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.bare_question_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 104,
+      "enabled": true,
+      "match": {
+        "section": "bare_question_words",
+        "name": "_BARE_QUESTION_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "отчего",
+          "чего"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.bare_question_lead",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 105,
+      "enabled": true,
+      "match": {
+        "section": "bare_question_lead",
+        "name": "_BARE_QUESTION_LEAD"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "а",
+          "да",
+          "и",
+          "ну",
+          "так"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.age_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 106,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![а-яёa-z])(?:(?:мне|у\\s+меня)\\s+(?:уже\\s+|сейчас\\s+)?|в\\s+)(\\d{1,3})\\s*(?:год(?:а|ов)?|лет)(?![а-яёa-z])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_AGE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_AGE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.emotion_lexicon",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 107,
+      "enabled": true,
+      "match": {
+        "section": "emotion_lexicon",
+        "name": "_EMOTION_LEXICON"
+      },
+      "emit": {
+        "role": "value",
+        "value": {
+          "радость": "радость",
+          "радостно": "радость",
+          "рад": "радость",
+          "рада": "радость",
+          "счастлив": "радость",
+          "счастлива": "радость",
+          "весело": "радость",
+          "отлично": "радость",
+          "супер": "радость",
+          "класс": "радость",
+          "ура": "радость",
+          "грусть": "грусть",
+          "грустно": "грусть",
+          "печаль": "грусть",
+          "печально": "грусть",
+          "тоска": "грусть",
+          "плохо": "грусть",
+          "устал": "усталость",
+          "устала": "усталость",
+          "усталость": "усталость",
+          "злость": "агрессия",
+          "злюсь": "агрессия",
+          "злой": "агрессия",
+          "злая": "агрессия",
+          "бесит": "агрессия",
+          "ненавижу": "агрессия",
+          "страх": "тревога",
+          "страшно": "тревога",
+          "тревога": "тревога",
+          "тревожно": "тревога",
+          "боюсь": "тревога",
+          "обида": "обида",
+          "обидно": "обида",
+          "жаль": "обида",
+          "спасибо": "благодарность",
+          "благодарю": "благодарность"
+        },
+        "value_type": "dict"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.emotion_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 108,
+      "enabled": true,
+      "match": {
+        "section": "emotion_lemmas",
+        "name": "_EMOTION_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "бесит",
+          "благодарю",
+          "боюсь",
+          "весело",
+          "грустно",
+          "грусть",
+          "жаль",
+          "злая",
+          "злой",
+          "злость",
+          "злюсь",
+          "класс",
+          "ненавижу",
+          "обида",
+          "обидно",
+          "отлично",
+          "печаль",
+          "печально",
+          "плохо",
+          "рад",
+          "рада",
+          "радостно",
+          "радость",
+          "спасибо",
+          "страх",
+          "страшно",
+          "супер",
+          "счастлив",
+          "счастлива",
+          "тоска",
+          "тревога",
+          "тревожно",
+          "ура",
+          "устал",
+          "устала",
+          "усталость"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.intensifier_emotions",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 109,
+      "enabled": true,
+      "match": {
+        "section": "intensifier_emotions",
+        "name": "_INTENSIFIER_EMOTIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "супер"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.intensifier_target_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 110,
+      "enabled": true,
+      "match": {
+        "section": "intensifier_target_pos",
+        "name": "_INTENSIFIER_TARGET_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADJF",
+          "ADJS",
+          "ADV",
+          "ADVB",
+          "COMP"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.uncertainty_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 111,
+      "enabled": true,
+      "match": {
+        "section": "uncertainty_words",
+        "name": "_UNCERTAINTY_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "вероятно",
+          "возможно",
+          "вроде",
+          "думаю",
+          "кажется",
+          "наверно",
+          "наверное",
+          "пожалуй",
+          "полагаю",
+          "похоже"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.attribution_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 112,
+      "enabled": true,
+      "match": {
+        "section": "attribution_lemmas",
+        "name": "_ATTRIBUTION_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "говорить",
+          "добавить",
+          "заявить",
+          "написать",
+          "ответить",
+          "пояснить",
+          "рассказать",
+          "рассказывать",
+          "сказать",
+          "сообщить",
+          "спросить",
+          "уточнить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.copula_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 113,
+      "enabled": true,
+      "match": {
+        "section": "copula_lemmas",
+        "name": "_COPULA_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "быть",
+          "значить",
+          "называться",
+          "представлять",
+          "являться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.container_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 114,
+      "enabled": true,
+      "match": {
+        "section": "container_lemmas",
+        "name": "_CONTAINER_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "иметь",
+          "содержать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_visit",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 115,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_visit",
+        "name": "_ONTOLOGY_KIND_VISIT"
+      },
+      "emit": {
+        "role": "value",
+        "value": "ходить_в",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_arrive",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 116,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_arrive",
+        "name": "_ONTOLOGY_KIND_ARRIVE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "приехать_в",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_located",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 117,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_located",
+        "name": "_ONTOLOGY_KIND_LOCATED"
+      },
+      "emit": {
+        "role": "value",
+        "value": "бывать_в",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_live",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 118,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_live",
+        "name": "_ONTOLOGY_KIND_LIVE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "жить_в",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_work",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 119,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_work",
+        "name": "_ONTOLOGY_KIND_WORK"
+      },
+      "emit": {
+        "role": "value",
+        "value": "работать_в",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_like",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 120,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_like",
+        "name": "_ONTOLOGY_KIND_LIKE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "любить",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_have",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 121,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_have",
+        "name": "_ONTOLOGY_KIND_HAVE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "иметь",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_kind_generic",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 122,
+      "enabled": true,
+      "match": {
+        "section": "ontology_kind_generic",
+        "name": "_ONTOLOGY_KIND_GENERIC"
+      },
+      "emit": {
+        "role": "value",
+        "value": "общая_связь",
+        "value_type": "str"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_visit_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 123,
+      "enabled": true,
+      "match": {
+        "section": "ontology_visit_verbs",
+        "name": "_ONTOLOGY_VISIT_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "бывать",
+          "ездить",
+          "ехать",
+          "забегать",
+          "забежать",
+          "зайти",
+          "заходить",
+          "идти",
+          "побывать",
+          "поехать",
+          "пойти",
+          "посетить",
+          "посещать",
+          "сходить",
+          "съездить",
+          "ходить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_arrival_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 124,
+      "enabled": true,
+      "match": {
+        "section": "ontology_arrival_verbs",
+        "name": "_ONTOLOGY_ARRIVAL_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "добираться",
+          "добраться",
+          "переезжать",
+          "переехать",
+          "попадать",
+          "попасть",
+          "прибывать",
+          "прибыть",
+          "приезжать",
+          "приехать",
+          "прийти",
+          "приходить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_be_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 125,
+      "enabled": true,
+      "match": {
+        "section": "ontology_be_verbs",
+        "name": "_ONTOLOGY_BE_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "бывать",
+          "быть",
+          "находиться",
+          "оказаться",
+          "оказываться",
+          "побывать",
+          "присутствовать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_live_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 126,
+      "enabled": true,
+      "match": {
+        "section": "ontology_live_verbs",
+        "name": "_ONTOLOGY_LIVE_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "жить",
+          "обитать",
+          "проживать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_work_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 127,
+      "enabled": true,
+      "match": {
+        "section": "ontology_work_verbs",
+        "name": "_ONTOLOGY_WORK_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "подрабатывать",
+          "поработать",
+          "работать",
+          "служить",
+          "стажироваться",
+          "трудиться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_like_verbs",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 128,
+      "enabled": true,
+      "match": {
+        "section": "ontology_like_verbs",
+        "name": "_ONTOLOGY_LIKE_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "любить",
+          "нравиться",
+          "обожать",
+          "полюбить",
+          "предпочитать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "ontology.ontology_locative_prepositions",
+      "kind": "ontology",
+      "language": "ru",
+      "priority": 129,
+      "enabled": true,
+      "match": {
+        "section": "ontology_locative_prepositions",
+        "name": "_ONTOLOGY_LOCATIVE_PREPOSITIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "в",
+          "во",
+          "на"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.accusative_cases",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 130,
+      "enabled": true,
+      "match": {
+        "section": "accusative_cases",
+        "name": "_ACCUSATIVE_CASES"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "acc",
+          "accs",
+          "accusative"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.locative_cases",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 131,
+      "enabled": true,
+      "match": {
+        "section": "locative_cases",
+        "name": "_LOCATIVE_CASES"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "loc",
+          "loc1",
+          "loc2",
+          "loct",
+          "prep",
+          "prepositional"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.context_verb_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 132,
+      "enabled": true,
+      "match": {
+        "section": "context_verb_lemmas",
+        "name": "_CONTEXT_VERB_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "включать",
+          "включить",
+          "исключать",
+          "исключить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.part_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 133,
+      "enabled": true,
+      "match": {
+        "section": "part_lemmas",
+        "name": "_PART_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "деталь",
+          "компонент",
+          "составляющая",
+          "часть",
+          "элемент"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.dash_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 134,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<left>.+?)\\s+[—–-]\\s+(?P<right>.+)$",
+        "flags": [],
+        "purpose": "_DASH_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DASH_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.copula_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 135,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<left>[^,;:]+?)\\s*,?\\s+(?:—\\s+)?(?:это|является|называется|значит)\\s+(?P<right>[^,;:]+)$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_COPULA_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_COPULA_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.definition_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 136,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*что\\s+такое\\s+(?P<term>[^?!.]+?)\\s*[?!.]?\\s*$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_DEFINITION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DEFINITION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.definition_cue_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 137,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bчто\\s+такое\\s+(?P<term>[^?!.,;:]+)",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_DEFINITION_CUE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DEFINITION_CUE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.meta_definition_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 138,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*что\\s+(?P<verb>[А-Яа-яЁёA-Za-z]+)\\b(?P<rest>.*)$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_META_DEFINITION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_META_DEFINITION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.meta_meaning_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 139,
+      "enabled": true,
+      "match": {
+        "section": "meta_meaning_lemmas",
+        "name": "_META_MEANING_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "значить",
+          "обозначать",
+          "означать",
+          "понимать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.meta_meaning_forms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 140,
+      "enabled": true,
+      "match": {
+        "section": "meta_meaning_forms",
+        "name": "_META_MEANING_FORMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "значит",
+          "обозначает",
+          "означает",
+          "понимает",
+          "понимать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.meta_meaning_sentence_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 141,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*(?:(?:слово|термин|понятие|выражение|лексема)\\s+)?(?P<subject>[^,;:]+?)\\s+(?:обозначает|означает|значит)\\s+(?P<object>[^,;:.!?]+?)\\s*[.!?]?\\s*$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_META_MEANING_SENTENCE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_META_MEANING_SENTENCE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.belief_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 142,
+      "enabled": true,
+      "match": {
+        "section": "belief_lemmas",
+        "name": "_BELIEF_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "верить",
+          "думать",
+          "надеяться",
+          "полагать",
+          "считать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.summary_context_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 143,
+      "enabled": true,
+      "match": {
+        "pattern": "(?:\\bо\\s+ч[её]м\\b.*\\b(?:говор|обсужда|рассказ)|\\bчто\\s+(?:мы|я|ты)\\b.*\\b(?:обсужда|рассказ|говор))",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_SUMMARY_CONTEXT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_SUMMARY_CONTEXT_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.connection_question_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 144,
+      "enabled": true,
+      "match": {
+        "pattern": "(?:\\bпри\\s*ч[её]м\\b[^?!.]{0,40}\\b(?:я|меня|мне|мной|мы|нас|нам)\\b|\\b(?:я|меня|мне|мной|мы|нас|нам)\\b[^?!.]{0,40}\\bпри\\s*ч[её]м\\b|\\bкак\\b[^?!.]{0,30}\\bсвязан\\w*\\b[^?!.]{0,20}\\bсо\\s+мной\\b|\\bкакое\\b[^?!.]{0,20}\\bотношени\\w*\\b[^?!.]{0,20}\\bко\\s+мне\\b)",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_CONNECTION_QUESTION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CONNECTION_QUESTION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.linguistic_terms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 145,
+      "enabled": true,
+      "match": {
+        "section": "linguistic_terms",
+        "name": "_LINGUISTIC_TERMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "глагол",
+          "деепричастие",
+          "местоимение",
+          "наречие",
+          "падеж",
+          "предлог",
+          "прилагательное",
+          "причастие",
+          "союз",
+          "существительное",
+          "частица",
+          "числительное"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.meta_word_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 146,
+      "enabled": true,
+      "match": {
+        "section": "meta_word_lemmas",
+        "name": "_META_WORD_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "выражение",
+          "лексема",
+          "понятие",
+          "слово",
+          "термин"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.meta_term_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 147,
+      "enabled": true,
+      "match": {
+        "section": "meta_term_pos",
+        "name": "_META_TERM_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADJF",
+          "ADJS",
+          "ADV",
+          "ADVB",
+          "NOUN",
+          "PROPN"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.nominal_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 148,
+      "enabled": true,
+      "match": {
+        "section": "nominal_pos",
+        "name": "_NOMINAL_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "NOUN",
+          "PROPN"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.definition_head_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 149,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<left>[^,;:]+?)\\s+(?:[—–-]\\s+)?(?:это|является|называется|значит|есть)\\b",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_DEFINITION_HEAD_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DEFINITION_HEAD_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.definition_continuation_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 150,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*(?:это|то|значит|сиречь|то\\s+есть|иными\\s+словами|другими\\s+словами|иначе\\s+говоря|проще\\s+говоря|например)\\b",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_DEFINITION_CONTINUATION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DEFINITION_CONTINUATION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.word_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 151,
+      "enabled": true,
+      "match": {
+        "pattern": "[А-Яа-яЁёA-Za-z]+(?:-[А-Яа-яЁёA-Za-z]+)?",
+        "flags": [],
+        "purpose": "_WORD_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_WORD_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.latin_word_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 152,
+      "enabled": true,
+      "match": {
+        "pattern": "[A-Za-z]+(?:-[A-Za-z]+)?",
+        "flags": [],
+        "purpose": "_LATIN_WORD_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_LATIN_WORD_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.filler_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 153,
+      "enabled": true,
+      "match": {
+        "section": "filler_words",
+        "name": "_FILLER_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "вообще",
+          "воощем",
+          "вот",
+          "вощем",
+          "ну",
+          "просто",
+          "прям",
+          "реально",
+          "типа",
+          "че",
+          "чё"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.repeat_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 154,
+      "enabled": true,
+      "match": {
+        "pattern": "(?i)\\b([А-Яа-яЁёA-Za-z]+(?:\\s+[А-Яа-яЁёA-Za-z]+)?)(?:\\s+\\1\\b)+",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_REPEAT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_REPEAT_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.leading_filler_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 155,
+      "enabled": true,
+      "match": {
+        "pattern": "(?i)^\\s*(?:(?:а|ну|вот|прям|просто|реально|вообще-то|вообще|типа|вощем|воощем|чё|че)(?![\\w-])[\\s,]*)+",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_LEADING_FILLER_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_LEADING_FILLER_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.abbreviation_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 156,
+      "enabled": true,
+      "match": {
+        "pattern": "[А-ЯЁA-Z]{2,}",
+        "flags": [],
+        "purpose": "_ABBREVIATION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_ABBREVIATION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.conj_flip_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 157,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bкак\\s+[^,;.!?…]+,\\s*так\\s+и\\s+[^,;.!?…]+",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_CONJ_FLIP_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CONJ_FLIP_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.sentence_split_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 158,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<=[.!?…])\\s+|\\n+",
+        "flags": [],
+        "purpose": "_SENTENCE_SPLIT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_SENTENCE_SPLIT_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.relative_clause_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 159,
+      "enabled": true,
+      "match": {
+        "pattern": ",\\s*котор(?:ый|ая|ое|ые|ого|ому|ым|ой|ую|ых|ыми|ом)\\b",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_RELATIVE_CLAUSE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_RELATIVE_CLAUSE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.coordination_split_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 160,
+      "enabled": true,
+      "match": {
+        "pattern": "\\s*,\\s*(?:а|и|но|или)\\s+",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_COORDINATION_SPLIT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_COORDINATION_SPLIT_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.copular_coordination_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 161,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<left>.+?\\bэто\\b.+?)\\s+и\\s+(?P<right>.+?\\bэто\\b.+?)$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_COPULAR_COORDINATION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_COPULAR_COORDINATION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.causal_clause_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 162,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<effect>.+?)(?:[,;]\\s*|\\s+)(?P<marker>потому\\s+что|так\\s+как|из-за\\s+того\\s+что|поскольку)\\s+(?P<cause>.+)$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_CAUSAL_CLAUSE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CAUSAL_CLAUSE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.causal_noun_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 163,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<effect>.+?)\\s+(?P<marker>из-за)\\s+(?P<cause>.+)$",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_CAUSAL_NOUN_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CAUSAL_NOUN_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "frame.causal_marker_words",
+      "kind": "frame",
+      "language": "ru",
+      "priority": 164,
+      "enabled": true,
+      "match": {
+        "section": "causal_marker_words",
+        "name": "_CAUSAL_MARKER_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "из-за",
+          "как",
+          "поскольку",
+          "потому",
+          "так",
+          "того",
+          "что"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.first_to_second",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 165,
+      "enabled": true,
+      "match": {
+        "section": "first_to_second",
+        "name": "_FIRST_TO_SECOND"
+      },
+      "emit": {
+        "role": "value",
+        "value": {
+          "я": "ты",
+          "меня": "тебя",
+          "мне": "тебе",
+          "мной": "тобой",
+          "мною": "тобой",
+          "мой": "твой",
+          "моя": "твоя",
+          "мое": "твое",
+          "мои": "твои",
+          "моего": "твоего",
+          "моей": "твоей",
+          "моему": "твоему",
+          "моим": "твоим",
+          "моих": "твоих",
+          "моими": "твоими"
+        },
+        "value_type": "dict"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.terminal_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 166,
+      "enabled": true,
+      "match": {
+        "pattern": "[\\s.!?…\\\"'»)]+$",
+        "flags": [],
+        "purpose": "_TERMINAL_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_TERMINAL_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.negation_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 167,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![А-Яа-яЁёA-Za-z])(?:не|нет|ни)(?![А-Яа-яЁёA-Za-z])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_NEGATION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_NEGATION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.correction_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 168,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*(?:нет|не)\\s*[,:;—–-]\\s*\\S",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_CORRECTION_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CORRECTION_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.retraction_clause_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 169,
+      "enabled": true,
+      "match": {
+        "pattern": "^(?P<left>(?:я|мы)\\s+(?:больше\\s+)?не\\s+[А-Яа-яЁёA-Za-z]+)\\s*,\\s*(?=(?:я|мы)\\b)",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_RETRACTION_CLAUSE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_RETRACTION_CLAUSE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.first_person_forms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 170,
+      "enabled": true,
+      "match": {
+        "section": "first_person_forms",
+        "name": "_FIRST_PERSON_FORMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "меня",
+          "мне",
+          "мной",
+          "мною",
+          "мое",
+          "моей",
+          "моем",
+          "мои",
+          "моим",
+          "моими",
+          "моих",
+          "мой",
+          "моя",
+          "моё",
+          "моём",
+          "наш",
+          "наша",
+          "наше",
+          "наши",
+          "я"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.name_verbs",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 171,
+      "enabled": true,
+      "match": {
+        "section": "name_verbs",
+        "name": "_NAME_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "звать",
+          "называть",
+          "называться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.human_nouns",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 172,
+      "enabled": true,
+      "match": {
+        "section": "human_nouns",
+        "name": "_HUMAN_NOUNS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "автор",
+          "ассистент",
+          "бог",
+          "врач",
+          "друг",
+          "женщина",
+          "инженер",
+          "люди",
+          "мужчина",
+          "пользователь",
+          "помощник",
+          "преподаватель",
+          "программист",
+          "ребенок",
+          "собеседник",
+          "создатель",
+          "студент",
+          "творец",
+          "ученик",
+          "учитель",
+          "человек"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.human_suffixes",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 173,
+      "enabled": true,
+      "match": {
+        "section": "human_suffixes",
+        "name": "_HUMAN_SUFFIXES"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "тель",
+          "ник",
+          "ист",
+          "ец",
+          "чик",
+          "щик",
+          "ент",
+          "ант",
+          "олог",
+          "вед"
+        ],
+        "value_type": "tuple"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.role_nouns",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 174,
+      "enabled": true,
+      "match": {
+        "section": "role_nouns",
+        "name": "_ROLE_NOUNS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "автор",
+          "бог",
+          "владелец",
+          "создатель",
+          "творец",
+          "хозяин"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.first_person_possessives",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 175,
+      "enabled": true,
+      "match": {
+        "section": "first_person_possessives",
+        "name": "_FIRST_PERSON_POSSESSIVES"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "мое",
+          "моего",
+          "моей",
+          "моем",
+          "моему",
+          "мои",
+          "моим",
+          "моими",
+          "моих",
+          "мой",
+          "моя",
+          "моё",
+          "моём",
+          "наш",
+          "наша",
+          "наше",
+          "нашего",
+          "нашей",
+          "нашему",
+          "наши",
+          "нашим",
+          "нашими",
+          "наших"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.possessive_determiners",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 176,
+      "enabled": true,
+      "match": {
+        "section": "possessive_determiners",
+        "name": "_POSSESSIVE_DETERMINERS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ваш",
+          "ваша",
+          "ваше",
+          "вашего",
+          "вашей",
+          "вашем",
+          "вашему",
+          "ваши",
+          "вашим",
+          "вашими",
+          "ваших",
+          "его",
+          "ее",
+          "их",
+          "мое",
+          "моего",
+          "моей",
+          "моем",
+          "моему",
+          "мои",
+          "моим",
+          "моими",
+          "моих",
+          "мой",
+          "моя",
+          "моё",
+          "моём",
+          "наш",
+          "наша",
+          "наше",
+          "нашего",
+          "нашей",
+          "нашему",
+          "наши",
+          "нашим",
+          "нашими",
+          "наших",
+          "твое",
+          "твоего",
+          "твоей",
+          "твоем",
+          "твоему",
+          "твои",
+          "твоим",
+          "твоими",
+          "твоих",
+          "твой",
+          "твоя",
+          "твоё"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.anaphoric_pronouns",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 177,
+      "enabled": true,
+      "match": {
+        "section": "anaphoric_pronouns",
+        "name": "_ANAPHORIC_PRONOUNS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "его",
+          "ее",
+          "ей",
+          "ему",
+          "её",
+          "им",
+          "ими",
+          "их",
+          "него",
+          "нее",
+          "ней",
+          "нем",
+          "неё",
+          "ним",
+          "ними",
+          "них",
+          "он",
+          "она",
+          "они",
+          "оно",
+          "та",
+          "те",
+          "тот",
+          "эта",
+          "эти",
+          "это",
+          "этот"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.discourse_markers",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 178,
+      "enabled": true,
+      "match": {
+        "section": "discourse_markers",
+        "name": "_DISCOURSE_MARKERS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "гляди",
+          "представь",
+          "слушай",
+          "смотри"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.discourse_marker_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 179,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\s*(?:смотри|слушай|представь|гляди)(?:\\s*[-–—]\\s*ка)?\\s*[,:;—–-]\\s*",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_DISCOURSE_MARKER_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DISCOURSE_MARKER_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.property_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 180,
+      "enabled": true,
+      "match": {
+        "section": "property_pos",
+        "name": "_PROPERTY_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADJF",
+          "ADJS",
+          "COMP",
+          "PRTF",
+          "PRTS"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.evaluative_properties",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 181,
+      "enabled": true,
+      "match": {
+        "section": "evaluative_properties",
+        "name": "_EVALUATIVE_PROPERTIES"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "весело",
+          "грустно",
+          "интересно",
+          "конкретный",
+          "нормально",
+          "плохо",
+          "просто",
+          "скучно",
+          "сложно",
+          "сложный",
+          "хорошо"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.generated_meta_actions",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 182,
+      "enabled": true,
+      "match": {
+        "section": "generated_meta_actions",
+        "name": "_GENERATED_META_ACTIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "говорить",
+          "объяснить",
+          "определить",
+          "ответить",
+          "понять",
+          "прочитать",
+          "сказать",
+          "удаться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.synonym_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 183,
+      "enabled": true,
+      "match": {
+        "section": "synonym_pos",
+        "name": "_SYNONYM_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADJF",
+          "ADJS",
+          "ADV",
+          "ADVB",
+          "COMP"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.synonym_copula_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 184,
+      "enabled": true,
+      "match": {
+        "section": "synonym_copula_words",
+        "name": "_SYNONYM_COPULA_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "есть",
+          "значит",
+          "называется",
+          "это",
+          "является"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.word_definition_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 185,
+      "enabled": true,
+      "match": {
+        "section": "word_definition_pos",
+        "name": "_WORD_DEFINITION_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADJF",
+          "ADJS",
+          "ADV",
+          "ADVB",
+          "COMP",
+          "INFN",
+          "PRTF",
+          "PRTS",
+          "VERB"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.modal_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 186,
+      "enabled": true,
+      "match": {
+        "section": "modal_lemmas",
+        "name": "_MODAL_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "мочь",
+          "намереваться",
+          "собираться",
+          "хотеть"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.modal_property_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 187,
+      "enabled": true,
+      "match": {
+        "section": "modal_property_lemmas",
+        "name": "_MODAL_PROPERTY_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": {
+          "должный": "obligation",
+          "должен": "obligation",
+          "мочь": "possibility",
+          "хотеть": "desire"
+        },
+        "value_type": "dict"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.understanding_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 188,
+      "enabled": true,
+      "match": {
+        "section": "understanding_lemmas",
+        "name": "_UNDERSTANDING_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "понимать",
+          "понятно",
+          "понятный",
+          "понять"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.explain_failure_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 189,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bчто\\b[^.!?…]{0,30}\\b(?:не\\s*понятно|непонятно|не\\s*ясно|неясно|не\\s*понял(?:а|и)?|не\\s*разобрал(?:а|и)?)\\b",
+        "flags": [],
+        "purpose": "_EXPLAIN_FAILURE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_EXPLAIN_FAILURE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.understanding_check_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 190,
+      "enabled": true,
+      "match": {
+        "pattern": "\\b(?:ты|вы|тебе|вам)\\b[^.!?…]{0,25}\\b(?:понял|поняла|поняли|понятно)\\b|^\\s*(?:вс[её]\\s+)?(?:ли\\s+)?понятно\\b",
+        "flags": [],
+        "purpose": "_UNDERSTANDING_CHECK_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_UNDERSTANDING_CHECK_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.second_person_forms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 191,
+      "enabled": true,
+      "match": {
+        "section": "second_person_forms",
+        "name": "_SECOND_PERSON_FORMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "твое",
+          "твоего",
+          "твоей",
+          "твоем",
+          "твоему",
+          "твои",
+          "твоим",
+          "твоими",
+          "твоих",
+          "твой",
+          "твою",
+          "твоя",
+          "тебе",
+          "тебя",
+          "тобой",
+          "ты"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.narrative_verbs",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 192,
+      "enabled": true,
+      "match": {
+        "section": "narrative_verbs",
+        "name": "_NARRATIVE_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "говорить",
+          "описать",
+          "описывать",
+          "поведать",
+          "поделиться",
+          "рассказать",
+          "рассказывать",
+          "сообщить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.invitation_modal_adjective_forms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 193,
+      "enabled": true,
+      "match": {
+        "section": "invitation_modal_adjective_forms",
+        "name": "_INVITATION_MODAL_ADJECTIVE_FORMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "готов",
+          "готова",
+          "готово",
+          "готовы",
+          "намерен",
+          "намерена",
+          "намерено",
+          "намерены"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.invitation_modal_adjective_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 194,
+      "enabled": true,
+      "match": {
+        "section": "invitation_modal_adjective_lemmas",
+        "name": "_INVITATION_MODAL_ADJECTIVE_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "готовый",
+          "намеренный"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.dialogue_verbs",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 195,
+      "enabled": true,
+      "match": {
+        "section": "dialogue_verbs",
+        "name": "_DIALOGUE_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "говорить",
+          "обсудить",
+          "обсуждать",
+          "побеседовать",
+          "поболтать",
+          "поговорить",
+          "пообщаться",
+          "потрещать",
+          "разговаривать",
+          "рассказать",
+          "рассказывать",
+          "спросить"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.temporal_adverbs",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 196,
+      "enabled": true,
+      "match": {
+        "section": "temporal_adverbs",
+        "name": "_TEMPORAL_ADVERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "вечером",
+          "вчера",
+          "днем",
+          "завтра",
+          "ночью",
+          "позавчера",
+          "позже",
+          "послезавтра",
+          "потом",
+          "раньше",
+          "сегодня",
+          "сейчас",
+          "утром"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.clock_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 197,
+      "enabled": true,
+      "match": {
+        "pattern": "^\\d{1,2}(?::\\d{2})?$",
+        "flags": [],
+        "purpose": "_CLOCK_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CLOCK_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.generic_question_actions",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 198,
+      "enabled": true,
+      "match": {
+        "section": "generic_question_actions",
+        "name": "_GENERIC_QUESTION_ACTIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "быть",
+          "делать",
+          "происходить",
+          "случаться",
+          "случиться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "frame.time_of_day",
+      "kind": "frame",
+      "language": "ru",
+      "priority": 199,
+      "enabled": true,
+      "match": {
+        "section": "time_of_day",
+        "name": "_TIME_OF_DAY"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "вечер",
+          "день",
+          "ночь",
+          "обед",
+          "полдень",
+          "полночь",
+          "утро"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "frame.event_food_actions",
+      "kind": "frame",
+      "language": "ru",
+      "priority": 200,
+      "enabled": true,
+      "match": {
+        "section": "event_food_actions",
+        "name": "_EVENT_FOOD_ACTIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "выпить",
+          "есть",
+          "завтракать",
+          "обедать",
+          "пить",
+          "поесть",
+          "попить",
+          "съесть",
+          "ужинать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "frame.event_place_actions",
+      "kind": "frame",
+      "language": "ru",
+      "priority": 201,
+      "enabled": true,
+      "match": {
+        "section": "event_place_actions",
+        "name": "_EVENT_PLACE_ACTIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "вернуться",
+          "гулять",
+          "ехать",
+          "зайти",
+          "идти",
+          "поехать",
+          "пойти",
+          "приехать",
+          "прийти"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "frame.event_excluded_lemmas",
+      "kind": "frame",
+      "language": "ru",
+      "priority": 202,
+      "enabled": true,
+      "match": {
+        "section": "event_excluded_lemmas",
+        "name": "_EVENT_EXCLUDED_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "быть",
+          "говорить",
+          "добавить",
+          "заявить",
+          "звать",
+          "мочь",
+          "называть",
+          "называться",
+          "намереваться",
+          "написать",
+          "описать",
+          "описывать",
+          "ответить",
+          "поведать",
+          "поделиться",
+          "пояснить",
+          "рассказать",
+          "рассказывать",
+          "сказать",
+          "собираться",
+          "сообщить",
+          "спросить",
+          "становиться",
+          "стать",
+          "уметь",
+          "уточнить",
+          "хотеть",
+          "являться"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.sentence_boundary_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 203,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<=[.!?…])\\s+(?=[A-ZА-ЯЁ«\\\"„(])",
+        "flags": [],
+        "purpose": "_SENTENCE_BOUNDARY_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_SENTENCE_BOUNDARY_RE"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.abbreviations",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 204,
+      "enabled": true,
+      "match": {
+        "section": "abbreviations",
+        "name": "_ABBREVIATIONS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "акад.",
+          "г.",
+          "д.",
+          "доц.",
+          "др.",
+          "им.",
+          "напр.",
+          "проф.",
+          "рис.",
+          "см.",
+          "стр.",
+          "т.д.",
+          "т.е.",
+          "т.к.",
+          "т.п.",
+          "ул."
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.third_person_pronouns",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 205,
+      "enabled": true,
+      "match": {
+        "section": "third_person_pronouns",
+        "name": "_THIRD_PERSON_PRONOUNS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "он",
+          "она",
+          "они",
+          "оно"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.cause_markers",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 206,
+      "enabled": true,
+      "match": {
+        "section": "cause_markers",
+        "name": "_CAUSE_MARKERS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "поскольку",
+          "потому",
+          "так"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.verb_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 207,
+      "enabled": true,
+      "match": {
+        "section": "verb_pos",
+        "name": "_VERB_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "GRND",
+          "INFN",
+          "PRTF",
+          "PRTS",
+          "VERB"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.possession_verb_lemmas",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 208,
+      "enabled": true,
+      "match": {
+        "section": "possession_verb_lemmas",
+        "name": "_POSSESSION_VERB_LEMMAS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "включать",
+          "иметь",
+          "насчитывать",
+          "обладать",
+          "содержать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.possession_est_forms",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 209,
+      "enabled": true,
+      "match": {
+        "section": "possession_est_forms",
+        "name": "_POSSESSION_EST_FORMS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "есть",
+          "имеется",
+          "имеются"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "regex.possessive_pronoun_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 210,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![А-Яа-яЁё])(у)\\s+(него|неё|нее|них)(?![А-Яа-яЁё])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_POSSESSIVE_PRONOUN_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_POSSESSIVE_PRONOUN_RE"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "regex.date_stamped_event_re",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 211,
+      "enabled": true,
+      "match": {
+        "pattern": "_\\d{4}-\\d{2}-\\d{2}(?:_\\d{2}:\\d{2})?$",
+        "flags": [],
+        "purpose": "_DATE_STAMPED_EVENT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_DATE_STAMPED_EVENT_RE"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.function_pos",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 212,
+      "enabled": true,
+      "match": {
+        "section": "function_pos",
+        "name": "_FUNCTION_POS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "ADP",
+          "CCONJ",
+          "INTJ",
+          "PART",
+          "SCONJ"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.prepositional_labels",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 213,
+      "enabled": true,
+      "match": {
+        "section": "prepositional_labels",
+        "name": "_PREPOSITIONAL_LABELS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "в",
+          "во",
+          "для",
+          "до",
+          "из",
+          "из-за",
+          "между",
+          "на",
+          "над",
+          "около",
+          "от",
+          "под",
+          "после",
+          "при",
+          "с"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.effect_markers",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 214,
+      "enabled": true,
+      "match": {
+        "section": "effect_markers",
+        "name": "_EFFECT_MARKERS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "поэтому"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.light_effect_verbs",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 215,
+      "enabled": true,
+      "match": {
+        "section": "light_effect_verbs",
+        "name": "_LIGHT_EFFECT_VERBS"
+      },
+      "emit": {
+        "role": "value",
+        "value": [
+          "быть",
+          "произойти",
+          "происходить",
+          "случаться",
+          "случиться",
+          "стать"
+        ],
+        "value_type": "frozenset"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "lexicon.number_words",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 216,
+      "enabled": true,
+      "match": {
+        "section": "number_words",
+        "name": "_NUMBER_WORDS"
+      },
+      "emit": {
+        "role": "value",
+        "value": {
+          "ноль": 0,
+          "один": 1,
+          "одна": 1,
+          "одно": 1,
+          "два": 2,
+          "две": 2,
+          "три": 3,
+          "четыре": 4,
+          "пять": 5,
+          "шесть": 6,
+          "семь": 7,
+          "восемь": 8,
+          "девять": 9,
+          "десять": 10,
+          "одиннадцать": 11,
+          "двенадцать": 12,
+          "тринадцать": 13,
+          "четырнадцать": 14,
+          "пятнадцать": 15,
+          "шестнадцать": 16,
+          "семнадцать": 17,
+          "восемнадцать": 18,
+          "девятнадцать": 19,
+          "двадцать": 20,
+          "тридцать": 30,
+          "сорок": 40,
+          "пятьдесят": 50,
+          "шестьдесят": 60,
+          "семьдесят": 70,
+          "восемьдесят": 80,
+          "девяносто": 90,
+          "сто": 100,
+          "тысяча": 1000
+        },
+        "value_type": "dict"
+      },
+      "source_module": "deep_parser"
+    },
+    {
+      "id": "regex.meta_phrase_strip",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 217,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![\\w-]){phrase}(?![\\w-])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_META_PHRASE_TEMPLATE",
+        "template": true
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_META_PHRASE_TEMPLATE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.in_case",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 218,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bв\\s+данном\\s+случае\\b",
+        "flags": [],
+        "purpose": "_IN_CASE_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_IN_CASE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.this_is_me",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 219,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bэто\\s+я\\b",
+        "flags": [],
+        "purpose": "_THIS_IS_ME_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_THIS_IS_ME_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.za_chto",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 220,
+      "enabled": true,
+      "match": {
+        "pattern": "\\bза\\s+что\\b",
+        "flags": [],
+        "purpose": "_ZA_CHTO_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_ZA_CHTO_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.clock_hhmm",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 221,
+      "enabled": true,
+      "match": {
+        "pattern": "\\b(\\d{1,2}:\\d{2})\\b",
+        "flags": [],
+        "purpose": "_CLOCK_HHMM_RE",
+        "template": true
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_CLOCK_HHMM_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.event_clock_sentence",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 222,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![А-Яа-яЁёA-Za-z])в\\s+(\\d{1,2}(?::\\d{2})?)(?![\\d:])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_EVENT_CLOCK_SENTENCE_RE",
+        "template": true
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_EVENT_CLOCK_SENTENCE_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.greeting_boundary",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 223,
+      "enabled": true,
+      "match": {
+        "pattern": "(?<![А-Яа-яЁёA-Za-z]){greeting}(?![А-Яа-яЁёA-Za-z])",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_GREETING_BOUNDARY_TEMPLATE",
+        "template": true
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_GREETING_BOUNDARY_TEMPLATE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.lead_token",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 224,
+      "enabled": true,
+      "match": {
+        "pattern": "^([«\\\"„(]*)([А-Яа-яЁё]+)",
+        "flags": [],
+        "purpose": "_LEAD_TOKEN_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_LEAD_TOKEN_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "regex.poehtomu_split",
+      "kind": "regex",
+      "language": "ru",
+      "priority": 225,
+      "enabled": true,
+      "match": {
+        "pattern": ",?\\s*поэтому\\b",
+        "flags": [
+          "IGNORECASE"
+        ],
+        "purpose": "_POEHTOMOU_SPLIT_RE"
+      },
+      "emit": {
+        "role": "regex",
+        "purpose": "_POEHTOMOU_SPLIT_RE"
+      },
+      "source_module": "parser"
+    },
+    {
+      "id": "lexicon.runtime_about_o",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 226,
+      "enabled": true,
+      "match": {
+        "section": "runtime_about_o",
+        "name": "_RUNTIME_ABOUT_O"
+      },
+      "emit": {
+        "role": "value",
+        "value": "о",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_about_ob",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 227,
+      "enabled": true,
+      "match": {
+        "section": "runtime_about_ob",
+        "name": "_RUNTIME_ABOUT_OB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "об",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_about_pro",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 228,
+      "enabled": true,
+      "match": {
+        "section": "runtime_about_pro",
+        "name": "_RUNTIME_ABOUT_PRO"
+      },
+      "emit": {
+        "role": "value",
+        "value": "про",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_age_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 229,
+      "enabled": true,
+      "match": {
+        "section": "runtime_age_word",
+        "name": "_RUNTIME_AGE_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "возраст",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_all_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 230,
+      "enabled": true,
+      "match": {
+        "section": "runtime_all_pron",
+        "name": "_RUNTIME_ALL_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "весь",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_be_lemma",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 231,
+      "enabled": true,
+      "match": {
+        "section": "runtime_be_lemma",
+        "name": "_RUNTIME_BE_LEMMA"
+      },
+      "emit": {
+        "role": "value",
+        "value": "быть",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_be_present",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 232,
+      "enabled": true,
+      "match": {
+        "section": "runtime_be_present",
+        "name": "_RUNTIME_BE_PRESENT"
+      },
+      "emit": {
+        "role": "value",
+        "value": "есть",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_because_of",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 233,
+      "enabled": true,
+      "match": {
+        "section": "runtime_because_of",
+        "name": "_RUNTIME_BECAUSE_OF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "из-за",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_because_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 234,
+      "enabled": true,
+      "match": {
+        "section": "runtime_because_word",
+        "name": "_RUNTIME_BECAUSE_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "потому",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_called_verb",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 235,
+      "enabled": true,
+      "match": {
+        "section": "runtime_called_verb",
+        "name": "_RUNTIME_CALLED_VERB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "называется",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_case_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 236,
+      "enabled": true,
+      "match": {
+        "section": "runtime_case_word",
+        "name": "_RUNTIME_CASE_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "случай",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_conj_a",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 237,
+      "enabled": true,
+      "match": {
+        "section": "runtime_conj_a",
+        "name": "_RUNTIME_CONJ_A"
+      },
+      "emit": {
+        "role": "value",
+        "value": "а",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_conj_i",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 238,
+      "enabled": true,
+      "match": {
+        "section": "runtime_conj_i",
+        "name": "_RUNTIME_CONJ_I"
+      },
+      "emit": {
+        "role": "value",
+        "value": "и",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_conj_no",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 239,
+      "enabled": true,
+      "match": {
+        "section": "runtime_conj_no",
+        "name": "_RUNTIME_CONJ_NO"
+      },
+      "emit": {
+        "role": "value",
+        "value": "но",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_consist_verb",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 240,
+      "enabled": true,
+      "match": {
+        "section": "runtime_consist_verb",
+        "name": "_RUNTIME_CONSIST_VERB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "состоять",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_enter_verb",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 241,
+      "enabled": true,
+      "match": {
+        "section": "runtime_enter_verb",
+        "name": "_RUNTIME_ENTER_VERB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "входить",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_excludes_verb_inf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 242,
+      "enabled": true,
+      "match": {
+        "section": "runtime_excludes_verb_inf",
+        "name": "_RUNTIME_EXCLUDES_VERB_INF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "исключать",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_excludes_verb_perf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 243,
+      "enabled": true,
+      "match": {
+        "section": "runtime_excludes_verb_perf",
+        "name": "_RUNTIME_EXCLUDES_VERB_PERF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "исключить",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_excludes_verb_pres",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 244,
+      "enabled": true,
+      "match": {
+        "section": "runtime_excludes_verb_pres",
+        "name": "_RUNTIME_EXCLUDES_VERB_PRES"
+      },
+      "emit": {
+        "role": "value",
+        "value": "исключает",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_given_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 245,
+      "enabled": true,
+      "match": {
+        "section": "runtime_given_word",
+        "name": "_RUNTIME_GIVEN_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "данный",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_have_relation",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 246,
+      "enabled": true,
+      "match": {
+        "section": "runtime_have_relation",
+        "name": "_RUNTIME_HAVE_RELATION"
+      },
+      "emit": {
+        "role": "value",
+        "value": "есть_у",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_have_verb",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 247,
+      "enabled": true,
+      "match": {
+        "section": "runtime_have_verb",
+        "name": "_RUNTIME_HAVE_VERB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "иметь",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_help_verb_inf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 248,
+      "enabled": true,
+      "match": {
+        "section": "runtime_help_verb_inf",
+        "name": "_RUNTIME_HELP_VERB_INF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "помогать",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_help_verb_perf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 249,
+      "enabled": true,
+      "match": {
+        "section": "runtime_help_verb_perf",
+        "name": "_RUNTIME_HELP_VERB_PERF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "помочь",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_how_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 250,
+      "enabled": true,
+      "match": {
+        "section": "runtime_how_word",
+        "name": "_RUNTIME_HOW_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "как",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_if_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 251,
+      "enabled": true,
+      "match": {
+        "section": "runtime_if_word",
+        "name": "_RUNTIME_IF_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "если",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_includes_verb_inf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 252,
+      "enabled": true,
+      "match": {
+        "section": "runtime_includes_verb_inf",
+        "name": "_RUNTIME_INCLUDES_VERB_INF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "включать",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_includes_verb_perf",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 253,
+      "enabled": true,
+      "match": {
+        "section": "runtime_includes_verb_perf",
+        "name": "_RUNTIME_INCLUDES_VERB_PERF"
+      },
+      "emit": {
+        "role": "value",
+        "value": "включить",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_includes_verb_pres",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 254,
+      "enabled": true,
+      "match": {
+        "section": "runtime_includes_verb_pres",
+        "name": "_RUNTIME_INCLUDES_VERB_PRES"
+      },
+      "emit": {
+        "role": "value",
+        "value": "включает",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_is_copula",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 255,
+      "enabled": true,
+      "match": {
+        "section": "runtime_is_copula",
+        "name": "_RUNTIME_IS_COPULA"
+      },
+      "emit": {
+        "role": "value",
+        "value": "является",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_my_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 256,
+      "enabled": true,
+      "match": {
+        "section": "runtime_my_pron",
+        "name": "_RUNTIME_MY_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "мой",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_name_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 257,
+      "enabled": true,
+      "match": {
+        "section": "runtime_name_word",
+        "name": "_RUNTIME_NAME_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "имя",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_negation_ne",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 258,
+      "enabled": true,
+      "match": {
+        "section": "runtime_negation_ne",
+        "name": "_RUNTIME_NEGATION_NE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "не",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_negation_ni",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 259,
+      "enabled": true,
+      "match": {
+        "section": "runtime_negation_ni",
+        "name": "_RUNTIME_NEGATION_NI"
+      },
+      "emit": {
+        "role": "value",
+        "value": "ни",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_no_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 260,
+      "enabled": true,
+      "match": {
+        "section": "runtime_no_word",
+        "name": "_RUNTIME_NO_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "нет",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_own_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 261,
+      "enabled": true,
+      "match": {
+        "section": "runtime_own_pron",
+        "name": "_RUNTIME_OWN_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "свой",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_own_verb",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 262,
+      "enabled": true,
+      "match": {
+        "section": "runtime_own_verb",
+        "name": "_RUNTIME_OWN_VERB"
+      },
+      "emit": {
+        "role": "value",
+        "value": "владеть",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_part_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 263,
+      "enabled": true,
+      "match": {
+        "section": "runtime_part_word",
+        "name": "_RUNTIME_PART_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "часть",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_possessive_label",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 264,
+      "enabled": true,
+      "match": {
+        "section": "runtime_possessive_label",
+        "name": "_RUNTIME_POSSESSIVE_LABEL"
+      },
+      "emit": {
+        "role": "value",
+        "value": "притяжательное",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_iz",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 265,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_iz",
+        "name": "_RUNTIME_PREPOSITION_IZ"
+      },
+      "emit": {
+        "role": "value",
+        "value": "из",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_na",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 266,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_na",
+        "name": "_RUNTIME_PREPOSITION_NA"
+      },
+      "emit": {
+        "role": "value",
+        "value": "на",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_po",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 267,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_po",
+        "name": "_RUNTIME_PREPOSITION_PO"
+      },
+      "emit": {
+        "role": "value",
+        "value": "по",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_u",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 268,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_u",
+        "name": "_RUNTIME_PREPOSITION_U"
+      },
+      "emit": {
+        "role": "value",
+        "value": "у",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_v",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 269,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_v",
+        "name": "_RUNTIME_PREPOSITION_V"
+      },
+      "emit": {
+        "role": "value",
+        "value": "в",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_preposition_v_space",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 270,
+      "enabled": true,
+      "match": {
+        "section": "runtime_preposition_v_space",
+        "name": "_RUNTIME_PREPOSITION_V_SPACE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "в ",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_i",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 271,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_i",
+        "name": "_RUNTIME_PRONOUN_I"
+      },
+      "emit": {
+        "role": "value",
+        "value": "я",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_me_dat",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 272,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_me_dat",
+        "name": "_RUNTIME_PRONOUN_ME_DAT"
+      },
+      "emit": {
+        "role": "value",
+        "value": "мне",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_me_gen",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 273,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_me_gen",
+        "name": "_RUNTIME_PRONOUN_ME_GEN"
+      },
+      "emit": {
+        "role": "value",
+        "value": "меня",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_me_ins",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 274,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_me_ins",
+        "name": "_RUNTIME_PRONOUN_ME_INS"
+      },
+      "emit": {
+        "role": "value",
+        "value": "мной",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_we",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 275,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_we",
+        "name": "_RUNTIME_PRONOUN_WE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "мы",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_you",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 276,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_you",
+        "name": "_RUNTIME_PRONOUN_YOU"
+      },
+      "emit": {
+        "role": "value",
+        "value": "ты",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_you_dat",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 277,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_you_dat",
+        "name": "_RUNTIME_PRONOUN_YOU_DAT"
+      },
+      "emit": {
+        "role": "value",
+        "value": "тебе",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_you_gen",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 278,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_you_gen",
+        "name": "_RUNTIME_PRONOUN_YOU_GEN"
+      },
+      "emit": {
+        "role": "value",
+        "value": "тебя",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_pronoun_you_ins",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 279,
+      "enabled": true,
+      "match": {
+        "section": "runtime_pronoun_you_ins",
+        "name": "_RUNTIME_PRONOUN_YOU_INS"
+      },
+      "emit": {
+        "role": "value",
+        "value": "тобой",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_property_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 280,
+      "enabled": true,
+      "match": {
+        "section": "runtime_property_word",
+        "name": "_RUNTIME_PROPERTY_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "свойство",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_reason_slug",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 281,
+      "enabled": true,
+      "match": {
+        "section": "runtime_reason_slug",
+        "name": "_RUNTIME_REASON_SLUG"
+      },
+      "emit": {
+        "role": "value",
+        "value": "причина",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_since_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 282,
+      "enabled": true,
+      "match": {
+        "section": "runtime_since_word",
+        "name": "_RUNTIME_SINCE_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "поскольку",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_so_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 283,
+      "enabled": true,
+      "match": {
+        "section": "runtime_so_word",
+        "name": "_RUNTIME_SO_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "так",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_synonym_slug",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 284,
+      "enabled": true,
+      "match": {
+        "section": "runtime_synonym_slug",
+        "name": "_RUNTIME_SYNONYM_SLUG"
+      },
+      "emit": {
+        "role": "value",
+        "value": "синоним",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_that_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 285,
+      "enabled": true,
+      "match": {
+        "section": "runtime_that_word",
+        "name": "_RUNTIME_THAT_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "то",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_there_are",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 286,
+      "enabled": true,
+      "match": {
+        "section": "runtime_there_are",
+        "name": "_RUNTIME_THERE_ARE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "имеются",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_there_is",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 287,
+      "enabled": true,
+      "match": {
+        "section": "runtime_there_is",
+        "name": "_RUNTIME_THERE_IS"
+      },
+      "emit": {
+        "role": "value",
+        "value": "имеется",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_therefore_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 288,
+      "enabled": true,
+      "match": {
+        "section": "runtime_therefore_word",
+        "name": "_RUNTIME_THEREFORE_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "поэтому",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_this_det",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 289,
+      "enabled": true,
+      "match": {
+        "section": "runtime_this_det",
+        "name": "_RUNTIME_THIS_DET"
+      },
+      "emit": {
+        "role": "value",
+        "value": "этот",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_this_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 290,
+      "enabled": true,
+      "match": {
+        "section": "runtime_this_word",
+        "name": "_RUNTIME_THIS_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "это",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_togo_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 291,
+      "enabled": true,
+      "match": {
+        "section": "runtime_togo_word",
+        "name": "_RUNTIME_TOGO_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "того",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_what_gen",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 292,
+      "enabled": true,
+      "match": {
+        "section": "runtime_what_gen",
+        "name": "_RUNTIME_WHAT_GEN"
+      },
+      "emit": {
+        "role": "value",
+        "value": "чего",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_what_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 293,
+      "enabled": true,
+      "match": {
+        "section": "runtime_what_word",
+        "name": "_RUNTIME_WHAT_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "что",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_which_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 294,
+      "enabled": true,
+      "match": {
+        "section": "runtime_which_pron",
+        "name": "_RUNTIME_WHICH_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "который",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_whose_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 295,
+      "enabled": true,
+      "match": {
+        "section": "runtime_whose_pron",
+        "name": "_RUNTIME_WHOSE_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "чей",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_why_from",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 296,
+      "enabled": true,
+      "match": {
+        "section": "runtime_why_from",
+        "name": "_RUNTIME_WHY_FROM"
+      },
+      "emit": {
+        "role": "value",
+        "value": "отчего",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_why_iz_za",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 297,
+      "enabled": true,
+      "match": {
+        "section": "runtime_why_iz_za",
+        "name": "_RUNTIME_WHY_IZ_ZA"
+      },
+      "emit": {
+        "role": "value",
+        "value": "из-за чего",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_why_iz_za_spaced",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 298,
+      "enabled": true,
+      "match": {
+        "section": "runtime_why_iz_za_spaced",
+        "name": "_RUNTIME_WHY_IZ_ZA_SPACED"
+      },
+      "emit": {
+        "role": "value",
+        "value": "из за чего",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_why_purpose",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 299,
+      "enabled": true,
+      "match": {
+        "section": "runtime_why_purpose",
+        "name": "_RUNTIME_WHY_PURPOSE"
+      },
+      "emit": {
+        "role": "value",
+        "value": "зачем",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_why_word",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 300,
+      "enabled": true,
+      "match": {
+        "section": "runtime_why_word",
+        "name": "_RUNTIME_WHY_WORD"
+      },
+      "emit": {
+        "role": "value",
+        "value": "почему",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    },
+    {
+      "id": "lexicon.runtime_your_pron",
+      "kind": "lexicon",
+      "language": "ru",
+      "priority": 301,
+      "enabled": true,
+      "match": {
+        "section": "runtime_your_pron",
+        "name": "_RUNTIME_YOUR_PRON"
+      },
+      "emit": {
+        "role": "value",
+        "value": "твой",
+        "value_type": "str"
+      },
+      "source_module": "runtime"
+    }
+  ]
+}

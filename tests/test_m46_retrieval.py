@@ -12,7 +12,7 @@ from griga.storage.memory import MemoryStorage
 def make_dialogue(top_k: int = 8) -> Dialogue:
     config = Config(memory=MemoryConfig(top_k=top_k))
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         learning=False,
     )

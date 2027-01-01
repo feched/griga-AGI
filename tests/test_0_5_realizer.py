@@ -34,7 +34,7 @@ def _config() -> Config:
 
 def _dialogue(trace_logger=None) -> Dialogue:
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         _config(),
         learning=False,
         trace_logger=trace_logger,
@@ -50,7 +50,7 @@ def _memory(*nodes: Node) -> WorkingMemory:
 
 
 def _graph_with_fact():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     grass = graph.add_node(
         Node("трава", NodeType.CONCEPT, scope="user", origin="user")
     )
@@ -202,7 +202,7 @@ def test_fallback_node_template_reverse():
 
 
 def test_fallback_unknown_topic_and_generic():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     unknown = graph.add_node(
         Node("bioshock", NodeType.CONCEPT, scope="user", origin="user")
     )
@@ -247,7 +247,7 @@ def test_fallback_unknown_topic_and_generic():
 
 
 def test_fallback_filters_weak_retracted_and_self_edges():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     topic = graph.add_node(
         Node("луна", NodeType.CONCEPT, scope="user", origin="user")
     )
@@ -298,7 +298,7 @@ def test_fallback_filters_weak_retracted_and_self_edges():
 
 
 def test_fallback_prefers_non_azbuka_edge():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     topic = graph.add_node(
         Node("трава", NodeType.CONCEPT, scope="user", origin="user")
     )
@@ -354,7 +354,7 @@ def test_fallback_prefers_non_azbuka_edge():
 
 
 def test_empty_bank_raises_value_error():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     with pytest.raises(ValueError):
         Realizer(graph, _config(), constructions=())
 
@@ -373,7 +373,7 @@ def test_generator_render_slots_and_topic_node_id():
     construction = next(
         item for item in load_constructions() if item.id == "answer_is_a"
     )
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     generator = Generator(graph, _config())
     text = generator.render_slots(
         construction,

@@ -37,7 +37,7 @@ def parser() -> PerceptionParser:
 def make_dialogue(parser) -> Dialogue:
     config = Config(memory=MemoryConfig(top_k=8))
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         parser=parser,
         learning=False,

@@ -55,7 +55,7 @@ def test_load_constructions_from_graph_equals_json_bank():
 
 
 def test_sync_construction_nodes_is_idempotent():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     first = sync_construction_nodes(graph)
     assert first == ConstructionSyncReport(
         created=175, updated=0, unchanged=0, total=175
@@ -147,11 +147,11 @@ def test_construction_from_node_validation_errors(tmp_path):
         load_construction_graph(empty)
 
     with pytest.raises(ValueError):
-        load_constructions_from_graph(KnowledgeGraph(MemoryStorage()))
+        load_constructions_from_graph(KnowledgeGraph(MemoryStorage(), system_context=True))
 
 
 def test_dialogue_does_not_write_constructions_into_user_graph():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     cfg = Config(generator=GeneratorConfig(backend="realizer"))
     dialogue = Dialogue(graph, cfg, learning=False)
     dialogue.turn("привет")

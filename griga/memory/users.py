@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from griga.graph.edge import (
     ORIGIN_SYSTEM,
@@ -25,6 +26,9 @@ from griga.speech.language import (
     normalize_language,
 )
 from griga.storage.postgres import PostgresStorage
+
+if TYPE_CHECKING:
+    from griga.memory.retention import DeleteUserReport
 
 
 DEFAULT_USER_NAME = "пользователь"
@@ -282,6 +286,31 @@ class UserDirectory:
         saved = self.storage.save_node(node)
         node.id = saved
         return node
+
+    def delete_user(
+        self,
+        user_or_name: User | str | uuid.UUID,
+        *,
+        dry_run: bool = False,
+    ) -> "DeleteUserReport":
+        """DEBT-015: полное удаление профиля и персональных данных."""
+        from griga.memory.retention import delete_user_data
+
+        if isinstance(user_or_name, User):
+            user = user_or_name
+        elif isinstance(user_or_name, uuid.UUID):
+            user = self.get(user_or_name)
+        else:
+            text = str(user_or_name).strip()
+            user = self.find(text)
+            if user is None:
+                try:
+                    user = self.get(uuid.UUID(text))
+                except ValueError:
+                    user = None
+        if user is None:
+            raise ValueError(f"Пользователь не найден: {user_or_name}")
+        return delete_user_data(self.storage, user.id, dry_run=dry_run)
 
     def graph_for(self, user: User) -> KnowledgeGraph:
         """Общий граф + личный подграф пользователя."""
