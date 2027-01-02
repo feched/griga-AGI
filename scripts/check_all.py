@@ -207,6 +207,18 @@ def main(argv: list[str] | None = None) -> int:
             mark = "OK" if item["ok"] else ("FAIL" if item["required"] else "INFO")
             print(f"[{mark}] {item['step']}: {item['detail']}")
         print("ИТОГ:", "OK" if ok else "FAIL")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for item in results:
+            if not item["required"] or item["ok"]:
+                continue
+            title = str(item["step"]).replace("%", "%25").replace("\n", " ")
+            detail = (
+                str(item["detail"])
+                .replace("%", "%25")
+                .replace("\r", "")
+                .replace("\n", " | ")
+            )
+            print(f"::error title={title}::{detail}")
     return 0 if ok else 1
 
 
