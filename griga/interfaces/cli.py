@@ -155,6 +155,7 @@ CHAT_HELP_LINES = (
     ("/history [N]", "последние N реплик (по умолчанию 10)"),
     ("/sessions", "сессии пользователя (open/closed)"),
     ("/graph", "открыть D3-визуализатор активного среза"),
+    ("/reflect [подкоманда]", "рефлексия 0.7: сводка, сон, фон, агрегат, общая"),
     ("/exit, /quit", "выйти и закрыть сессию"),
 )
 
@@ -411,6 +412,7 @@ def _run_chat(
     from griga.graph.graph import KnowledgeGraph
     from griga.interfaces.commands import parse_command
     from griga.interfaces.graph_view import open_live_visualizer
+    from griga.interfaces.reflect_cli import handle_reflect_command
     from griga.learning.episode import load_episode
     from griga.logger import SessionLogger
     from griga.memory import UserDirectory
@@ -535,6 +537,7 @@ def _run_chat(
                     print(f"JSONL: {jsonl_path}", file=sys.stderr)
 
             last_memory = None
+            reflect_state: dict = {}
             live_server = None
             if once_text:
                 turn = dialogue.turn(once_text)
@@ -672,6 +675,16 @@ def _run_chat(
                             )
                         else:
                             print("Не удалось запустить визуализатор.")
+                        continue
+                    if name == "/reflect":
+                        print(
+                            handle_reflect_command(
+                                dialogue,
+                                cfg,
+                                command.argument,
+                                state=reflect_state,
+                            )
+                        )
                         continue
                     print(f"Неизвестная команда: {name}. /help — список.")
                     continue

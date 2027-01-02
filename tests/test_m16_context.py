@@ -4,7 +4,7 @@
 in-memory хранилище, поэтому не зависят от UDPipe и PostgreSQL.
 """
 
-from datetime import date
+from datetime import datetime, timezone
 
 import pytest
 
@@ -17,10 +17,14 @@ from griga.storage.memory import MemoryStorage
 from griga.visualization import build_snapshot
 
 
+FIXED_NOW = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+
+
 @pytest.fixture(scope="module")
 def parser():
     return PerceptionParser(
-        Config(perception=PerceptionConfig(use_syntax=False))
+        Config(perception=PerceptionConfig(use_syntax=False)),
+        clock=lambda: FIXED_NOW,
     )
 
 
@@ -74,7 +78,7 @@ def test_event_time_is_metadata_not_graph_node(graph, parser):
         if node.node_type is NodeType.EVENT
     )
     assert event.name.startswith("проснулся_")
-    assert event.metadata.get("date") == date.today().isoformat()
+    assert event.metadata.get("date") == FIXED_NOW.date().isoformat()
     assert event.metadata.get("date_label") == "сегодня"
     assert event.metadata.get("time") == "07:00"
     assert graph.find_node("сегодня в 07:00", NodeType.CONCEPT) is None
@@ -89,7 +93,7 @@ def test_snapshot_exposes_event_time_for_tooltip(graph, parser):
         node for node in snapshot.nodes if node.type == "event"
     )
     metadata = dict(event.metadata)
-    assert metadata.get("date") == date.today().isoformat()
+    assert metadata.get("date") == FIXED_NOW.date().isoformat()
     assert metadata.get("date_label") == "сегодня"
     assert metadata.get("time") == "07:00"
 
