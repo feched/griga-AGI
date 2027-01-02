@@ -27,7 +27,7 @@ try {
 }
 
 $url = 'http://127.0.0.1:8765/'
-$adminUrl = "$url" + '?admin=true&owner_id=global'
+$adminUrl = "$url" + '?admin=true'
 $health = "$url" + 'api/health'
 
 # The graph window is often opened again: reuse a running server instead of
