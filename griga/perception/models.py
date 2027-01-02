@@ -31,13 +31,11 @@ WEAK_RELATION_WEIGHT = 0.1
 # Узел-собеседник: «ты/тебе/тебя» → ``гриша`` (M13).
 SELF_LEMMA = "гриша"
 SELF_NAME = "Гриша"
-SELF_NAME_LABEL = "Гриша"
 # Метка ребра «пользователь совершил событие».
 EVENT_LABEL = "совершил"
 EVENT_OBJECT_LABEL = "объект"
 EVENT_FOOD_LABEL = "еда"
 EVENT_PLACE_LABEL = "место"
-EVENT_TIME_LABEL = "время"
 # «По пути» — обстоятельство, а не место действия (M19).
 PATH_NOUNS = frozenset({"путь", "дорога", "время", "ход"})
 DESTINATION_PREPOSITIONS = frozenset({"в", "во", "на", "к", "ко"})

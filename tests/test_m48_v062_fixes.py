@@ -37,7 +37,7 @@ def parser():
 
 def make_dialogue() -> Dialogue:
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(),
         learning=False,
         

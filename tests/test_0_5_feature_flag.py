@@ -20,7 +20,7 @@ _OLD_BACKEND = "l" + "lm"
 def _dialogue(config=None, **kwargs) -> Dialogue:
     cfg = config or Config()
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         cfg,
         learning=False,
         **kwargs,
@@ -65,14 +65,14 @@ def test_generator_config_validation_and_old_config(tmp_path):
 
     with pytest.raises(ValueError):
         Dialogue(
-            KnowledgeGraph(MemoryStorage()),
+            KnowledgeGraph(MemoryStorage(), system_context=True),
             Config(),
             learning=False,
             generator_backend="unknown",
         )
     with pytest.raises(ValueError):
         Dialogue(
-            KnowledgeGraph(MemoryStorage()),
+            KnowledgeGraph(MemoryStorage(), system_context=True),
             Config(),
             learning=False,
             generator_backend=_OLD_BACKEND,

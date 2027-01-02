@@ -29,7 +29,7 @@ class MemoryStorage:
 
 @pytest.fixture()
 def dialogue():
-    return Dialogue(KnowledgeGraph(MemoryStorage()))
+    return Dialogue(KnowledgeGraph(MemoryStorage(), system_context=True))
 
 
 def test_dialogue_learns_and_answers(dialogue):

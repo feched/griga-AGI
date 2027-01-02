@@ -18,7 +18,12 @@ from griga.perception.materialize import apply_parse
 from griga.perception.models import Polarity
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +104,7 @@ def test_parse_retraction_clause_does_not_split_unrelated_comma(parser):
 
 
 def test_apply_parse_retracts_user_identity_without_deleting(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "обзор", RelationType.IS_A, label="это"
     )
@@ -118,7 +123,7 @@ def test_apply_parse_retracts_user_identity_without_deleting(parser):
 
 
 def test_apply_parse_world_negation_uses_negate_not_retract(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(parser.parse("трава синяя"), graph, turn_index=0)
     edge = edge_to(graph, "синий")
     assert edge is not None
@@ -133,7 +138,7 @@ def test_apply_parse_world_negation_uses_negate_not_retract(parser):
 
 
 def test_retract_edge_sets_fields_and_audit():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "преподаватель", RelationType.WORKS_AS, label="работает"
     )
@@ -151,7 +156,7 @@ def test_retract_edge_sets_fields_and_audit():
 
 
 def test_retract_edge_is_idempotent():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "преподаватель", RelationType.WORKS_AS, label="работает"
     )
@@ -166,7 +171,7 @@ def test_retract_edge_is_idempotent():
 
 
 def test_restore_edge_retracted_to_asserted():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "преподаватель", RelationType.WORKS_AS, label="работает"
     )
@@ -188,7 +193,7 @@ def test_restore_edge_retracted_to_asserted():
 
 
 def test_restore_edge_negated_to_asserted_debt316():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "синий", RelationType.HAS_PROPERTY, label="свойство"
     )
@@ -204,7 +209,7 @@ def test_restore_edge_negated_to_asserted_debt316():
 
 
 def test_restore_edge_does_not_touch_active_edge():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     edge = seed_user_edge(
         graph, "преподаватель", RelationType.WORKS_AS, label="работает",
         weight=0.7,
@@ -221,7 +226,7 @@ def test_restore_edge_does_not_touch_active_edge():
 
 
 def test_repeated_assertion_restores_retracted_identity(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(parser.parse("я преподаватель"), graph, turn_index=0)
     apply_parse(parser.parse("я не преподаватель"), graph, turn_index=1)
     edge = edge_to(graph, "преподаватель")
@@ -236,7 +241,7 @@ def test_repeated_assertion_restores_retracted_identity(parser):
 
 
 def test_world_correction_cycle_restores_world_edge(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(parser.parse("трава синяя"), graph, turn_index=0)
     apply_parse(parser.parse("нет, трава зелёная"), graph, turn_index=1)
     apply_parse(parser.parse("трава синяя"), graph, turn_index=2)
@@ -255,7 +260,7 @@ def test_world_correction_cycle_restores_world_edge(parser):
 
 def test_dialogue_acknowledges_retraction_instrumental():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(perception=PerceptionConfig(udpipe_model=MODEL)),
         learning=False,
     )
@@ -274,7 +279,7 @@ def test_dialogue_acknowledges_retraction_instrumental():
 
 def test_dialogue_acknowledges_retraction_obzor():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(perception=PerceptionConfig(udpipe_model=MODEL)),
         learning=False,
     )

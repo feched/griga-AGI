@@ -13,14 +13,19 @@ from griga.graph.edge import (
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.node import Node, NodeType
 from griga.graph.relations import RelationType
-from griga.perception import PerceptionParser, apply_parse
+from griga.perception import PerceptionParser
 from griga.perception.models import Mention, Statement
 from griga.storage.memory import MemoryStorage
 from griga.speech import intents
 from griga.speech.generator import Generator
 from griga.speech.verifier import Verifier
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(perception=PerceptionConfig(udpipe_model=MODEL))
 
 
@@ -30,7 +35,7 @@ def parser():
 
 
 def make_graph() -> tuple[KnowledgeGraph, Node, Node]:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     user = graph.add_node(Node("пользователь", NodeType.USER))
     return graph, user, None
 
@@ -92,7 +97,7 @@ def active_graph_facts(graph: KnowledgeGraph) -> list[Statement]:
 @pytest.fixture()
 def dialogue():
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(perception=PerceptionConfig(udpipe_model=MODEL)),
         learning=False,
     )
@@ -283,7 +288,7 @@ def test_dialogue_name_identity_after_unrelated_work_in_fact(dialogue):
 
 
 def test_realizer_who_does_not_invent_profession_from_works_in():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         CONFIG,
@@ -306,7 +311,7 @@ def test_realizer_who_does_not_invent_profession_from_works_in():
 
 
 def test_realizer_occupation_passes_verifier_sanity():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         CONFIG,

@@ -27,7 +27,7 @@ def parser():
 
 def make_dialogue(parser):
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         learning=False,
         parser=parser,
     )
@@ -41,7 +41,7 @@ def test_phrase_marks_narrative_start(parser):
 
 def test_choose_intent_is_narrative_start(parser):
     result = parser.parse(PHRASE)
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     memory = WorkingMemory((), 0.0, 5)
 
     assert choose_intent(result, graph, memory).intent is Intent.NARRATIVE_START

@@ -13,7 +13,12 @@ from griga.graph.node import Node
 from griga.speech.intents import is_restore_request
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),
@@ -36,7 +41,7 @@ def make_dialogue(
     graph: KnowledgeGraph | None = None,
 ) -> Dialogue:
     return Dialogue(
-        graph if graph is not None else KnowledgeGraph(MemoryStorage()),
+        graph if graph is not None else KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         learning=False,
     )
@@ -151,7 +156,7 @@ def test_restore_skips_restore_snapshots():
 
 
 def test_restore_uses_snapshot_final_response_without_realize():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = make_dialogue(graph=graph)
     node = graph.add_node(Node("A"))
     dialogue.session_history.append(
@@ -181,7 +186,7 @@ def test_restore_uses_snapshot_final_response_without_realize():
 
 
 def test_restore_activation_clamps_and_falls_back_for_missing_levels():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = make_dialogue(graph=graph)
     node = graph.add_node(Node("A"))
     missing = graph.add_node(Node("B"))

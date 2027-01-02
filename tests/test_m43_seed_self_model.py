@@ -46,7 +46,7 @@ def self_edges(graph):
 
 
 def test_seed_has_eight_core_facts():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     make_dialogue(graph)
 
     edges = self_edges(graph)
@@ -56,7 +56,7 @@ def test_seed_has_eight_core_facts():
 
 
 def test_seed_is_idempotent():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     make_dialogue(graph)
     first = len(self_edges(graph))
 

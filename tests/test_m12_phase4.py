@@ -11,7 +11,7 @@ from griga.storage.memory import MemoryStorage
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def _edge(graph, subject: str, obj: str, relation=RelationType.HAS_PROPERTY):

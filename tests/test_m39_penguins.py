@@ -52,7 +52,7 @@ def add_fact(graph, subject, relation, obj, label):
 @pytest.fixture()
 def graph():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     add_fact(graph, "пингвин", RelationType.IS_A, "птица", "это")
     add_fact(
         graph, "пингвин", RelationType.RELATED_TO, "рыба", "питаться"

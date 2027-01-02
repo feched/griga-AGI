@@ -78,6 +78,9 @@ class MemoryStorage:
     def load_users(self) -> list[dict[str, Any]]:
         return list(self.users.values())
 
+    def delete_user(self, user_id: uuid.UUID | str) -> None:
+        self.users.pop(_as_uuid(user_id), None)
+
     # --- nodes ---------------------------------------------------------
 
     def save_node(self, node: Node) -> uuid.UUID:
@@ -225,9 +228,15 @@ class MemoryStorage:
         entity_ids: Iterable[uuid.UUID] | None = None,
         owner_id: uuid.UUID | str | None = None,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> int:
         """Удаляет audit-события по всем заданным фильтрам; без них — 0."""
-        if entity_ids is None and owner_id is None and source is None:
+        if (
+            entity_ids is None
+            and owner_id is None
+            and source is None
+            and session_id is None
+        ):
             return 0
         entity_set: set[str] | None = None
         if entity_ids is not None:
@@ -244,6 +253,8 @@ class MemoryStorage:
             if matches and owner_value is not None and event.get("owner_id") != owner_value:
                 matches = False
             if matches and source is not None and event.get("source") != source:
+                matches = False
+            if matches and session_id is not None and event.get("session_id") != session_id:
                 matches = False
             if matches:
                 removed += 1
@@ -304,6 +315,19 @@ class MemoryStorage:
         )
         return [_row_to_meta(row) for row in rows[:limit]]
 
+    def delete_sessions_for_user(
+        self, owner_id: uuid.UUID | str
+    ) -> int:
+        owner = _as_uuid(owner_id)
+        selected = [
+            sid
+            for sid, row in self.sessions.items()
+            if row.get("owner_id") == owner
+        ]
+        for sid in selected:
+            self.sessions.pop(sid, None)
+        return len(selected)
+
     def touch_session(
         self, session_id: str, at: datetime
     ) -> SessionMeta | None:
@@ -363,6 +387,9 @@ class MemoryStorage:
     def load_quota(self, owner_id: uuid.UUID | str) -> dict[str, Any] | None:
         row = self.user_quotas.get(_as_uuid(owner_id))
         return dict(row) if row is not None else None
+
+    def delete_quota(self, owner_id: uuid.UUID | str) -> int:
+        return 1 if self.user_quotas.pop(_as_uuid(owner_id), None) is not None else 0
 
     def reserve_quota(
         self,
@@ -497,6 +524,9 @@ class MemoryStorage:
             confirmation_count=0,
             conflict_count=0,
         )
+
+    def delete_trust_source(self, source_key: str) -> int:
+        return 1 if self.trust_sources.pop(source_key, None) is not None else 0
 
     # --- helpers -------------------------------------------------------
 

@@ -11,7 +11,7 @@ from griga.speech.verifier import Verifier
 
 @pytest.fixture()
 def dialogue():
-    return Dialogue(KnowledgeGraph(MemoryStorage()), Config(), learning=False)
+    return Dialogue(KnowledgeGraph(MemoryStorage(), system_context=True), Config(), learning=False)
 
 
 def test_short_unknown_word_sets_honest_understanding(dialogue):

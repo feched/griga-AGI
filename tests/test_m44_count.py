@@ -26,7 +26,7 @@ def test_deep_parser_keeps_approximate_hours():
 def test_count_found_from_ingested_hours():
     config = Config(memory=MemoryConfig(top_k=8))
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         parser=PerceptionParser(config),
         learning=True,
@@ -48,7 +48,7 @@ def test_count_found_from_ingested_hours():
 
 def test_count_fallback_uses_current_reply_node():
     config = Config(memory=MemoryConfig(top_k=8))
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         config,

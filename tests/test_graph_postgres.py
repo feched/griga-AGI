@@ -34,7 +34,7 @@ def storage():
 
 
 def test_roundtrip_trava_is_a_rastenie(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     grass = graph.add_node(Node(name="Трава"))
     plant = graph.add_node(Node(name="Растение"))
@@ -52,7 +52,7 @@ def test_roundtrip_trava_is_a_rastenie(storage):
     assert graph.get_out_edges(grass.id)[0].id == edge.id
 
     # Новый KnowledgeGraph читает уже сохранённое из PostgreSQL.
-    reloaded = KnowledgeGraph(storage)
+    reloaded = KnowledgeGraph(storage, system_context=True)
 
     assert reloaded.node_count == 2
     assert reloaded.edge_count == 1
@@ -70,7 +70,7 @@ def test_roundtrip_trava_is_a_rastenie(storage):
 
 
 def test_same_node_is_not_duplicated(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     first = graph.add_node(Node(name="Трава"))
     second = graph.add_node(Node(name="Трава"))
@@ -81,7 +81,7 @@ def test_same_node_is_not_duplicated(storage):
 
 
 def test_owner_isolation_on_load(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     user_id = storage.save_user("11111111-1111-1111-1111-111111111111", "Саша")
 
     global_node = graph.add_node(Node(name="Трава"))
@@ -109,7 +109,7 @@ def test_owner_isolation_on_load(storage):
 
 
 def test_audit_log_records_creates(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     grass = graph.add_node(Node(name="Трава"))
     plant = graph.add_node(Node(name="Растение"))
@@ -137,7 +137,7 @@ def test_audit_log_records_creates(storage):
 
 
 def test_audit_log_records_weight_updates(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     grass = graph.add_node(Node(name="Трава"))
     plant = graph.add_node(Node(name="Растение"))
     edge = graph.add_edge(
@@ -162,7 +162,7 @@ def test_audit_log_records_weight_updates(storage):
 def test_audit_log_keeps_source_text(storage):
     from griga.perception import PerceptionParser, apply_parse
 
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     apply_parse(PerceptionParser().parse("Трава — это растение."), graph)
 
     events = [
@@ -172,11 +172,16 @@ def test_audit_log_keeps_source_text(storage):
     edge_event = next(
         event for event in events if event["entity_type"] == "edge"
     )
-    assert edge_event["source"] == "Трава — это растение."
+    # Блок 0.9: create-аудит больше не хранит сырой текст предложения.
+    assert edge_event["source"] == "redacted"
+    serialized = str(edge_event.get("after"))
+    assert "Трава — это растение." not in serialized
+    assert "metadata_keys" in edge_event["after"]
+    assert "metadata_sha256" in edge_event["after"]
 
 
 def test_audit_log_is_cleared_with_truncate(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     graph.add_node(Node(name="Трава"))
     assert storage.load_events()
 

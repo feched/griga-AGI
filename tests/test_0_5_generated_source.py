@@ -87,7 +87,7 @@ def test_generated_keeps_property_for_verifier(parser):
 
     verifier = Verifier(
         parser=parser,
-        graph=KnowledgeGraph(MemoryStorage()),
+        graph=KnowledgeGraph(MemoryStorage(), system_context=True),
         language="ru",
     )
     verdict = verifier.verify("Трава красивая.", [])

@@ -39,7 +39,7 @@ class MemoryStorage:
 
 def _graph():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     def node(name, node_type=NodeType.CONCEPT, **metadata):
         item = Node(name=name, node_type=node_type, metadata=metadata)
@@ -117,7 +117,7 @@ def test_apply_keeps_canonical_graph_and_is_idempotent():
     graph, storage, nodes = _graph()
 
     apply_plan(graph, build_plan(graph))
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     assert nodes["typo_phobos"].id not in storage.nodes
     assert nodes["typo_deimos"].id not in storage.nodes

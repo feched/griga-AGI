@@ -44,7 +44,7 @@ def _dialogue_with_session(storage=None, session_id="s1", channel=Channel.CLI):
     meta = registry.register(
         _meta(session_id, channel=channel, idle_threshold_seconds=60.0)
     )
-    graph = KnowledgeGraph(storage, session_meta=meta)
+    graph = KnowledgeGraph(storage, session_meta=meta, system_context=True)
     dialogue = Dialogue(
         graph,
         cfg,
@@ -57,7 +57,7 @@ def _dialogue_with_session(storage=None, session_id="s1", channel=Channel.CLI):
 def test_dialogue_without_meta_works_legacl():
     storage = MemoryStorage()
     cfg = Config()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = Dialogue(graph, cfg, session_id="legacy-1")
     assert dialogue.session_meta is not None
     assert dialogue.session_meta.channel is Channel.TEST
@@ -112,7 +112,7 @@ def test_two_dialogues_do_not_overwrite_each_other():
         _meta("two", channel=Channel.AGENT, idle_threshold_seconds=60.0)
     )
     second = Dialogue(
-        KnowledgeGraph(storage, session_meta=second_meta),
+        KnowledgeGraph(storage, session_meta=second_meta, system_context=True),
         Config(sessions=SessionConfig(idle_threshold_seconds=60.0)),
         session_meta=second_meta,
         registry=registry,
@@ -131,20 +131,20 @@ def test_session_id_and_owner_id_mismatch_raise():
     meta = _meta("meta-id", user_id=uuid.uuid4())
     with pytest.raises(ValueError, match="session_id mismatch"):
         Dialogue(
-            KnowledgeGraph(storage),
+            KnowledgeGraph(storage, system_context=True),
             cfg,
             session_id="other-id",
             session_meta=meta,
         )
     with pytest.raises(ValueError, match="owner_id mismatch"):
         Dialogue(
-            KnowledgeGraph(storage),
+            KnowledgeGraph(storage, system_context=True),
             cfg,
             owner_id=uuid.uuid4(),
             session_meta=meta,
         )
     # session_meta задаёт владельца, если owner_id не передан.
-    dialogue = Dialogue(KnowledgeGraph(storage), cfg, session_meta=meta)
+    dialogue = Dialogue(KnowledgeGraph(storage, system_context=True), cfg, session_meta=meta)
     assert dialogue.owner_id == meta.user_id
     assert dialogue.session_id == "meta-id"
 
@@ -152,7 +152,7 @@ def test_session_id_and_owner_id_mismatch_raise():
 def test_graph_spreader_parser_accept_session_meta():
     storage = MemoryStorage()
     meta = _meta("s1")
-    graph = KnowledgeGraph(storage, session_meta=meta)
+    graph = KnowledgeGraph(storage, session_meta=meta, system_context=True)
     assert graph.session_meta is meta
     spreader = Spreader(graph, session_meta=meta)
     assert spreader.session_meta is meta
@@ -161,7 +161,7 @@ def test_graph_spreader_parser_accept_session_meta():
     deep = DeepParser(session_meta=meta)
     assert deep.session_meta is meta
     # Без меты конструкторы работают как раньше.
-    assert KnowledgeGraph(storage).session_meta is None
+    assert KnowledgeGraph(storage, system_context=True).session_meta is None
     assert Spreader(graph).session_meta is None
     assert PerceptionParser().session_meta is None
 

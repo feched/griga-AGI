@@ -35,7 +35,7 @@ def fact(
 def make_dialogue(graph=None, parser=None):
     config = Config(memory=MemoryConfig(top_k=8))
     return Dialogue(
-        graph or KnowledgeGraph(MemoryStorage()),
+        graph or KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         parser=parser or PerceptionParser(config),
         learning=False,
@@ -72,7 +72,7 @@ def test_self_description_passes():
 def test_self_description_with_seeded_graph_passes():
     config = Config(memory=MemoryConfig(top_k=8))
     parser = PerceptionParser(config)
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     make_dialogue(graph, parser)
     verifier = Verifier(parser=parser, graph=graph, language="ru")
 

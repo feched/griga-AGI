@@ -58,7 +58,7 @@ TEXTS = [
 def turns():
     config = Config(memory=MemoryConfig(top_k=8))
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), config, learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), config, learning=False
     )
     verifier = Verifier(
         parser=dialogue.parser, graph=dialogue.graph, language="ru"

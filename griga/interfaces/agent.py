@@ -36,6 +36,7 @@ HELP_LINES = (
     ("/export [путь]", "сохранить снимок графа в JSON"),
     ("/user <имя>", "переключиться на личный подграф пользователя"),
     ("/language [код]", "показать или сменить язык профиля (ru, en, zh)"),
+    ("/reflect [подкоманда]", "рефлексия 0.7: сводка, сон, фон, агрегат, общая"),
     ("/verbose on|off", "показывать трассировку ответа"),
     ("/clear", "очистить экран"),
     ("/quit", "выйти"),
@@ -308,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     from griga.env import load_dotenv
     from griga.environment import ManualEnvironment, NoopBackgroundLoop
     from griga.graph.graph import KnowledgeGraph
+    from griga.interfaces.reflect_cli import handle_reflect_command
     from griga.logger import SessionLogger
     from griga.memory import UserDirectory
     from griga.session import (
@@ -387,6 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         conflicts = 0
         anomalies = 0
         last_intent: str | None = None
+        reflect_state: dict = {}
 
         print(
             format_banner(
@@ -523,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                 conflicts = 0
                 anomalies = 0
                 last_intent = None
+                reflect_state = {}
                 print(
                     f"Пользователь: {user.name} · "
                     f"узлов: {graph.node_count} · рёбер: {graph.edge_count}"
@@ -564,6 +568,16 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if name == "/clear":
                 _clear_screen()
+                continue
+            if name == "/reflect":
+                print(
+                    handle_reflect_command(
+                        dialogue,
+                        cfg,
+                        command.argument,
+                        state=reflect_state,
+                    )
+                )
                 continue
 
             print(f"Неизвестная команда: {name}. /help — список.")

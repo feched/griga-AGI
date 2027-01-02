@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-import pytest
-
 from griga.config import Config, MemoryConfig, PerceptionConfig
 from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
 from griga.perception import apply_parse
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 
 
 def config() -> Config:
@@ -33,7 +36,7 @@ def seed_persistent_history(graph: KnowledgeGraph) -> None:
 
 
 def test_replay_turn_11_does_not_say_po_is_day_off():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     seed_persistent_history(graph)
     dialogue = Dialogue(graph, config(), learning=False)
     turn = dialogue.turn(
@@ -50,7 +53,7 @@ def test_replay_turn_11_does_not_say_po_is_day_off():
 
 def test_feeling_alive_question_is_not_belief_template():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config(),
         learning=False,
     )
@@ -65,7 +68,7 @@ def test_feeling_alive_question_is_not_belief_template():
 
 def test_belief_question_still_answers_as_belief():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config(),
         learning=False,
     )
@@ -79,7 +82,7 @@ def test_belief_question_still_answers_as_belief():
 
 def test_long_user_turn_keeps_facts_in_graph():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config(),
         learning=False,
     )
@@ -105,7 +108,7 @@ def test_long_user_turn_keeps_facts_in_graph():
 
 def test_user_definition_wins_over_azbuka_background():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config(),
         learning=False,
     )

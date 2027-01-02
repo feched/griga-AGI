@@ -105,7 +105,7 @@ def test_user_source_keeps_first_person(deep_parser):
 
 def test_chat_ingest_does_not_write_user_fiction():
     """Путь чата передаёт source="ingest" в DeepParser."""
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         Config(memory=MemoryConfig(top_k=8)),

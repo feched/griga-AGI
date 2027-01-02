@@ -9,7 +9,12 @@ from griga.dialogue import Dialogue
 from griga.graph.graph import KnowledgeGraph
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),
@@ -25,7 +30,7 @@ def make_dialogue(
     session_id: str | None = None,
 ) -> Dialogue:
     return Dialogue(
-        graph if graph is not None else KnowledgeGraph(MemoryStorage()),
+        graph if graph is not None else KnowledgeGraph(MemoryStorage(), system_context=True),
         CONFIG,
         owner_id=owner_id,
         session_id=session_id,
@@ -103,14 +108,14 @@ def test_kind_question_event_clarifies_after_lingering():
 def test_session_name_does_not_leak_to_another_session():
     storage = MemoryStorage()
     first = make_dialogue(
-        KnowledgeGraph(storage),
+        KnowledgeGraph(storage, system_context=True),
         session_id="s1",
     )
     first.turn("я саша")
     assert "саша" in first.turn("кто я?").response.casefold()
 
     second = make_dialogue(
-        KnowledgeGraph(storage),
+        KnowledgeGraph(storage, system_context=True),
         session_id="s2",
     )
     answer = second.turn("кто я?").response.casefold()

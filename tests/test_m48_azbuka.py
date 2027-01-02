@@ -16,7 +16,7 @@ from griga.storage.memory import MemoryStorage
 
 
 def make_graph() -> KnowledgeGraph:
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def edge_between(

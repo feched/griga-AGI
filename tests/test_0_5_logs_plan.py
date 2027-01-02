@@ -35,7 +35,7 @@ def _dialogue(tmp_path, *, include_text=False, logger_box=None):
         logging=LoggingConfig(include_text=include_text),
     )
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         cfg,
         learning=False,
         trace_logger=logger,

@@ -4,7 +4,7 @@
 кореференция), сегментацию, дедупликацию и отсутствие сетевых вызовов.
 """
 
-import requests
+import urllib.request
 
 from griga.config import Config
 from griga.graph.graph import KnowledgeGraph
@@ -120,7 +120,7 @@ def test_sentence_split_does_not_break_abbreviations():
 
 def test_reingest_does_not_duplicate_facts():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     parser = _parser()
     text = (
         "Солнце — это звезда. "
@@ -142,8 +142,7 @@ def test_deep_parse_makes_no_network_calls(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Deep Parser не должен делать сетевых запросов")
 
-    monkeypatch.setattr(requests, "post", forbidden)
-    monkeypatch.setattr(requests, "get", forbidden)
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
 
     result = _parser().parse_deep(
         "Солнце — это звезда. Солнце является центром Солнечной системы."

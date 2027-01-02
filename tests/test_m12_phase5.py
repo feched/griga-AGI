@@ -34,7 +34,7 @@ def parser():
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 # --- 1. опечатки и начало рассказа ------------------------------------
@@ -193,7 +193,7 @@ def test_named_user_node_keeps_prefix():
 
 
 def test_snapshot_payload_has_label_and_group():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     graph.add_node(Node("пользователь", NodeType.USER))
     graph.add_node(Node("трава", NodeType.CONCEPT))
 

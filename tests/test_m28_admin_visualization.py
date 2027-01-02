@@ -61,7 +61,7 @@ def make_world():
     storage.users[sasha] = {"id": sasha, "name": "Саша"}
     storage.users[stepa] = {"id": stepa, "name": "Степа"}
 
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     grass = graph.add_node(Node("трава"))
     plant = graph.add_node(Node("растение"))
@@ -240,7 +240,7 @@ def test_admin_flag_is_checked_in_js(world):
 
 def test_server_admin_url_keeps_panel_query():
     storage = AdminStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     server = VisualizerServer(graph, Config(), host="127.0.0.1", port=8765)
 
     assert server.url() == "http://127.0.0.1:8765/"

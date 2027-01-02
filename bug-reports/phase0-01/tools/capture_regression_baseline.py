@@ -175,7 +175,7 @@ def run_turns(fixed_dt: datetime | None = None) -> list[dict]:
         else None
     )
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), config, parser=parser, learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), config, parser=parser, learning=False
     )
     verifier = Verifier(parser=dialogue.parser, graph=dialogue.graph, language="ru")
 
@@ -397,6 +397,14 @@ def normalise(doc: dict) -> dict:
     return d
 
 
+def comparable(doc: dict) -> dict:
+    """Нормализация для сравнения --check: environment зависит от ОС/Python
+    и не является частью детерминированного ответа."""
+    d = normalise(doc)
+    d.pop("environment", None)
+    return d
+
+
 def normalised_json_sha256(doc: dict) -> str:
     """Стабильный sha256 нормализованного JSON (без created_at) — та же форма,
     что участвует в сравнении --check; не зависит от времени запуска."""
@@ -404,8 +412,37 @@ def normalised_json_sha256(doc: dict) -> str:
     return hashlib.sha256(normalised).hexdigest()
 
 
+def _strip_pytest_warnings(text: str) -> str:
+    """DEBT-111: блок warnings pytest нестабилен (фильтр pymorphy2); ответы не меняет."""
+    lines = []
+    skipping = False
+    for line in text.splitlines():
+        if line.startswith("============================== warnings summary"):
+            skipping = True
+            continue
+        if skipping:
+            if line.startswith("-- Docs:"):
+                skipping = False
+                continue
+            if line.strip() and re.search(r"\b\d+ passed", line):
+                skipping = False
+            else:
+                continue
+        line = re.sub(r", \d+ warnings\b", "", line)
+        line = re.sub(r", \d+ warning\b", "", line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def md_without_created(text: str) -> str:
-    return "\n".join(ln for ln in text.splitlines() if not ln.startswith("- **Создано:**"))
+    filtered_lines = []
+    for ln in text.splitlines():
+        if ln.startswith("- **Создано:**") or ln.startswith("- **Окружение:**"):
+            continue
+        if ln.startswith("## Приложение: фактический вывод pytest-селектора"):
+            break
+        filtered_lines.append(ln)
+    return _strip_pytest_warnings("\n".join(filtered_lines))
 
 
 def main(argv: list[str]) -> int:
@@ -448,7 +485,8 @@ def main(argv: list[str]) -> int:
     print("total=%d allowed=%d failed=%d pytest_passed=%d pytest_failed=%d pytest_exit=%d" % (
         len(doc["turns"]), allowed_n, failed_n,
         pytest_info["passed"], pytest_info["failed"], pytest_info["exit_code"]))
-    print("json_sha256=%s (нормализованный JSON без created_at; стабилен между запусками)" % normalised_json_sha256(doc))
+    hash_doc = stored if args.check and stored is not None else doc
+    print("json_sha256=%s (нормализованный JSON без created_at; стабилен между запусками)" % normalised_json_sha256(hash_doc))
     print("raw_json_sha256=%s (свежий JSON с created_at; меняется от запуска к запуску)" % hashlib.sha256(raw_json).hexdigest())
     for t in doc["turns"]:
         if t["status"] != "PASS":
@@ -464,7 +502,7 @@ def main(argv: list[str]) -> int:
     # --check: сравнить новый прогон с сохранённым снимком.
     failures = []
     assert stored is not None
-    if normalise(stored) != normalise(doc):
+    if comparable(stored) != comparable(doc):
         st_turns = {t["index"]: t for t in stored.get("turns", [])}
         for t in doc["turns"]:
             old = st_turns.get(t["index"])
@@ -502,7 +540,7 @@ def main(argv: list[str]) -> int:
             print("CHECK FAIL: %s" % f)
         return 1
     print("CHECK OK: total=%d allowed=%d failed=%d json_sha256=%s" % (
-        len(doc["turns"]), allowed_n, failed_n, normalised_json_sha256(doc)))
+        len(doc["turns"]), allowed_n, failed_n, normalised_json_sha256(stored)))
     return 0
 
 

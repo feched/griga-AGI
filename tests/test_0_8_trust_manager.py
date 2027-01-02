@@ -382,7 +382,7 @@ def test_trust_is_not_weight_even_when_update_weight_is_forbidden(
 
 def test_legacy_no_owner_report_conflict_is_noop():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     source = graph.add_node(
         Node("с", scope=SCOPE_GLOBAL, origin=ORIGIN_SYSTEM)
     )

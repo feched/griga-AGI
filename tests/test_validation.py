@@ -3,7 +3,7 @@ import pytest
 from griga.graph.graph import KnowledgeGraph
 from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser, apply_parse
-from griga.perception.models import Mention, ParseResult, Polarity, Statement
+from griga.perception.models import Mention, ParseResult, Statement
 from griga.validation import GraphValidator
 
 
@@ -34,7 +34,7 @@ def parser():
 
 @pytest.fixture()
 def graph():
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def mention(lemma):

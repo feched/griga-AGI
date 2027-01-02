@@ -70,7 +70,6 @@ class StorageConfig:
 @dataclass(frozen=True)
 class MemoryConfig:
     top_k: int = 5
-    working_ttl_turns: int = 20
 
 
 @dataclass(frozen=True)
@@ -360,7 +359,6 @@ def load_config(path: str | Path | None = None) -> Config:
         ),
         memory=MemoryConfig(
             top_k=_integer(memory, "top_k", 5),
-            working_ttl_turns=_integer(memory, "working_ttl_turns", 20),
         ),
         perception=PerceptionConfig(
             use_syntax=bool(perception.get("use_syntax", True)),

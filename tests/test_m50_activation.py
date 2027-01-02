@@ -21,7 +21,10 @@ from griga.graph.relations import RelationType
 from griga.storage.memory import MemoryStorage
 from griga.thinking.spreader import Spreader
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),
@@ -29,7 +32,7 @@ CONFIG = Config(
 
 
 def make_graph() -> KnowledgeGraph:
-    return KnowledgeGraph(MemoryStorage())
+    return KnowledgeGraph(MemoryStorage(), system_context=True)
 
 
 def add_node(graph: KnowledgeGraph, name: str) -> Node:
@@ -254,8 +257,8 @@ def test_dialogue_old_nodes_leave_memory_after_natural_window():
 
 def test_dialogue_sessions_keep_independent_activation_state():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
-    graph2 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     first = Dialogue(
         graph1,
         CONFIG,

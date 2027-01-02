@@ -285,7 +285,7 @@ def test_epistemic_labels_verdicts_and_hidden_claims(tmp_path):
 
 def test_no_trace_and_negative_phrases_do_not_intercept():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), _config(), learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), _config(), learning=False
     )
     expected = format_no_trace()
     assert dialogue.explain_last_answer() == expected

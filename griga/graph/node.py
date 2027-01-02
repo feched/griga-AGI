@@ -20,6 +20,8 @@ class NodeType(str, Enum):
     SELF = "self"
     # Событие: «проснулся», «устроил уборку» (M13).
     EVENT = "event"
+    # Блок 0.9: декларативный паттерн парсера (только системный in-memory граф).
+    PATTERN = "pattern"
 
 
 @dataclass

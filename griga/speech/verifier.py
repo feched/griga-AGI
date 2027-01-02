@@ -803,13 +803,6 @@ class Verifier:
                 claims.append((lemma, count, match.start()))
         return claims
 
-    def _numeric_claims(self, text: str) -> list[tuple[str, str]]:
-        """Пары «деталь — количество» из фраз вроде «у осьминога 4 сердца»."""
-        return [
-            (lemma, count)
-            for lemma, count, _start in self._numeric_claims_with_spans(text)
-        ]
-
     @staticmethod
     def _snippet_at_offset(text: str, offset: int) -> str:
         """Предложение преобразованного текста, содержащее позицию."""

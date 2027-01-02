@@ -163,13 +163,6 @@ class SyntaxTree:
                 result.append(child)
         return result
 
-    def adjectives_of(self, noun: SyntaxToken) -> list[SyntaxToken]:
-        return [
-            child
-            for child in noun.children
-            if child.is_adjective or child.deprel == "amod"
-        ]
-
 
 def parse_conllu(conllu: str) -> SyntaxTree | None:
     tokens: list[SyntaxToken] = []

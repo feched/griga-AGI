@@ -3,9 +3,76 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии — [SemVer](https://semver.org/lang/ru/).
 
+> **Историческая пометка (02.01.2027):** записи версий **≤ 0.10.1** относятся
+> к историческому этапу, когда в проекте использовалась локальная LLM как
+> стилист (Ollama, Saiga, Qwen, `[llm]`, `--llm-stylist`, арбитр
+> symbolic vs LLM). В блоке 0.5 Phase 0 LLM полностью удалена; актуальный
+> режим — символический realizer без LLM (`[generator] backend = "realizer"`),
+> только русский MVP. Старые записи сохранены как история и не описывают
+> текущий код.
+
 ## [Unreleased]
 
-### Блок 0.5 — realizer v0 без LLM
+Версия пакета остаётся `0.10.1`; новый релиз не присвоен. Ниже — фактические
+итоги Phase 0 (блоки 0.1–0.9) и pre-Phase 1 (пункты 2/4/5). Ветка
+`foundation`: HEAD `6a25a01` = `origin/foundation`; `main`/`origin/main` =
+`985463a`; тег `v0.10.1` → `518569c` (не тронуты).
+
+### Phase 0, блок 0.1 — инвентаризация и заморозка (29.12.2026)
+
+- **Добавлено/зафиксировано:** заморозка на теге `v0.10.1` (`518569c`);
+  карта LLM-следов `bug-reports/phase0-01/12-llm-traces.*` (1661 совпадение
+  в 271 файле); триаж DEBT `13-debt-triage.*` (130 уникальных ID, решение
+  `93/11/7/6/5/3/3/2`); baseline регрессии 25 реплик
+  `14-regression-baseline.*` (`json_sha256=09b0c2a9…`); инвентаризация
+  мёртвого кода `15-dead-code.*` (90 записей: 27 candidate /
+  61 excluded_dynamic / 2 needs_manual); `16-self-model-note.md`.
+- **Итог:** блок принят (ТС-01…ТС-07 PASS); на этапе 1171 passed / 6 skipped;
+  baseline `--check` OK; ничего не удалялось.
+
+### Phase 0, блок 0.2 — разграничение и достройка (29.12.2026)
+
+- **Добавлено:** колонки `scope`/`origin` (CHECK) на `nodes`/`edges`;
+  ACL-01…ACL-12, `ScopeViolationError`, карантин, слои
+  `global/user/session/self/quarantine`, `EdgeService` (канон+зеркало,
+  `promote`/`unpromote`, анонимизация, аудит); self-путь
+  (`SelfFactsProvider`, `include_self`); `[trust]`/`[promotion]`;
+  `scripts/migrate_0_2.py` (`--backup/--dry-run/--apply/--check`);
+  CLI `promote`/`unpromote`.
+- **Итог:** 51 новый тест; блок принят (ТС-01…ТС-10 PASS); D-01…D-03
+  закрыты, D-04/D-05 зафиксированы (D-05 закрыт в 0.9); ADR-052 —
+  `docs/adr/0052-scope-origin-acl.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.3 — контракт метаданных сессии (30.12.2026)
+
+- **Добавлено:** пакет `griga/session/`: `Channel`, `SessionBudget`,
+  `SessionMeta` (`is_idle`), `TimeProvider`/`SystemTimeProvider`/
+  `FakeTimeProvider`, `SessionRegistry`, `ResourceManager`
+  (`acquire/release`, `QuotaExceededError`); таблицы `sessions`,
+  `user_quotas`, `resource_pool`; `SessionConfig`/`[sessions]`; запрет
+  прямых часов в `parser.py`/`timeutil.py`/`episode.py`
+  (`tests/test_0_3_no_direct.py`).
+- **Итог:** 58 новых тестов; на этапе 1281 passed / 6 skipped; блок принят
+  (ТС-01…ТС-10 PASS после фиксов Д-1/Д-2); Даша 18/6; ADR-053 —
+  `docs/adr/0053-session-metadata.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.4 — тело v0: CLI, время, логи, среда (30.12.2026)
+
+- **Добавлено:** `griga/session/relative_time.py` (`resolve_relative`,
+  `describe_relative`, `format_moment`, `RelativeTimeResolver`);
+  `StructuredLogger`/`SessionLogger` (JSONL schema `griga.trace.v1`,
+  `dt_ms`, приватность `include_text=false`); `griga/environment/`
+  (`Environment`, `BackgroundLoop`, `ManualEnvironment`,
+  `NoopBackgroundLoop` — заглушки без потоков/таймеров); `griga/body/`
+  (`Body`, `BodyStub` — фасад над `ResourceManager`); `chat
+  --resume/--session`, команды `/status`, `/history`, `/sessions`,
+  `/graph`, `/help`, `/exit`; live-визуализация D3 (`owner_id=live`,
+  подсветка рабочей памяти); заполнение `scope`/`origin` на всех путях
+  создания; `[visualization] max_nodes=500`, `[logging]`.
+- **Итог:** 65 новых тестов; блок принят (ТС-01…ТС-11 PASS); ADR-054 —
+  `docs/adr/0054-body-v0.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.5 — realizer v0 без LLM (31.12.2026)
 
 - **Добавлено:** `ResponsePlan`/`PlanClaim`/`EpistemicStatus` (`griga/speech/plan.py`),
   `Realizer` (`griga/speech/realizer.py`), системный in-memory граф `construction`-узлов
@@ -15,6 +82,123 @@
 - **Удалено:** `griga/speech/stylist.py`, `LLMConfig`/`[llm]`, `--llm-stylist`, переходный
   `--generator`, LLM-ветки `Dialogue`/`logger`/`cli`/`agent`, `requests` из `requirements.txt`,
   `en`-ветки `relative_time.py`, LLM-специализированные тесты; закрыты `DEBT-326/327/329`.
+- **Итог:** блок принят (ТС-01…ТС-12 PASS, ТС-10 после DEF-05-01);
+  `test_0_5_no_llm/russian_only/construction_nodes` — 6/5/7 = 18 passed;
+  на этапе 1285 passed / 0 failed / 0 skipped; 175 конструкций / 36 интентов;
+  ADR-055 — `docs/adr/0055-realizer-no-llm.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.6 — трассировка ответа и объяснение (31.12.2026)
+
+- **Добавлено:** `griga/tracing/` (`builder.py`, `marks.py`, `service.py`,
+  `explain.py`, `explain_templates.json`); `AnswerTrace`/`TraceClaim`
+  (`griga.answer_trace.v1`); узел `answer_trace` (`NodeType.EVENT`,
+  `kind="answer_trace"`, `service=True`, `scope="user"`,
+  `origin="inferred"`); `service`-фильтр в `Spreader`/`find_visible_node`/
+  интентах; критерий значимого ответа и лимит `[tracing]
+  max_trace_claims=8`; объяснение без LLM: `Dialogue.explain_last_answer()`,
+  фраза «объясни, почему ты сказал…», `/why` в `chat`; `[tracing]
+  enabled/retention_days=7`; `purge_answer_traces` в `close_session` после
+  рефлексии; `purge_expired_answer_traces`.
+- **Итог:** 48 новых тестов; на этапе 1333 passed / 0 failed / 0 skipped;
+  блок принят (12/12 PASS); ADR-056 — `docs/adr/0056-answer-trace.md`
+  (создан 02.01.2027).
+
+### Phase 0, блок 0.7 — рефлексия v1 (01.01.2027)
+
+- **Добавлено:** `griga/reflection/` (`models.py`, `gestalt.py`,
+  `moment.py`, `dream.py`, `background.py`, `aggregates.py`);
+  гештальты (`kind="gestalt"`, `scope="user"`, `origin="inferred"`),
+  `itch_score` и приоритет; `MomentReflection.observe` в ходе;
+  `BackgroundTrigger.check`/`Dialogue.maybe_background_reflection` по
+  `is_idle` только явным вызовом (без потоков/таймеров); сон-реплей
+  `DreamReplay` по `answer_trace` до purge (`kind="dream_replay"`,
+  `service=True`, идемпотентно по `owner_id`/`session_id`); частная и общая
+  рефлексия (`AggregateStore`, `GeneralReflection`, глобальные
+  `kind="reflection_aggregate"`/`general_reflection`, `service=True`);
+  двухфазность; `[reflection]`; purge 0.6 и retention не менялись.
+- **Итог:** 74 новых теста; на этапе 1407 passed / 0 failed / 0 skipped;
+  блок принят (15/15 PASS после фикса ТС-02 п.5); ADR-057 —
+  `docs/adr/0057-reflection-v1.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.8 — доверие-минимум (01.01.2027)
+
+- **Добавлено:** `griga/graph/trust.py` (`TrustManager`, `TrustChange`,
+  `PromotionDecision`), `edges.metadata["trust"]` (число 0…1), таблица
+  `trust_sources` (`source_key`, `trust`, `confirmation_count`,
+  `conflict_count`, `updated_at`) — 8-я таблица; начальные значения
+  `[trust]`: `system=1.0`, `user=0.5`, `legacy=0.5`, `promoted=0.8`,
+  `inferred=0.5`; формулы `base=min(1, distinct_owner_weight*distinct_owners)`,
+  конфликт — умножение `*conflict_penalty` идемпотентно, подтверждение —
+  только новый валидный `owner_id`; согласие tri-state (`consent`) и
+  промоушен (`trust>=0.7`, `min_distinct_owners>=2`, без конфликта/
+  ретракции); `promote` → trust 0.8, `unpromote` → 0.5; аудит
+  `trust_change`; `scripts/migrate_0_8.py` (`--backup/--dry-run/--apply/
+  --check`); `trust ≠ weight`.
+- **Итог:** 59 новых тестов; блок принят (14/14 PASS); baseline
+  `09b0c2a9…` не перезаписан; ADR-058 —
+  `docs/adr/0058-trust-minimum.md` (создан 02.01.2027).
+
+### Phase 0, блок 0.9 — хвосты и закрытие Phase 0 (01.01.2027)
+
+- **Добавлено/исправлено:** мёртвый код (27 candidate разобраны: 25
+  удалено + 2 устарели; `working_ttl_turns` удалён, `xpos` оставлен;
+  `pyflakes griga scripts = 0`); `griga/memory/retention.py` +
+  `scripts/delete_user.py` (DEBT-015, полный каскад, dry-run по
+  умолчанию, идемпотентно, Postgres в одной транзакции); ACL по умолчанию
+  (D-05: `enforce_acl=True`, `system_context`; 276 вызовов в `tests/`);
+  `scripts/sweep_retention.py` (явный свип, автосвипа нет);
+  приватность create-аудита (whitelist/`metadata_sha256`/`redacted`);
+  `ResourceManager.reconcile` + `scripts/reconcile_slots.py` (DEBT-101);
+  `DEBT-014/107/110/111`; декларативный парсер: `NodeType.PATTERN`,
+  `griga/perception/parser_patterns.json` (202 паттерна: lexicon 139,
+  regex 43, ontology 15, frame 5; 76 `lexicon.runtime_*`; все `ru`),
+  `pattern_nodes.py`/`pattern_bank.py`/`pattern_engine.py`, pattern-узлы
+  только в системном in-memory графе, `parser.py`/`deep_parser.py` без
+  кириллических литералов и `re.compile` (строгий AST-тест, DEBT-328);
+  `scripts/check_all.py`, `.github/workflows/ci.yml`,
+  `requirements-dev.txt` (`pyflakes==4.0.3`); `docs/DEBT.md` по триажу
+  0.1 (130 ID, 83 closed), точечная синхронизация `docs/ARCHITECTURE.md`
+  §2.4/§10/§11, `docs/README.md`, `docs/adr/README.md`.
+- **Итог:** 52 новых теста (9 файлов `tests/test_0_9_*.py`);
+  **1518 passed / 0 failed / 0 skipped**; `-m pg` — 7 passed / 0 skipped
+  на тестовой БД; регрессия 25 — 12 passed, `allowed=25`, `failed=0`,
+  baseline `09b0c2a9…` не перезаписан; блок принят (18/18 PASS, FAIL 0);
+  **Phase 0 (0.1–0.9) закрыта**; коммит `a9ff409`; ADR-059 —
+  `docs/adr/0059-phase0-tail-cleanup.md` (создан 02.01.2027).
+  Тексты ADR 0.2–0.8 и живые доки на момент коммита 0.9 ещё не были
+  созданы/обновлены (зона пользователя).
+
+### Pre-Phase 1 — чистки 2/4/5 (02.01.2027)
+
+- **П. 2 — CLI `/reflect`:** `griga/interfaces/reflect_cli.py`
+  (`handle_reflect_command`, `REFLECT_SUBCOMMANDS`), `/reflect` и строка
+  `/help` в `griga/interfaces/cli.py` и `griga/interfaces/agent.py`,
+  подкоманды `sleep|background|aggregate|general`; `sleep` и `aggregate`
+  защищены от повтора в сессии, легаси/`enabled=false` — no-op; вывод
+  только счётчики/коды/короткие id; 11 тестов
+  (`tests/test_pre1_reflect_cli.py`); top-level
+  `python -m griga reflect --session` (M51) не изменён.
+- **П. 4 — TZ-фикс:** только `tests/test_m13_events.py` и
+  `tests/test_m16_context.py` переведены на фиксированные aware-UTC часы
+  (`FIXED_NOW`); продакшн и `scripts/check_all.py` не менялись; 3 теста
+  зелёные при UTC, Europe/Moscow, Pacific/Kiritimati, America/Adak.
+- **П. 5 — `[pg]`-тест `delete_graph_events`:** новый
+  `tests/test_pre1_pg_delete_events.py`; только
+  `GRIGA_TEST_DATABASE_URL`, без fallback на рабочую БД и без
+  `truncate_all`; уборка своих строк по `source`/временным пользователям.
+- **Итог:** **1530 passed / 0 failed / 0 skipped** (база 1518 + 12 новых:
+  11 + 1); `pytest -m pg` — **8 passed, 1522 deselected, 0 skipped**;
+  регрессия 25 — 12 passed; `capture_regression_baseline.py --check` →
+  `CHECK OK`, `total=25 allowed=25 failed=0`,
+  `json_sha256=09b0c2a94b2d6199623d08ffc21e1104b88fc53ceb98a5f8ac0e6f3c56e5d64f`;
+  три baseline-файла SHA совпали и не перезаписаны; `scripts/check_all.py`
+  — `ИТОГ: OK` (в т.ч. `TZ=Europe/Moscow`); `pyflakes griga scripts = 0`;
+  `migrate_0_2/0_8 --check` — `CHECK OK`; рабочая БД не менялась
+  (`core_sha256=f4c2e980…`; 8 таблиц; Даша 18/6; «пользователь» 203/258 с
+  оговоркой о pre-existing сессии `d9bc30c6…`; `trust_sources=8`); коммит
+  `6a25a01` = `origin/foundation`; `main`/`origin/main` = `985463a`, тег
+  `v0.10.1` → `518569c` не тронуты. Живые доки обновлены 02.01.2027;
+  ADR-052…059 созданы 02.01.2027.
 
 ## [0.10.1] — 2026-12-27
 

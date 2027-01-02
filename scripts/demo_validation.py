@@ -11,7 +11,6 @@ import sys
 import uuid
 
 from griga.graph.graph import KnowledgeGraph
-from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser, apply_parse
 
 

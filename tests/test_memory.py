@@ -119,7 +119,7 @@ def test_graph_for_includes_global_and_own_nodes(storage, directory):
     alice = directory.ensure("Алиса")
     bob = directory.ensure("Боб")
 
-    add_fact(KnowledgeGraph(storage), "трава", RelationType.IS_A, "растение")
+    add_fact(KnowledgeGraph(storage, system_context=True), "трава", RelationType.IS_A, "растение")
     alice_graph = directory.graph_for(alice)
     add_fact(alice_graph, "алиса", RelationType.RELATED_TO, "кофе", alice.id)
     add_fact(
@@ -150,7 +150,7 @@ def test_graph_for_hides_other_users_edges(storage, directory):
 
 def test_include_global_false_returns_only_personal(storage, directory):
     alice = directory.ensure("Алиса")
-    add_fact(KnowledgeGraph(storage), "трава", RelationType.IS_A, "растение")
+    add_fact(KnowledgeGraph(storage, system_context=True), "трава", RelationType.IS_A, "растение")
 
     personal_only = KnowledgeGraph(
         storage, owner_id=alice.id, include_global=False
@@ -202,7 +202,7 @@ def test_global_fact_visible_to_every_user(storage, directory):
     alice = directory.ensure("Алиса")
     bob = directory.ensure("Боб")
     parser = PerceptionParser()
-    apply_parse(parser.parse("Трава — это растение."), KnowledgeGraph(storage))
+    apply_parse(parser.parse("Трава — это растение."), KnowledgeGraph(storage, system_context=True))
 
     for user in (alice, bob):
         graph = directory.graph_for(user)
@@ -212,7 +212,7 @@ def test_global_fact_visible_to_every_user(storage, directory):
 
 def test_scoped_find_node_prefers_personal_then_global(storage, directory):
     alice = directory.ensure("Алиса")
-    add_fact(KnowledgeGraph(storage), "трава", RelationType.IS_A, "растение")
+    add_fact(KnowledgeGraph(storage, system_context=True), "трава", RelationType.IS_A, "растение")
     alice_graph = directory.graph_for(alice)
     add_fact(
         alice_graph, "трава", RelationType.HAS_PROPERTY, "зелёная", alice.id

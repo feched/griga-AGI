@@ -150,7 +150,7 @@ def test_possessivnoe_mestoimenie_beret_temu_predydushchego(parser):
 
 def test_vladenie_popadaet_v_obshchiy_graf(parser):
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
 
     apply_parse(
         parser.parse_deep(
@@ -176,7 +176,7 @@ def test_vladenie_popadaet_v_obshchiy_graf(parser):
 
 def test_kakie_sputniki_otvechaet_imenami(parser):
     """Символьный ответ перечисляет имена, а не свойство «маленькие» (M33)."""
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         Config(),
@@ -201,7 +201,7 @@ def test_live_text_iz_chata_uhodit_v_ingest(parser):
         "Марс имеет два маленьких спутника, которые называются "
         "Фобос и Деймос. У Марса есть атмосфера, но она очень разрежена."
     )
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(
         graph,
         Config(),

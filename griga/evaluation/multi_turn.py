@@ -385,7 +385,7 @@ def run_scenario(
     morph: Morphology | None = None,
 ) -> ScenarioOutcome:
     """Прогоняет один сценарий на чистом графе."""
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(graph, config, learning=learning)
     morph = morph or Morphology()
 

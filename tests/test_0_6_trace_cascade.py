@@ -65,7 +65,7 @@ def _trace_nodes(graph):
 
 def test_purge_by_owner_deletes_only_owner_traces_and_events():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     owner_a = uuid.uuid4()
     owner_b = uuid.uuid4()
     trace_a1 = _write_trace(graph, owner_a, "s-a1", 0)
@@ -105,7 +105,7 @@ def test_purge_by_owner_deletes_only_owner_traces_and_events():
 
 def test_purge_for_user_hook_and_by_session():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     owner_a = uuid.uuid4()
     owner_b = uuid.uuid4()
     s1 = _write_trace(graph, owner_a, "s-1", 0)
@@ -134,7 +134,7 @@ def test_purge_for_user_hook_and_by_session():
 
 def test_list_latest_load_answer_trace():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     owner = uuid.uuid4()
     other = uuid.uuid4()
     clock = FakeTimeProvider(START)
@@ -160,7 +160,7 @@ def test_list_latest_load_answer_trace():
 
 def test_node_without_created_at_is_removed_by_retention():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     owner = uuid.uuid4()
     now = datetime(2026, 1, 20, 12, 0, tzinfo=UTC)
     old = _write_trace(
@@ -276,7 +276,7 @@ def test_close_session_purges_session_traces_after_reflection():
 
 def test_graph_delete_node_and_storage_delete_graph_events():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     owner = uuid.uuid4()
     first = graph.add_node(
         Node("узел1", NodeType.CONCEPT, scope="user", origin="user", owner_id=owner)

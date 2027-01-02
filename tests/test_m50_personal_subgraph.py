@@ -28,7 +28,12 @@ from griga.speech.intents import (
 from griga.storage.memory import MemoryStorage
 from griga.thinking.spreader import ActivatedNode, WorkingMemory
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),
@@ -47,7 +52,7 @@ def make_dialogue(
     session_id: str | None = None,
 ) -> Dialogue:
     return Dialogue(
-        graph if graph is not None else KnowledgeGraph(MemoryStorage()),
+        graph if graph is not None else KnowledgeGraph(MemoryStorage(), system_context=True),
         CONFIG,
         owner_id=owner_id,
         session_id=session_id,
@@ -150,7 +155,7 @@ def test_no_human_in_active_memory_no_subgraph():
 
 
 def test_is_human_node_uses_azbuka_and_user_defined_is_a():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     alice = add_human(graph, "Алиса")
     object_node = graph.add_node(Node("камень", NodeType.CONCEPT))
@@ -165,7 +170,7 @@ def test_is_human_node_uses_azbuka_and_user_defined_is_a():
 
 
 def test_personal_subgraph_targets_excludes_generic_humans():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     human = node_named(graph, "человек")
     generic_nodes = [
@@ -183,7 +188,7 @@ def test_personal_subgraph_targets_excludes_generic_humans():
 
 
 def test_personal_subgraph_targets_filters_user_scope():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     event = graph.add_node(Node("экзамен", NodeType.EVENT))
     alice = add_human(graph, "Алиса")
@@ -237,7 +242,7 @@ def test_personal_subgraph_targets_filters_user_scope():
 
 def test_personal_subgraph_targets_filters_session_scope():
     storage = MemoryStorage()
-    graph_s1 = KnowledgeGraph(storage, session_id="s1")
+    graph_s1 = KnowledgeGraph(storage, session_id="s1", system_context=True)
     load_azbuka(graph_s1)
     event = graph_s1.add_node(Node("экзамен", NodeType.EVENT))
     first = add_human(graph_s1, "Первый")
@@ -277,7 +282,7 @@ def test_personal_subgraph_targets_filters_session_scope():
 
 
 def test_personal_subgraph_ignores_inactive_and_azbuka_anchor_edges():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     event = graph.add_node(Node("экзамен", NodeType.EVENT))
     negated = add_human(graph, "Отрицаемый")
@@ -317,7 +322,7 @@ def test_personal_subgraph_ignores_inactive_and_azbuka_anchor_edges():
 
 
 def test_personal_subgraph_targets_sorted_and_capped():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     event = graph.add_node(Node("экзамен", NodeType.EVENT))
     weights = [0.4, 1.0, 0.7, 0.6, 0.9, 0.5, 0.8]
@@ -340,7 +345,7 @@ def test_personal_subgraph_targets_sorted_and_capped():
 
 
 def test_generator_lists_multiple_personal_subgraph_targets(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     alice = add_human(graph, "Алиса")
     boris = add_human(graph, "Борис")

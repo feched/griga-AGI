@@ -23,8 +23,6 @@
 
 from __future__ import annotations
 
-import re
-
 from griga.config import Config
 from griga.graph.node import NodeType
 from griga.graph.relations import RelationType
@@ -40,6 +38,11 @@ from griga.perception.models import (
 )
 from griga.perception.morphology import Morphology, normalize_word
 from griga.perception.parser import PerceptionParser
+from griga.perception.pattern_bank import (
+    PatternBank,
+    constant as _C,
+    with_parser_patterns,
+)
 from griga.perception.syntax import (
     DependencyParser,
     SyntaxToken,
@@ -48,111 +51,17 @@ from griga.perception.syntax import (
 
 # Точка/вопрос/восклицание + пробел + заглавная буква. Сокращения
 # («т.е.», «г.», «ул.») склеиваются обратно в _split_sentences.
-_SENTENCE_BOUNDARY_RE = re.compile(
-    r"(?<=[.!?…])\s+(?=[A-ZА-ЯЁ«\"„(])"
-)
-_ABBREVIATIONS = frozenset(
-    {
-        "т.е.",
-        "т.д.",
-        "т.п.",
-        "т.к.",
-        "др.",
-        "напр.",
-        "рис.",
-        "см.",
-        "г.",
-        "ул.",
-        "д.",
-        "стр.",
-        "им.",
-        "проф.",
-        "акад.",
-        "доц.",
-    }
-)
-_THIRD_PERSON_PRONOUNS = frozenset({"он", "она", "оно", "они"})
-_CAUSE_MARKERS = frozenset({"потому", "поскольку", "так"})
-_VERB_POS = frozenset({"VERB", "INFN", "PRTF", "PRTS", "GRND"})
 # M33: глаголы владения. «Есть» в значении «имеется» UDPipe лемматизирует
 # как «быть», поэтому проверяем поверхностную форму отдельно.
-_POSSESSION_VERB_LEMMAS = frozenset(
-    {"иметь", "обладать", "включать", "содержать", "насчитывать"}
-)
-_POSSESSION_EST_FORMS = frozenset({"есть", "имеется", "имеются"})
-_POSSESSIVE_PRONOUN_RE = re.compile(
-    r"(?<![А-Яа-яЁё])(у)\s+(него|неё|нее|них)(?![А-Яа-яЁё])",
-    re.IGNORECASE,
-)
 # Дата в имени события: «поел_2026-12-07». В документе дата разбора не
 # имеет смысла, поэтому такие узлы не попадают в граф (M31).
-_DATE_STAMPED_EVENT_RE = re.compile(r"_\d{4}-\d{2}-\d{2}(?:_\d{2}:\d{2})?$")
 # Служебные части речи, которые не должны становиться узлами графа.
-_FUNCTION_POS = frozenset({"ADP", "CCONJ", "SCONJ", "PART", "INTJ"})
 # M36: предлоги, которые делят факт на два ребра, а не склеивают его в
 # «планета солнце»: «планета от Солнца» → is_a планета + related_to Солнце.
-_PREPOSITIONAL_LABELS = frozenset(
-    {
-        "от",
-        "из",
-        "с",
-        "на",
-        "в",
-        "во",
-        "из-за",
-        "около",
-        "для",
-        "под",
-        "над",
-        "между",
-        "при",
-        "после",
-        "до",
-    }
-)
 # M36: «поэтому» связывает две части сложного предложения как CAUSES.
-_EFFECT_MARKERS = frozenset({"поэтому"})
 # Служебные глаголы следствия: «происходит извержение» — следствие
 # «извержение», а не событие «происходить» (M41).
-_LIGHT_EFFECT_VERBS = frozenset(
-    {"происходить", "произойти", "случаться", "случиться", "быть", "стать"}
-)
 # M40: числительные словами для количества в фактах владения.
-_NUMBER_WORDS = {
-    "ноль": 0,
-    "один": 1,
-    "одна": 1,
-    "одно": 1,
-    "два": 2,
-    "две": 2,
-    "три": 3,
-    "четыре": 4,
-    "пять": 5,
-    "шесть": 6,
-    "семь": 7,
-    "восемь": 8,
-    "девять": 9,
-    "десять": 10,
-    "одиннадцать": 11,
-    "двенадцать": 12,
-    "тринадцать": 13,
-    "четырнадцать": 14,
-    "пятнадцать": 15,
-    "шестнадцать": 16,
-    "семнадцать": 17,
-    "восемнадцать": 18,
-    "девятнадцать": 19,
-    "двадцать": 20,
-    "тридцать": 30,
-    "сорок": 40,
-    "пятьдесят": 50,
-    "шестьдесят": 60,
-    "семьдесят": 70,
-    "восемьдесят": 80,
-    "девяносто": 90,
-    "сто": 100,
-    "тысяча": 1000,
-}
 
 
 def _number_value(raw: str) -> str | None:
@@ -162,7 +71,7 @@ def _number_value(raw: str) -> str | None:
         return None
     if word.isdigit():
         return str(int(word))
-    value = _NUMBER_WORDS.get(word)
+    value = _C("_NUMBER_WORDS").get(word)
     return None if value is None else str(value)
 
 
@@ -194,6 +103,7 @@ class DeepParser(PerceptionParser):
         syntax: DependencyParser | None = None,
         clock=None,
         session_meta: object | None = None,
+        patterns: PatternBank | None = None,
     ) -> None:
         super().__init__(
             config,
@@ -201,12 +111,14 @@ class DeepParser(PerceptionParser):
             syntax=syntax,
             clock=clock,
             session_meta=session_meta,
+            patterns=patterns,
         )
         if self.syntax is not None:
             self.syntax = _CachingSyntax(self.syntax)
 
     # --- публичный вход ------------------------------------------------
 
+    @with_parser_patterns
     def parse_deep(self, text: str, *, source: str = "user") -> ParseResult:
         """Разбирает длинный текст и возвращает только проверенные факты.
 
@@ -315,7 +227,7 @@ class DeepParser(PerceptionParser):
         normalized = " ".join(text.split())
         if not normalized:
             return ()
-        parts = _SENTENCE_BOUNDARY_RE.split(normalized)
+        parts = _C("_SENTENCE_BOUNDARY_RE").split(normalized)
         merged: list[str] = []
         for part in parts:
             part = part.strip()
@@ -330,7 +242,7 @@ class DeepParser(PerceptionParser):
     @staticmethod
     def _ends_with_abbreviation(text: str) -> bool:
         last = text.rsplit(" ", 1)[-1].casefold()
-        return last in _ABBREVIATIONS
+        return last in _C("_ABBREVIATIONS")
 
     # --- кореференция ---------------------------------------------------
 
@@ -342,11 +254,11 @@ class DeepParser(PerceptionParser):
         """«Он был чёрным» → «Кот был чёрным» по предыдущему предложению."""
         if previous_tree is None:
             return sentence
-        match = re.match(r"^([«\"„(]*)([А-Яа-яЁё]+)", sentence)
+        match = _C("_LEAD_TOKEN_RE").match(sentence)
         if match is None:
             return sentence
         word = match.group(2)
-        if normalize_word(word) not in _THIRD_PERSON_PRONOUNS:
+        if normalize_word(word) not in _C("_THIRD_PERSON_PRONOUNS"):
             return sentence
 
         number = self.morph.number(word)
@@ -400,7 +312,7 @@ class DeepParser(PerceptionParser):
         """
         if previous_tree is None:
             return sentence
-        match = _POSSESSIVE_PRONOUN_RE.search(sentence)
+        match = _C("_POSSESSIVE_PRONOUN_RE").search(sentence)
         if match is None:
             return sentence
 
@@ -632,7 +544,7 @@ class DeepParser(PerceptionParser):
         topic = self._sentence_topic(tree)
         for token in tree.tokens:
             preposition = normalize_word(token.preposition or "")
-            if preposition not in _PREPOSITIONAL_LABELS:
+            if preposition not in _C("_PREPOSITIONAL_LABELS"):
                 continue
             if token.deprel not in {"nmod", "obl"}:
                 continue
@@ -695,7 +607,7 @@ class DeepParser(PerceptionParser):
                     subject,
                     RelationType.RELATED_TO,
                     obj,
-                    "чей",
+                    _C("_RUNTIME_WHOSE_PRON"),
                     polarity=Polarity.ASSERTED,
                     is_question=False,
                     sentence=sentence,
@@ -724,7 +636,7 @@ class DeepParser(PerceptionParser):
                 continue
             if not any(
                 nested.deprel == "mark"
-                and normalize_word(nested.form) == "как"
+                and normalize_word(nested.form) == _C("_RUNTIME_HOW_WORD")
                 for nested in child.children
             ):
                 continue
@@ -739,7 +651,7 @@ class DeepParser(PerceptionParser):
                         subject,
                         RelationType.HAS_PROPERTY,
                         property_mention,
-                        "свойство",
+                        _C("_RUNTIME_PROPERTY_WORD"),
                         polarity=Polarity.ASSERTED,
                         is_question=False,
                         sentence=sentence,
@@ -817,7 +729,7 @@ class DeepParser(PerceptionParser):
             child.deprel == "advcl"
             and any(
                 nested.deprel == "mark"
-                and normalize_word(nested.form) == "как"
+                and normalize_word(nested.form) == _C("_RUNTIME_HOW_WORD")
                 for nested in child.children
             )
             for child in root.children
@@ -976,7 +888,7 @@ class DeepParser(PerceptionParser):
         # а не служебное «происходит» (M41).
         if self._is_verb(effect):
             effect_lemma = self._verb_lemma(effect)
-            if effect_lemma in _LIGHT_EFFECT_VERBS:
+            if effect_lemma in _C("_LIGHT_EFFECT_VERBS"):
                 subject_token = tree.subject_of(effect)
                 if subject_token is not None:
                     subject_mention = self._nominal_mention(subject_token)
@@ -987,13 +899,8 @@ class DeepParser(PerceptionParser):
         # Для «поэтому» сохраняем исходную причинную часть: «Потому что
         # магма поднимается из глубины Земли» звучит естественнее, чем
         # «Потому что магма» (M41).
-        if "поэтому" in sentence.casefold():
-            parts = re.split(
-                r",?\s*поэтому\b",
-                sentence,
-                maxsplit=1,
-                flags=re.IGNORECASE,
-            )
+        if _C("_RUNTIME_THEREFORE_WORD") in sentence.casefold():
+            parts = _C("_POEHTOMOU_SPLIT_RE").split(sentence, maxsplit=1)
             if len(parts) == 2:
                 cause_phrase = parts[0].strip(" \t,.;:—-")
                 if cause_phrase:
@@ -1080,7 +987,7 @@ class DeepParser(PerceptionParser):
             return
         has_u = any(
             child.deprel == "case"
-            and normalize_word(child.form) == "у"
+            and normalize_word(child.form) == _C("_RUNTIME_PREPOSITION_U")
             for child in root.children
         )
         if not has_u:
@@ -1103,7 +1010,7 @@ class DeepParser(PerceptionParser):
                 item,
                 RelationType.RELATED_TO,
                 owner,
-                "есть_у",
+                _C("_RUNTIME_HAVE_RELATION"),
                 polarity=Polarity.ASSERTED,
                 is_question=False,
                 sentence=sentence,
@@ -1123,7 +1030,7 @@ class DeepParser(PerceptionParser):
         for token in tree.tokens:
             if token.deprel != "mark":
                 continue
-            if normalize_word(token.form) != "если":
+            if normalize_word(token.form) != _C("_RUNTIME_IF_WORD"):
                 continue
             condition = tree.token(token.head)
             result = (
@@ -1170,7 +1077,7 @@ class DeepParser(PerceptionParser):
         нет, причиной становится подлежащее-действие при «помогает».
         """
         for verb in tree.verbs:
-            if self._verb_lemma(verb) not in {"помогать", "помочь"}:
+            if self._verb_lemma(verb) not in {_C("_RUNTIME_HELP_VERB_INF"), _C("_RUNTIME_HELP_VERB_PERF")}:
                 continue
             effect_token = next(
                 (
@@ -1342,10 +1249,10 @@ class DeepParser(PerceptionParser):
         # «У тебя есть создатель, и это я»: владелец изъясняется как сам
         # предмет владения. Записываем второе ребро «пользователь →
         # создатель» с меткой роли (M45).
-        if re.search(r"\bэто\s+я\b", normalize_word(sentence)):
+        if _C("_THIS_IS_ME_RE").search(normalize_word(sentence)):
             user = Mention(
                 lemma=USER_LEMMA,
-                form="я",
+                form=_C("_RUNTIME_PRONOUN_I"),
                 pos="PRON",
                 node_type=NodeType.USER,
                 features={"person": "1"},
@@ -1371,9 +1278,9 @@ class DeepParser(PerceptionParser):
         if not self._is_verb(token):
             return False
         form = normalize_word(token.form)
-        if form in _POSSESSION_EST_FORMS:
+        if form in _C("_POSSESSION_EST_FORMS"):
             return True
-        return self._verb_lemma(token) in _POSSESSION_VERB_LEMMAS
+        return self._verb_lemma(token) in _C("_POSSESSION_VERB_LEMMAS")
 
     def _possession_owner(
         self,
@@ -1385,7 +1292,7 @@ class DeepParser(PerceptionParser):
         for child in verb.children:
             if child.deprel not in {"obl", "nmod"}:
                 continue
-            if normalize_word(child.preposition or "") != "у":
+            if normalize_word(child.preposition or "") != _C("_RUNTIME_PREPOSITION_U"):
                 continue
             explicit_u = True
             if child.is_noun:
@@ -1408,12 +1315,12 @@ class DeepParser(PerceptionParser):
         for child in verb.children:
             if child.deprel not in {"obl", "nmod"}:
                 continue
-            if normalize_word(child.preposition or "") != "у":
+            if normalize_word(child.preposition or "") != _C("_RUNTIME_PREPOSITION_U"):
                 continue
             if not child.is_pronoun:
                 continue
             form = normalize_word(child.form)
-            if form in {"я", "меня", "мне", "мной"}:
+            if form in {_C("_RUNTIME_PRONOUN_I"), _C("_RUNTIME_PRONOUN_ME_GEN"), _C("_RUNTIME_PRONOUN_ME_DAT"), _C("_RUNTIME_PRONOUN_ME_INS")}:
                 return Mention(
                     lemma=USER_LEMMA,
                     form=child.form,
@@ -1421,7 +1328,7 @@ class DeepParser(PerceptionParser):
                     node_type=NodeType.USER,
                     features={"person": "1"},
                 )
-            if form in {"ты", "тебя", "тебе", "тобой"}:
+            if form in {_C("_RUNTIME_PRONOUN_YOU"), _C("_RUNTIME_PRONOUN_YOU_GEN"), _C("_RUNTIME_PRONOUN_YOU_DAT"), _C("_RUNTIME_PRONOUN_YOU_INS")}:
                 return Mention(
                     lemma=SELF_LEMMA,
                     form=child.form,
@@ -1438,7 +1345,7 @@ class DeepParser(PerceptionParser):
     ) -> list[SyntaxToken]:
         """Чем владеют: подлежащее при «есть», объект при «имеет»."""
         form = normalize_word(verb.form)
-        if form in _POSSESSION_EST_FORMS:
+        if form in _C("_POSSESSION_EST_FORMS"):
             subject = tree.subject_of(verb)
             if subject is None or not subject.is_noun:
                 return []
@@ -1452,8 +1359,8 @@ class DeepParser(PerceptionParser):
 
     @staticmethod
     def _possession_label(verb: SyntaxToken) -> str:
-        if normalize_word(verb.form) in _POSSESSION_EST_FORMS:
-            return "есть_у"
+        if normalize_word(verb.form) in _C("_POSSESSION_EST_FORMS"):
+            return _C("_RUNTIME_HAVE_RELATION")
         return normalize_word(verb.lemma or verb.form)
 
     def _possession_instances(
@@ -1637,11 +1544,11 @@ class DeepParser(PerceptionParser):
             if token.deprel != "mark":
                 continue
             form = normalize_word(token.form)
-            if form not in _CAUSE_MARKERS:
+            if form not in _C("_CAUSE_MARKERS"):
                 continue
-            if form == "так" and not any(
+            if form == _C("_RUNTIME_SO_WORD") and not any(
                 child.deprel == "fixed"
-                and normalize_word(child.form) == "как"
+                and normalize_word(child.form) == _C("_RUNTIME_HOW_WORD")
                 for child in token.children
             ):
                 continue
@@ -1656,7 +1563,7 @@ class DeepParser(PerceptionParser):
         # M36: «разрежена, поэтому падает» — союз стоит в следствии,
         # а не в причине, как «потому что».
         for token in tree.tokens:
-            if normalize_word(token.form) not in _EFFECT_MARKERS:
+            if normalize_word(token.form) not in _C("_EFFECT_MARKERS"):
                 continue
             effect = tree.token(token.head)
             if effect is None:
@@ -1670,7 +1577,7 @@ class DeepParser(PerceptionParser):
         for token in tree.tokens:
             if token.upos != "ADP":
                 continue
-            if normalize_word(token.form) != "из-за":
+            if normalize_word(token.form) != _C("_RUNTIME_BECAUSE_OF"):
                 continue
             cause = tree.token(token.head)
             if cause is None:
@@ -1681,7 +1588,7 @@ class DeepParser(PerceptionParser):
             # M47.7 (DEBT-315): «из-за того, что плохо спал» — UDPipe
             # вешает придаточное как acl на «того», а не advcl на глагол.
             # Причина — глагол в придаточном, а не служебное «то».
-            if normalize_word(cause.lemma or cause.form) == "то":
+            if normalize_word(cause.lemma or cause.form) == _C("_RUNTIME_THAT_WORD"):
                 clause = next(
                     (
                         child
@@ -1751,7 +1658,7 @@ class DeepParser(PerceptionParser):
         )
 
     def _is_verb(self, token: SyntaxToken) -> bool:
-        return token.is_verb or self.morph.pos(token.form) in _VERB_POS
+        return token.is_verb or self.morph.pos(token.form) in _C("_VERB_POS")
 
     def _verb_lemma(self, token: SyntaxToken) -> str:
         if self._is_verb(token):
@@ -1783,7 +1690,7 @@ class DeepParser(PerceptionParser):
         if (
             statement.relation
             in {RelationType.WORKS_AS, RelationType.WORKS_IN}
-            and self.morph.pos(obj.lemma) in _VERB_POS
+            and self.morph.pos(obj.lemma) in _C("_VERB_POS")
         ):
             return True
         return False
@@ -1792,14 +1699,14 @@ class DeepParser(PerceptionParser):
     def _is_date_stamped_event(mention: Mention) -> bool:
         return (
             mention.node_type is NodeType.EVENT
-            and _DATE_STAMPED_EVENT_RE.search(mention.lemma) is not None
+            and _C("_DATE_STAMPED_EVENT_RE").search(mention.lemma) is not None
         )
 
     def _is_clean_mention(self, mention: Mention) -> bool:
         lemma = normalize_word(mention.lemma)
         if len(lemma) < 2:
             return False
-        if mention.pos in _FUNCTION_POS:
+        if mention.pos in _C("_FUNCTION_POS"):
             return False
         if (
             mention.node_type is NodeType.CONCEPT

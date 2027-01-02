@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from griga.config import Config
 from griga.session.models import Channel, SessionBudget
 from griga.session.time_provider import TimeProvider
+
+
+@dataclass(frozen=True)
+class ReconcileReport:
+    dry_run: bool = True
+    users_checked: int = 0
+    slots_released: int = 0
+    disk_released_mb: float = 0.0
+    pool_slots_released: int = 0
+    pool_disk_released_mb: float = 0.0
+    changes: int = 0
 
 
 class QuotaExceededError(RuntimeError):
@@ -177,3 +189,152 @@ class ResourceManager:
         if row is None:
             raise KeyError("global")
         return _budget_from_row(row)
+
+    # --- DEBT-101: сверка подвисших слотов -----------------------------
+
+    @staticmethod
+    def _actual_usage(sessions: list[Any]) -> tuple[int, float]:
+        """Фактическое использование по открытым сессиям (max бюджета).
+
+        ``acquire`` возвращает накопительный снимок квоты, поэтому у
+        нескольких открытых сессий корректное значение — максимум, а не
+        сумма. Нет открытых сессий — 0.
+        """
+        slots = 0
+        disk = 0.0
+        for session in sessions:
+            if getattr(session, "session_id", None) is None:
+                continue
+            budget = getattr(session, "budget", None)
+            if budget is None:
+                continue
+            slots = max(slots, int(budget.slots_used))
+            disk = max(disk, float(budget.disk_used_mb))
+        return slots, disk
+
+    def reconcile(self, *, dry_run: bool = True) -> ReconcileReport:
+        """DEBT-101: приводит квоты и пул к фактическим открытым сессиям.
+
+        Освобождает подвисшие слоты/диск; не уводит счётчики в минус;
+        чужие квоты/пул не ломает; идемпотентно (повтор — нулевые счётчики).
+        """
+        users = self.storage.load_users()
+        quotas_known: set[uuid.UUID] = set()
+        slots_released = 0
+        disk_released = 0.0
+        changes = 0
+        checked = 0
+        target_slots_total = 0
+        target_disk_total = 0.0
+        for user in users:
+            user_id = user.get("id")
+            if not isinstance(user_id, uuid.UUID):
+                try:
+                    user_id = uuid.UUID(str(user_id))
+                except (ValueError, TypeError):
+                    continue
+            quotas_known.add(user_id)
+            checked += 1
+            sessions = [
+                session
+                for session in self.storage.load_sessions(
+                    user_id, status="open", limit=1_000_000
+                )
+            ]
+            actual_slots, actual_disk = self._actual_usage(sessions)
+            quota = self.storage.load_quota(user_id)
+            if quota is None:
+                continue
+            current_slots = max(0, int(quota.get("slots_used", 0)))
+            current_disk = max(0.0, float(quota.get("disk_used_mb", 0.0)))
+            new_slots = max(0, min(current_slots, actual_slots))
+            new_disk = max(0.0, min(current_disk, actual_disk))
+            target_slots_total += new_slots
+            target_disk_total += new_disk
+            if new_slots != current_slots or abs(new_disk - current_disk) > 1e-9:
+                slots_released += current_slots - new_slots
+                disk_released += current_disk - new_disk
+                changes += 1
+                if not dry_run:
+                    self.storage.save_quota(
+                        user_id,
+                        slots_limit=int(quota.get("slots_limit", 0)),
+                        slots_used=new_slots,
+                        disk_limit_mb=float(quota.get("disk_limit_mb", 0.0)),
+                        disk_used_mb=new_disk,
+                    )
+
+        # Квоты без строки users (сироты) тоже освобождаем от подвисших слотов.
+        load_users = getattr(self.storage, "load_users", None)
+        if callable(load_users):
+            for user_id, quota in list(
+                getattr(self.storage, "user_quotas", {}).items()
+            ):
+                if user_id in quotas_known:
+                    continue
+                current_slots = max(0, int(quota.get("slots_used", 0)))
+                current_disk = max(0.0, float(quota.get("disk_used_mb", 0.0)))
+                if current_slots or current_disk:
+                    slots_released += current_slots
+                    disk_released += current_disk
+                    changes += 1
+                    if not dry_run:
+                        self.storage.release_quota(
+                            user_id, current_slots, current_disk
+                        )
+
+        pool_row = self.storage.load_pool("global")
+        pool_slots_released = 0
+        pool_disk_released = 0.0
+        if pool_row is not None:
+            current_pool_slots = max(0, int(pool_row.get("slots_used", 0)))
+            current_pool_disk = max(0.0, float(pool_row.get("disk_used_mb", 0.0)))
+            new_pool_slots = max(0, min(current_pool_slots, target_slots_total))
+            new_pool_disk = max(0.0, min(current_pool_disk, target_disk_total))
+            if (
+                new_pool_slots != current_pool_slots
+                or abs(new_pool_disk - current_pool_disk) > 1e-9
+            ):
+                pool_slots_released = current_pool_slots - new_pool_slots
+                pool_disk_released = current_pool_disk - new_pool_disk
+                changes += 1
+                if not dry_run:
+                    self.storage.release_pool(
+                        "global",
+                        pool_slots_released,
+                        pool_disk_released,
+                    )
+        return ReconcileReport(
+            dry_run=dry_run,
+            users_checked=checked,
+            slots_released=slots_released,
+            disk_released_mb=round(disk_released, 6),
+            pool_slots_released=pool_slots_released,
+            pool_disk_released_mb=round(pool_disk_released, 6),
+            changes=changes,
+        )
+
+    def _all_quotas(self) -> list[dict[str, Any]]:
+        loader = getattr(self.storage, "load_quota", None)
+        users = self.storage.load_users()
+        result: list[dict[str, Any]] = []
+        for user in users:
+            user_id = user.get("id")
+            if user_id is None:
+                continue
+            try:
+                quota = loader(user_id) if callable(loader) else None
+            except Exception:  # noqa: BLE001
+                quota = None
+            if quota is not None:
+                result.append(quota)
+        # Для MemoryStorage/тестовых дублей: квоты без users тоже учитываем.
+        direct = getattr(self.storage, "user_quotas", None)
+        if isinstance(direct, dict):
+            seen_users = {
+                user.get("id") for user in users if user.get("id") is not None
+            }
+            for user_id, quota in direct.items():
+                if user_id not in seen_users and isinstance(quota, dict):
+                    result.append(quota)
+        return result

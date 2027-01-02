@@ -182,7 +182,7 @@ def test_observe_turn_audits_anomalies(shell, storage):
 
 
 def test_dialogue_passes_safety_events_to_audit(storage):
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = Dialogue(graph, learning=False)
 
     turn = dialogue.turn("Трава — это растение.")
@@ -203,7 +203,7 @@ def test_dialogue_reports_anomaly_with_strict_thresholds(storage):
             max_new_nodes_per_turn=1,
         ),
     )
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = Dialogue(graph, cfg, learning=False)
 
     turn = dialogue.turn("Трава — это растение.")

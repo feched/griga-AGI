@@ -28,7 +28,7 @@ def _config() -> Config:
 
 def _dialogue(logger=None) -> Dialogue:
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         _config(),
         learning=False,
         trace_logger=logger,

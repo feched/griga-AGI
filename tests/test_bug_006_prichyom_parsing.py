@@ -47,7 +47,7 @@ def test_connection_question_parsed_without_no_fact(parser, phrase):
 
 def test_choose_intent_clarifies_connection_question(parser):
     result = parser.parse(PHRASE)
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     memory = WorkingMemory((), 0.0, 5)
 
     decision = choose_intent(result, graph, memory)
@@ -58,7 +58,7 @@ def test_choose_intent_clarifies_connection_question(parser):
 
 
 def test_symbolic_answer_is_not_random_node(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     essence = Node(name="сущность", node_type=NodeType.CONCEPT)
     node = Node(name="узел", node_type=NodeType.CONCEPT)
     graph.add_node(essence)

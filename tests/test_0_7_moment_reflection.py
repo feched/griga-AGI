@@ -45,6 +45,7 @@ def _dialogue(owner_id=None, session_id="s-0-7", config=None, logger=None):
         storage,
         owner_id=owner_id,
         session_id=session_id if owner_id is not None else None,
+        system_context=owner_id is None,
     )
     dialogue = Dialogue(
         graph,

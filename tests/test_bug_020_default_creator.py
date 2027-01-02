@@ -26,7 +26,7 @@ from griga.storage.memory import MemoryStorage
 
 def make_dialogue(graph: KnowledgeGraph | None = None) -> Dialogue:
     return Dialogue(
-        graph if graph is not None else KnowledgeGraph(MemoryStorage()),
+        graph if graph is not None else KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(),
         learning=False,
         
@@ -76,7 +76,7 @@ def test_greeting_without_creator_edge_uses_hello():
 
 
 def test_greeting_does_not_fail_without_user_node_or_edges():
-    dialogue = make_dialogue(KnowledgeGraph(MemoryStorage()))
+    dialogue = make_dialogue(KnowledgeGraph(MemoryStorage(), system_context=True))
 
     turn = dialogue.turn("привет")
 
@@ -88,7 +88,7 @@ def test_greeting_does_not_fail_without_user_node_or_edges():
 
 
 def test_asserted_creator_as_name_not_used_in_greeting():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "создатель",
@@ -106,7 +106,7 @@ def test_asserted_creator_as_name_not_used_in_greeting():
 
 
 def test_confirmed_creator_name_allowed_in_greeting():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "создатель",
@@ -124,7 +124,7 @@ def test_confirmed_creator_name_allowed_in_greeting():
 
 
 def test_asserted_role_edge_not_used_in_greeting():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "создатель",
@@ -141,7 +141,7 @@ def test_asserted_role_edge_not_used_in_greeting():
 
 
 def test_confirmed_role_edge_allowed_in_greeting():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "создатель",
@@ -161,7 +161,7 @@ def test_confirmed_role_edge_allowed_in_greeting():
 
 
 def test_normal_user_name_still_greeted():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "саша",
@@ -178,7 +178,7 @@ def test_normal_user_name_still_greeted():
 
 
 def test_bad_creator_name_edge_skipped_for_real_name():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph, "создатель", USER_NAME_LABEL, weight=0.6
     )
@@ -193,7 +193,7 @@ def test_bad_creator_name_edge_skipped_for_real_name():
 
 
 def test_retracted_name_not_used_for_greeting():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     add_related_edge(
         graph,
         "саша",

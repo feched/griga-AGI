@@ -15,7 +15,7 @@ from griga.storage.memory import MemoryStorage
 
 
 def _dialogue() -> Dialogue:
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     return Dialogue(graph, learning=False, parser=PerceptionParser(Config()))
 
 

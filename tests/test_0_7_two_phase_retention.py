@@ -55,7 +55,7 @@ def _write_plain_trace(graph, owner, session_id, clock, turn_id=0):
 
 def _make_dialogue(storage, owner, session_id, clock):
     if owner is None:
-        graph = KnowledgeGraph(storage, session_id=None)
+        graph = KnowledgeGraph(storage, session_id=None, system_context=True)
         return Dialogue(
             graph,
             _config(),

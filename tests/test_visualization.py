@@ -43,7 +43,7 @@ class MemoryStorage:
 
 
 def make_graph():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     grass = graph.add_node(Node("трава"))
     plant = graph.add_node(Node("растение"))
     edge = graph.add_edge(
@@ -59,7 +59,7 @@ def make_graph():
 
 
 def test_empty_snapshot_has_zero_counts():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     snapshot = build_snapshot(graph)
 
     assert snapshot.nodes == ()
@@ -200,7 +200,7 @@ def test_server_serves_index_and_assets(running_server):
 
 
 def test_snapshot_from_dialogue_marks_working_memory():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue = Dialogue(graph, learning=False)
     dialogue.turn("Трава — это растение.")
     turn = dialogue.turn("Трава зелёная?")

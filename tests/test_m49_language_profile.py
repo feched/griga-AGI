@@ -21,7 +21,7 @@ from griga.interfaces.cli import (
     _run_language,
     build_parser as build_cli_parser,
 )
-from griga.memory.users import User, UserDirectory, _as_user
+from griga.memory.users import UserDirectory, _as_user
 from griga.perception import PerceptionParser
 from griga.perception.models import Mention, Statement
 from griga.speech.generator import GeneratedResponse
@@ -70,7 +70,7 @@ class FakeUserStorage:
 def make_dialogue(*, language="ru"):
     config = Config(memory=MemoryConfig(top_k=5))
     return Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         config,
         parser=PerceptionParser(config),
         learning=False,

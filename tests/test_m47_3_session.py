@@ -19,7 +19,12 @@ from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser, apply_parse
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(perception=PerceptionConfig(udpipe_model=MODEL))
 
 
@@ -79,7 +84,7 @@ def user_property_edges(
 
 def test_asserted_name_does_not_leak_to_another_session():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     dialogue1 = make_dialogue(graph1, session_id="s1")
     dialogue1.turn("я саша")
     assert dialogue1.turn("кто я?").response == "Ты — Саша."
@@ -89,7 +94,7 @@ def test_asserted_name_does_not_leak_to_another_session():
     assert name_edge.metadata["scope"] == SCOPE_SESSION
     assert name_edge.metadata["session_id"] == "s1"
 
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     dialogue2 = make_dialogue(graph2, session_id="s2")
     assert graph2.find_edge(
         name_edge.source_id, name_edge.target_id, RelationType.RELATED_TO
@@ -100,7 +105,7 @@ def test_asserted_name_does_not_leak_to_another_session():
 
 def test_confirmed_identity_is_visible_in_next_session():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     dialogue1 = make_dialogue(graph1, session_id="s1")
     dialogue1.turn("я саша")
     dialogue1.turn("я саша")
@@ -112,7 +117,7 @@ def test_confirmed_identity_is_visible_in_next_session():
     assert name_edge.metadata["session_id"] is None
     assert name_edge.metadata["confirmed_session_id"] == "s1"
 
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     dialogue2 = make_dialogue(graph2, session_id="s2")
     assert graph2.find_edge(
         name_edge.source_id, name_edge.target_id, RelationType.RELATED_TO
@@ -122,10 +127,10 @@ def test_confirmed_identity_is_visible_in_next_session():
 
 def test_cross_session_reassertion_confirms_and_third_session_sees_name():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     make_dialogue(graph1, session_id="s1").turn("я саша")
 
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     dialogue2 = make_dialogue(graph2, session_id="s2")
     # «я саша» в новой сессии — повтор того же триплета: подтверждение.
     dialogue2.turn("я саша")
@@ -138,7 +143,7 @@ def test_cross_session_reassertion_confirms_and_third_session_sees_name():
     assert name_edge.metadata["confirmed_session_id"] == "s2"
     assert name_edge.id in graph2.edges
 
-    graph3 = KnowledgeGraph(storage)
+    graph3 = KnowledgeGraph(storage, system_context=True)
     dialogue3 = make_dialogue(graph3, session_id="s3")
     assert dialogue3.turn("кто я?").response == "Ты — Саша."
 
@@ -148,7 +153,7 @@ def test_cross_session_reassertion_confirms_and_third_session_sees_name():
 
 def test_user_state_has_property_stays_session_scoped():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     dialogue1 = make_dialogue(graph1, session_id="s1")
     dialogue1.turn("я усталый")
     dialogue1.turn("я усталый")
@@ -160,16 +165,16 @@ def test_user_state_has_property_stays_session_scoped():
     assert state_edge.metadata["scope"] == SCOPE_SESSION
     assert state_edge.metadata["session_id"] == "s1"
 
-    graph2 = KnowledgeGraph(storage, session_id="s2")
+    graph2 = KnowledgeGraph(storage, session_id="s2", system_context=True)
     assert user_property_edges(graph2, "усталый") == []
 
 
 def test_reasserted_user_state_rehomes_to_current_session_only():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     make_dialogue(graph1, session_id="s1").turn("я усталый")
 
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     dialogue2 = make_dialogue(graph2, session_id="s2")
     dialogue2.turn("я усталый")
 
@@ -178,7 +183,7 @@ def test_reasserted_user_state_rehomes_to_current_session_only():
     assert state_edges[0].metadata["scope"] == SCOPE_SESSION
     assert state_edges[0].metadata["session_id"] == "s2"
 
-    graph3 = KnowledgeGraph(storage, session_id="s3")
+    graph3 = KnowledgeGraph(storage, session_id="s3", system_context=True)
     assert user_property_edges(graph3, "усталый") == []
 
 
@@ -187,7 +192,7 @@ def test_reasserted_user_state_rehomes_to_current_session_only():
 
 def test_world_facts_are_global_and_visible_everywhere(parser):
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     apply_parse(
         parser.parse("трава зеленая"),
         graph1,
@@ -199,7 +204,7 @@ def test_world_facts_are_global_and_visible_everywhere(parser):
     assert world_edge.metadata["scope"] == SCOPE_GLOBAL
     assert world_edge.metadata["session_id"] is None
 
-    graph2 = KnowledgeGraph(storage)
+    graph2 = KnowledgeGraph(storage, system_context=True)
     dialogue2 = make_dialogue(graph2, session_id="s2")
     assert world_edge.id in graph2.edges
     assert dialogue2.turn("какая трава?").response != ""
@@ -207,7 +212,7 @@ def test_world_facts_are_global_and_visible_everywhere(parser):
 
 def test_preferences_and_possession_are_user_scoped(parser):
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     apply_parse(
         parser.parse("я люблю кофе"),
         graph1,
@@ -240,7 +245,7 @@ def test_preferences_and_possession_are_user_scoped(parser):
     assert cat.metadata["scope"] == SCOPE_USER
     assert cat.metadata["session_id"] is None
 
-    graph2 = KnowledgeGraph(storage, session_id="s2")
+    graph2 = KnowledgeGraph(storage, session_id="s2", system_context=True)
     assert coffee.id in graph2.edges
     assert cat.id in graph2.edges
 
@@ -249,7 +254,7 @@ def test_preferences_and_possession_are_user_scoped(parser):
 
 
 def test_apply_parse_stamps_scope_and_confirmation_transition(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(
         parser.parse("я саша"),
         graph,
@@ -275,7 +280,7 @@ def test_apply_parse_stamps_scope_and_confirmation_transition(parser):
 
 
 def test_apply_parse_without_session_keeps_legacy_metadata(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     apply_parse(parser.parse("я саша"), graph, turn_index=0)
     edge = edge_to(graph, "саша")
     assert edge is not None
@@ -285,7 +290,7 @@ def test_apply_parse_without_session_keeps_legacy_metadata(parser):
 
 def test_graph_for_session_filters_only_session_edges(parser):
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     apply_parse(
         parser.parse("я саша"),
         graph,
@@ -325,7 +330,7 @@ def test_graph_for_session_filters_only_session_edges(parser):
 
 
 def test_default_session_id_is_generated_uuid():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     first = Dialogue(graph, CONFIG, learning=False)
     second = Dialogue(graph, CONFIG, learning=False)
     assert len(first.session_id) == 32
@@ -333,7 +338,7 @@ def test_default_session_id_is_generated_uuid():
 
 
 def test_dialogue_without_explicit_session_keeps_legacy_visibility():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     dialogue1 = make_dialogue(graph)
     dialogue1.turn("я саша")
     assert graph.session_id is None
@@ -379,7 +384,7 @@ def test_agent_cli_dialogues_are_isolated_sessions():
 
 def test_audit_events_include_session_id():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     dialogue = make_dialogue(graph, session_id="s-audit")
     dialogue.turn("я саша")
     dialogue.turn("я саша")
@@ -400,11 +405,11 @@ def test_audit_events_include_session_id():
 
 def test_retraction_audit_and_session_isolation():
     storage = MemoryStorage()
-    graph1 = KnowledgeGraph(storage)
+    graph1 = KnowledgeGraph(storage, system_context=True)
     dialogue1 = make_dialogue(graph1, session_id="s1")
     dialogue1.turn("я саша")
 
-    dialogue2 = make_dialogue(KnowledgeGraph(storage), session_id="s2")
+    dialogue2 = make_dialogue(KnowledgeGraph(storage, system_context=True), session_id="s2")
     assert "саша" not in dialogue2.turn("кто я?").response.casefold()
 
     dialogue1.turn("я не саша")
@@ -415,6 +420,6 @@ def test_retraction_audit_and_session_isolation():
     )
     assert retract["session_id"] == "s1"
 
-    graph3 = KnowledgeGraph(storage)
+    graph3 = KnowledgeGraph(storage, system_context=True)
     dialogue3 = make_dialogue(graph3, session_id="s3")
     assert "саша" not in dialogue3.turn("кто я?").response.casefold()

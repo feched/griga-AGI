@@ -340,10 +340,6 @@ def _default_data() -> dict[str, Any]:
     return load_azbuka_data()
 
 
-def _data(data: dict[str, Any] | None) -> dict[str, Any]:
-    return data if data is not None else _default_data()
-
-
 def _fold(text: str) -> str:
     return " ".join(text.strip().casefold().replace("ё", "е").split())
 
@@ -399,11 +395,6 @@ def azbuka_type_words() -> frozenset[str]:
         for item in _default_data().get("types", [])
         if isinstance(item, dict) and str(item.get("name") or "").strip()
     )
-
-
-def azbuka_case_sensitive_words() -> dict[str, str]:
-    """Сокращения и другие регистрозависимые слова: форма → класс."""
-    return dict(_service_index()[1])
 
 
 def azbuka_abbreviations() -> frozenset[str]:

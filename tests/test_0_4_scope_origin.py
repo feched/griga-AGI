@@ -88,7 +88,7 @@ def test_user_dialogue_and_quarantine_layers(parser):
 
 def test_legacy_ingest_layers(parser):
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     apply_parse(
         parser.parse("трава зеленая"),
         graph,
@@ -114,7 +114,7 @@ def test_episode_and_reflection_layers():
     episode.turns.append(
         TurnRecord(turn_id=1, user_text="привет", assistant_text="привет")
     )
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     node = save_episode(graph, episode)
     assert node.scope == SCOPE_USER
     assert node.origin == ORIGIN_INFERRED
@@ -128,7 +128,7 @@ def test_episode_and_reflection_layers():
 
     storage2 = MemoryStorage()
     episode_global = SessionEpisode(session_id="s3", owner_id=None)
-    node2 = save_episode(KnowledgeGraph(storage2), episode_global)
+    node2 = save_episode(KnowledgeGraph(storage2, system_context=True), episode_global)
     assert node2.scope == SCOPE_GLOBAL
     assert node2.origin == ORIGIN_INFERRED
     assert_invariant(storage2)
@@ -190,7 +190,7 @@ def test_user_directory_and_merge_edge_layers():
 
 def test_azbuka_layers():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     load_azbuka(graph)
     assert_invariant(storage)
     azbuka_nodes = [
@@ -212,7 +212,7 @@ def test_azbuka_layers():
 
 def test_graph_add_node_and_edge_defaults():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     first = graph.add_node(Node("а"))
     second = graph.add_node(Node("б"))
     edge = graph.add_edge(

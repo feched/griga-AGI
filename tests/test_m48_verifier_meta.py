@@ -19,7 +19,7 @@ def parser():
 
 @pytest.fixture(scope="module")
 def verifier(parser):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     load_azbuka(graph)
     return Verifier(parser=parser, graph=graph, language="ru")
 

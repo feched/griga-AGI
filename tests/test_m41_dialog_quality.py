@@ -55,7 +55,7 @@ def fact(subject, relation, obj, metadata=None):
 
 def make_dialogue(graph=None, learning=False):
     config = Config(memory=MemoryConfig(top_k=5))
-    graph = graph or KnowledgeGraph(MemoryStorage())
+    graph = graph or KnowledgeGraph(MemoryStorage(), system_context=True)
     return Dialogue(
         graph,
         config,
@@ -117,7 +117,7 @@ def test_negated_known_fact_is_blocked():
 
 
 def test_fallback_uses_current_reply_not_memory():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     graph.add_node(Node("вулкан"))
     graph.add_node(Node("колледж"))
     dialogue = make_dialogue(graph)
@@ -130,7 +130,7 @@ def test_fallback_uses_current_reply_not_memory():
 
 
 def test_fallback_does_not_deny_known_topic():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     graph.add_node(Node("осьминог"))
     dialogue = make_dialogue(graph)
 
@@ -149,7 +149,7 @@ def _count_graph(
     quote: bool = False,
     source_without_count: bool = False,
 ):
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     volcano = graph.add_node(Node("вулкан"))
     crater = graph.add_node(Node("кратер"))
     metadata = {"label": "есть_у"}

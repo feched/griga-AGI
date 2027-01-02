@@ -273,6 +273,15 @@ class TrustManager:
             return self._local_sources[source_key]
         return self.ensure_source(source_key)
 
+    def forget_user(self, user_id: Any) -> int:
+        """DEBT-015: забыть локальный кэш доверия ``user:<id>``."""
+        key = f"user:{user_id}"
+        removed = 0
+        if key in self._local_sources:
+            self._local_sources.pop(key, None)
+            removed += 1
+        return removed
+
     def _load_source_row(self, source_key: str) -> dict[str, Any] | None:
         loader = getattr(self.storage, "load_trust_source", None)
         if callable(loader):

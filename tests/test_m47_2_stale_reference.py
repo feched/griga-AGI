@@ -11,7 +11,7 @@ from griga.speech.verifier import Verifier
 
 
 def test_retracted_edge_excluded_from_realizer_claims():
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     user = graph.add_node(Node("пользователь", NodeType.USER))
     obzor = graph.add_node(Node("обзор", NodeType.CONCEPT))
     edge = graph.add_edge(
@@ -35,7 +35,7 @@ def test_retracted_edge_excluded_from_realizer_claims():
 
 def test_dialogue_after_retraction_does_not_repeat_old_fact():
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()),
+        KnowledgeGraph(MemoryStorage(), system_context=True),
         Config(memory=MemoryConfig(top_k=8)),
         learning=False,
     )

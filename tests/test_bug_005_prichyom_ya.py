@@ -13,7 +13,12 @@ from griga.graph.relations import RelationType
 from griga.perception import PerceptionParser
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),
@@ -52,7 +57,7 @@ def parser():
 
 def make_graph() -> KnowledgeGraph:
     """Граф из живого лога бага + узел «узел» как ловушка fallback."""
-    graph = KnowledgeGraph(MemoryStorage())
+    graph = KnowledgeGraph(MemoryStorage(), system_context=True)
     user = graph.add_node(Node(name="пользователь", node_type=NodeType.USER))
     essence = graph.add_node(Node(name="сущность", node_type=NodeType.CONCEPT))
     friend = graph.add_node(Node(name="друг", node_type=NodeType.CONCEPT))

@@ -250,7 +250,7 @@ def test_materialize_retract_reports_trust_and_keeps_weight_02():
 
 def test_materialize_legacy_service_none_writes_no_trust():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     statement = _statement(
         "трава", "зелёный", RelationType.HAS_PROPERTY, source_text="трава зелёная"
     )
@@ -467,7 +467,7 @@ def test_verifier_is_read_only_for_trust():
 
 def test_materialize_service_none_keeps_legacy_layers():
     storage = MemoryStorage()
-    graph = KnowledgeGraph(storage)
+    graph = KnowledgeGraph(storage, system_context=True)
     statement = _statement(
         "камень", "твёрдый", RelationType.HAS_PROPERTY, source_text="камень твёрдый"
     )

@@ -42,7 +42,7 @@ def _run_realizer_regression():
         generator=GeneratorConfig(backend="realizer"),
     )
     dialogue = Dialogue(
-        KnowledgeGraph(MemoryStorage()), config, learning=False
+        KnowledgeGraph(MemoryStorage(), system_context=True), config, learning=False
     )
     verifier = Verifier(
         parser=dialogue.parser, graph=dialogue.graph, language="ru"

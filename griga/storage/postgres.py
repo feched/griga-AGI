@@ -116,6 +116,10 @@ class PostgresStorage:
             cur.execute("SELECT * FROM users ORDER BY created_at, id")
             return [dict(row) for row in cur.fetchall()]
 
+    def delete_user(self, user_id: uuid.UUID | str) -> None:
+        with self._cursor() as cur:
+            cur.execute("DELETE FROM users WHERE id = %s", (_as_uuid(user_id),))
+
     # --- nodes ---------------------------------------------------------
 
     def save_node(self, node: Node) -> uuid.UUID:
@@ -347,6 +351,7 @@ class PostgresStorage:
         entity_ids: Iterable[uuid.UUID] | None = None,
         owner_id: uuid.UUID | str | None = None,
         source: str | None = None,
+        session_id: str | None = None,
     ) -> int:
         """Удаляет audit-события по всем заданным фильтрам; без них — 0."""
         clauses: list[str] = []
@@ -363,6 +368,9 @@ class PostgresStorage:
         if source is not None:
             clauses.append("source = %s")
             params.append(source)
+        if session_id is not None:
+            clauses.append("session_id = %s")
+            params.append(session_id)
         if not clauses:
             return 0
         sql = "DELETE FROM graph_events WHERE " + " AND ".join(clauses)
@@ -453,6 +461,14 @@ class PostgresStorage:
             return [
                 _session_row_to_meta(dict(row)) for row in cur.fetchall()
             ]
+
+    def delete_sessions_for_user(self, owner_id: uuid.UUID | str) -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                "DELETE FROM sessions WHERE owner_id = %s",
+                (_as_uuid(owner_id),),
+            )
+            return int(cur.rowcount)
 
     def touch_session(
         self, session_id: str, at: datetime
@@ -556,6 +572,14 @@ class PostgresStorage:
             )
             row = cur.fetchone()
             return dict(row) if row else None
+
+    def delete_quota(self, owner_id: uuid.UUID | str) -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                "DELETE FROM user_quotas WHERE owner_id = %s",
+                (_as_uuid(owner_id),),
+            )
+            return int(cur.rowcount)
 
     def reserve_quota(
         self,
@@ -743,6 +767,14 @@ class PostgresStorage:
                 ),
             )
             return dict(cur.fetchone())
+
+    def delete_trust_source(self, source_key: str) -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                "DELETE FROM trust_sources WHERE source_key = %s",
+                (source_key,),
+            )
+            return int(cur.rowcount)
 
     def ensure_trust_source(
         self, source_key: str, trust: float

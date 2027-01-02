@@ -3,11 +3,161 @@
 Короткий план развития. Подробные архитектурные решения — в
 [`adr/`](adr/README.md), незакрытые долги — в [`DEBT.md`](DEBT.md).
 
-## Текущие вехи
+> Статус на **02.01.2027**: **Phase 0 (блоки 0.1–0.9) закрыта; pre-Phase 1
+> cleanups (пункты 2/4/5) приняты и закоммичены; следующая — Phase 1.**
+> Ветка `foundation`: HEAD `6a25a01` = `origin/foundation`;
+> `main`/`origin/main` = `985463a`; тег `v0.10.1` → `518569c` (не тронуты).
+> Версия пакета — `0.10.1`; новый релиз не присвоен; итоги — в
+> [`CHANGELOG.md`](../CHANGELOG.md) (`[Unreleased]`).
 
-- **M49 — языки (закрыто v0.8.0).**
-- **M50 — контекст и остаточная активация (закрыто v0.9.0; фикс роутера v0.9.1).**
-- **M51 — выводы: Reflection v0 (закрыто v0.10.0).**
+## Phase 0 (0.1–0.9) — закрыта
+
+Подробно — отчёты `bug-reports/phase0-0X/99-final-report.md`; сводка —
+`bug-reports/phase0-09/99-final-report.md`. Итог: **1518 passed / 0 failed /
+0 skipped** на 0.9 (после pre-Phase 1 — **1530 passed**), `-m pg` — 7 →
+**8 passed**, регрессия 25 — 12 passed, `allowed=25`, `failed=0`, baseline
+`09b0c2a9…` не перезаписан; **8 таблиц**; Даша **18/6**; «пользователь» —
+**203/258** с оговоркой о pre-existing сессии `d9bc30c6…`; рабочая БД не
+менялась (`core_sha256=f4c2e980…`); коммит 0.9 — `a9ff409`.
+
+- **0.1 — инвентаризация и заморозка (29.12.2026):** тег `v0.10.1`, карта
+  LLM-следов (`12-llm-traces.*`, 1661 совпадение в 271 файле), триаж
+  130 DEBT (`13-debt-triage.*`), baseline 25 реплик
+  (`14-regression-baseline.*`), инвентаризация мёртвого кода
+  (`15-dead-code.*`, 90 записей: 27 candidate / 61 excluded_dynamic /
+  2 needs_manual), self-model note; принят (ТС-01…ТС-07 PASS). ADR-052…
+  059 ещё не существовали; входы — `bug-reports/phase0-01/…`.
+- **0.2 — разграничение и достройка (29.12.2026):** `scope`/`origin`
+  (CHECK) на `nodes`/`edges`, ACL-01…ACL-12, `ScopeViolationError`,
+  карантин, слои `global/user/session/self/quarantine`, `EdgeService`
+  (канон+зеркало, `promote`/`unpromote`, анонимизация), self-путь,
+  `[trust]`/`[promotion]`, `scripts/migrate_0_2.py`; 51 новый тест;
+  принят (ТС-01…ТС-10 PASS); **ADR-052** —
+  [`adr/0052-scope-origin-acl.md`](adr/0052-scope-origin-acl.md).
+- **0.3 — контракт метаданных сессии (30.12.2026):** пакет
+  `griga/session/` (`SessionMeta`, `SessionBudget`, `Channel`,
+  `TimeProvider`, `SessionRegistry`, `ResourceManager`), квоты/пул,
+  таблицы `sessions`/`user_quotas`/`resource_pool`, `[sessions]`, запрет
+  прямых часов (`test_0_3_no_direct.py`); 58 новых тестов; принят
+  (ТС-01…ТС-10); **ADR-053** —
+  [`adr/0053-session-metadata.md`](adr/0053-session-metadata.md).
+- **0.4 — тело v0 (30.12.2026):** `relative_time.py`, JSONL-логи
+  `griga.trace.v1`, `Environment`/`BackgroundLoop`/`Body` (заглушки),
+  live-визуализатор D3, `chat --resume/--session`, команды `/status`,
+  `/history`, `/sessions`, `/graph`, `/help`, `/exit`, `[logging]`,
+  `[visualization]`; 65 новых тестов; принят (ТС-01…ТС-11); **ADR-054** —
+  [`adr/0054-body-v0.md`](adr/0054-body-v0.md).
+- **0.5 — realizer v0 без LLM (31.12.2026):** `ResponsePlan`/`PlanClaim`/
+  `EpistemicStatus` (`griga/speech/plan.py`), `Realizer`
+  (`griga/speech/realizer.py`), эпистемика `know/suppose/unknown`,
+  `[generator] backend = "realizer"`, `[epistemic]`, 175 конструкций /
+  36 интентов, только русский MVP; LLM полностью удалена (`stylist.py`,
+  `[llm]`, `--llm-stylist`, `requests`); 18 целевых тестов
+  (`no_llm`/`russian_only`/`construction_nodes` — 6/5/7); принят
+  (ТС-01…ТС-12); **ADR-055** —
+  [`adr/0055-realizer-no-llm.md`](adr/0055-realizer-no-llm.md).
+- **0.6 — трассировка и объяснение (31.12.2026):** `answer_trace`
+  (`NodeType.EVENT`, `kind="answer_trace"`, `service=True`), `service`-фильтр,
+  объяснение без LLM (`/why`, «объясни, почему…»,
+  `explain_templates.json`), purge/retention `retention_days = 7`;
+  48 новых тестов; принят (12/12); **ADR-056** —
+  [`adr/0056-answer-trace.md`](adr/0056-answer-trace.md).
+- **0.7 — рефлексия v1 (01.01.2027):** гештальты (`kind="gestalt"`),
+  «зуд» и приоритет, фон по `is_idle` только явным вызовом, сон-реплей по
+  `answer_trace`, частная и общая (анонимные агрегаты) рефлексия,
+  двухфазность; 74 новых теста; принят (15/15); **ADR-057** —
+  [`adr/0057-reflection-v1.md`](adr/0057-reflection-v1.md).
+- **0.8 — доверие-минимум (01.01.2027):** `edges.metadata["trust"]`,
+  `trust_sources` (8-я таблица), `TrustManager`, начальные значения по
+  `origin`, формулы, согласие и промоушен, аудит `trust_change`,
+  `scripts/migrate_0_8.py`; 59 новых тестов; принят (14/14); **ADR-058** —
+  [`adr/0058-trust-minimum.md`](adr/0058-trust-minimum.md).
+- **0.9 — хвосты и закрытие Phase 0 (01.01.2027):** мёртвый код (25
+  удалено + 2 устарели, `pyflakes griga scripts = 0`); `delete_user.py`
+  (DEBT-015), ACL по умолчанию (D-05), `sweep_retention.py`, приватность
+  create-аудита (whitelist/`metadata_sha256`/`redacted`),
+  `reconcile_slots.py` (DEBT-101), DEBT-014/107/110/111, декларативный
+  парсер (202 паттерна, `parser_patterns.json`, `NodeType.PATTERN` только
+  системный in-memory граф, 76 `lexicon.runtime_*`, строгий AST-тест,
+  DEBT-328), `scripts/check_all.py` + `.github/workflows/ci.yml` +
+  `requirements-dev.txt`, `docs/DEBT.md`; 52 новых теста; принят
+  (18/18 PASS); **ADR-059** —
+  [`adr/0059-phase0-tail-cleanup.md`](adr/0059-phase0-tail-cleanup.md).
+
+## Pre-Phase 1 cleanups — завершены (02.01.2027)
+
+Приняты и закоммичены (`6a25a01` = `origin/foundation`); пункты 3 (живые
+доки) и 6 (ADR 0.2–0.9) — зона пользователя, закрыты 02.01.2027
+параллельно.
+
+- **п. 2 — CLI `/reflect`:** `griga/interfaces/reflect_cli.py`; `/reflect`
+  и `/help` в `cli.py`/`agent.py`; подкоманды
+  `sleep|background|aggregate|general`; вывод — только счётчики/коды/
+  короткие id; легаси и `enabled=false` — no-op; 11 тестов; top-level
+  `python -m griga reflect --session` (M51) не изменён.
+- **п. 4 — TZ-фикс:** только `tests/test_m13_events.py` и
+  `tests/test_m16_context.py` переведены на фиксированные aware-UTC часы
+  (`FIXED_NOW`); продакшн и `check_all.py` не менялись.
+- **п. 5 — `[pg]`-тест `delete_graph_events`:** `tests/test_pre1_pg_delete_events.py`,
+  только `GRIGA_TEST_DATABASE_URL`, без fallback и `truncate_all`;
+  `-m pg` — 8 passed / 0 skipped.
+- **Итог:** **1530 passed / 0 failed / 0 skipped** (1518 + 12 новых);
+  `-m pg` — **8 passed, 1522 deselected, 0 skipped**; регрессия 25 —
+  12 passed, `total=25 allowed=25 failed=0`, `json_sha256`
+  `09b0c2a94b2d6199623d08ffc21e1104b88fc53ceb98a5f8ac0e6f3c56e5d64f` не
+  перезаписан; `scripts/check_all.py` — `ИТОГ: OK`; рабочая БД не менялась;
+  `main`/`origin/main` = `985463a`, тег `v0.10.1` → `518569c` не тронуты.
+
+## Phase 1 — следующая
+
+Фундамент готов (декларативный парсер, ACL по умолчанию, `delete_user`,
+явный retention, безопасный create-аудит, CI/`check_all.py`). Вход —
+`bug-reports/pre-phase1/99-final-report.md`; реестр — [`DEBT.md`](DEBT.md).
+Пункты:
+
+- **Остаточное ограничение Phase 0:** сырой `metadata.source`/`phrase`
+  фактов в узлах/рёбрах (новые create-события очищены
+  whitelist/`metadata_sha256`/`redacted`, старые не переписываются);
+  миграция формата metadata фактов — Phase 1+ при необходимости.
+- **Парсер:** future-tense и фразы вида «концерт в субботу»/«через час
+  встреча» как факты (ограничение 0.4); `DEBT-106` (UDPipe-модель/анафора),
+  `DEBT-113` (события/время), `DEBT-228` (метаязыковые объяснения).
+- **Архитектурные и продуктовые долги:** `DEBT-001` (лицензия),
+  `DEBT-003` (причинность и заземление), `DEBT-007` (критерии
+  это/часть/свойство), `DEBT-013` (approval-gate/роли; Phase 1/2),
+  `DEBT-005`, `DEBT-006`, `DEBT-009`, `DEBT-011`, `DEBT-102`
+  (снапшоты/rollback), `DEBT-103` (версия схемы), `DEBT-112`
+  (секреты/`.env`).
+- **Инженерные хвосты:** отдельные метрики (после закрытия `DEBT-107` в
+  0.9); `DEBT-109` (eval на PostgreSQL/регрессионный гейт); `DEBT-105`
+  (конкурентный доступ); TZ date-boundary закрыт тестами в pre-Phase 1.
+
+## Phase 2/4 — отложено
+
+- **Мультиязычность (en/zh):** `DEBT-205`/`DEBT-328` — ru-паттерны и
+  шаблоны; en/zh-контента и полной мультиязычности нет; Phase 2.
+- **Полная trust-модель:** восстановление trust, история конфликтов,
+  «скептичность по умолчанию», влияние `answer_trace`/Верификатора,
+  кросс-пользовательские конфликты — Phase 2 (в 0.8 только минимум).
+- **Масштабирование графа:** `DEBT-104` (граф целиком в памяти, нет
+  пагинации/стриминга) — Phase 2/4.
+- **Интерфейсы:** Telegram/VK/Discord/web (`DEBT-204`) — Phase 2/4.
+- **CI:** библиотечная YAML-валидация `.github/workflows/ci.yml`
+  (PyYAML отсутствует; сейчас структурный контрактный тест) — Phase 2/4.
+- **Прочее:** фоновый цикл (`Environment`/`BackgroundLoop` — заглушки;
+  Phase 1/3), потоки/диск `Body` (Phase 4), полная админка/роли
+  (`DEBT-013`).
+
+## История: релизы v0.4–v0.10 и LLM-этап (историческая справка)
+
+> **Историческая пометка (02.01.2027):** разделы ниже описывают вехи до
+> Phase 0. Упоминания LLM-стилиста, Ollama, Saiga, Qwen, `--llm-stylist`,
+> `[llm]` и арбитра symbolic vs LLM относятся к историческому этапу
+> версий ≤ 0.10.1. В блоке 0.5 Phase 0 LLM полностью удалена; актуальный
+> режим — символический realizer без LLM (`[generator] backend =
+> "realizer"`), только русский MVP. Эти разделы не являются текущим
+> планом; см. ADR-055 ([`adr/0055-realizer-no-llm.md`](adr/0055-realizer-no-llm.md))
+> и [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## v0.4 — символическое ядро + LLM-стилист
 
