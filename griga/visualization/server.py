@@ -75,6 +75,8 @@ class VisualizerServer:
         self.reload_error: str | None = None
         # Полный граф (все владельцы) для админ-режима (M28).
         self._all_graph_cache: KnowledgeGraph | None = None
+        # Граф «весь мозг»: все миры, включая Self-Model.
+        self._brain_graph_cache: KnowledgeGraph | None = None
         # Фоновый HTTP-сервер (для /graph в чате и тестов).
         self._httpd = None
 
@@ -101,6 +103,19 @@ class VisualizerServer:
             except Exception as exc:  # noqa: BLE001
                 self.reload_error = str(exc)
         return self._all_graph_cache
+
+    def _brain_graph(self) -> KnowledgeGraph:
+        """Граф «весь мозг»: общий мир, пользователи и Self-Model."""
+        if self._brain_graph_cache is None:
+            self._brain_graph_cache = KnowledgeGraph(
+                self.graph.storage, include_self=True
+            )
+        elif self.live:
+            try:
+                self._brain_graph_cache.reload()
+            except Exception as exc:  # noqa: BLE001
+                self.reload_error = str(exc)
+        return self._brain_graph_cache
 
     def users(self) -> list[dict[str, str]]:
         """Список пользователей для админ-панели (M28)."""
@@ -180,6 +195,9 @@ class VisualizerServer:
                 list(self.graph.nodes.values()),
                 list(self.graph.edges.values()),
             )
+        if scope == "all":
+            graph = self._brain_graph()
+            return list(graph.nodes.values()), list(graph.edges.values())
         graph = self._all_graph()
         nodes = list(graph.nodes.values())
         edges = list(graph.edges.values())
@@ -254,16 +272,27 @@ class VisualizerServer:
     def url(self) -> str:
         return f"http://{self.host}:{self.port}/"
 
-    def admin_url(self) -> str:
-        """URL с админ-панелью и принудительно общим миром (`owner_id=global`)."""
+    def admin_url(self, scope: str = "global") -> str:
+        """URL с админ-панелью и выбранным стартовым миром."""
+        if scope == "all":
+            return f"{self.url()}?admin=true&owner_id=all"
         return f"{self.url()}?admin=true&owner_id=global"
 
     def serve_forever(
-        self, *, open_browser: bool = True, admin: bool = False
+        self,
+        *,
+        open_browser: bool = True,
+        admin: bool = False,
+        scope: str = "global",
     ) -> None:
         httpd = self.make_httpd()
         self.port = httpd.server_address[1]
-        url = self.admin_url() if admin else self.url()
+        if admin:
+            url = self.admin_url(scope)
+        elif scope and scope != "global":
+            url = f"{self.url()}?owner_id={scope}"
+        else:
+            url = self.url()
         print(f"Визуализатор: {url}")
         print("Остановка: Ctrl+C")
         if open_browser:

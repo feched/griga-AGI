@@ -269,7 +269,7 @@ def test_trace_logger_unchanged_and_gitignore(tmp_path):
 def test_logging_and_visualization_config_defaults_and_validation(tmp_path):
     cfg = load_config()
     assert cfg.logging == LoggingConfig()
-    assert cfg.visualization.max_nodes == 500
+    assert cfg.visualization.max_nodes == 2000
 
     custom = tmp_path / "config.toml"
     custom.write_text(

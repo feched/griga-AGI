@@ -98,7 +98,7 @@ global_disk_limit_mb = 4096.0
 
 [visualization]
 # Блок 0.4: предел узлов в снимке D3-визуализатора (защита браузера/JSON).
-max_nodes = 500
+max_nodes = 2000
 
 [logging]
 # Блок 0.4: структурированный JSONL-лог (logs/session_*.jsonl);

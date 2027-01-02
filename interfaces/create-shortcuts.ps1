@@ -37,6 +37,11 @@ New-GrigaShortcut -Name 'Griga Graph (admin).lnk' `
     -Script 'interfaces\start-graph.ps1' `
     -Description 'Griga AGI - general graph view (admin panel)'
 
+# --- Griga Graph - All worlds (admin) ----------------------------------
+New-GrigaShortcut -Name 'Griga Graph (all, admin).lnk' `
+    -Script 'interfaces\start-graph-all.ps1' `
+    -Description 'Griga AGI - all worlds graph (admin panel)'
+
 # --- Griga Docs (Obsidian vault) --------------------------------------
 $docs = Join-Path $root 'docs'
 if (Test-Path $docs) {

@@ -147,6 +147,25 @@ def test_global_alias_returns_global_world(world):
     assert names(payload) == {"трава", "растение", "Гриша", "разговорчивый"}
 
 
+def test_all_scope_returns_all_worlds(world):
+    _, base, _, _, _ = world
+
+    _, payload = get_json(f"{base}/api/graph?owner_id=all")
+
+    assert payload["meta"]["scope"] == "all"
+    all_names = names(payload)
+    assert {
+        "трава",
+        "растение",
+        "Гриша",
+        "разговорчивый",
+        "ульяна",
+        "вредная",
+        "степа",
+        "факт степы",
+    } <= all_names
+
+
 def test_owner_graph_is_personal_subgraph(world):
     _, base, sasha, _, _ = world
 
@@ -220,7 +239,9 @@ def test_index_has_admin_panel_and_global_view(world):
     assert 'id="view-global"' in html
     assert 'id="admin-panel"' in html
     assert 'id="view-self"' in html
+    assert 'id="view-all"' in html
     assert "Общий мир" in html
+    assert "Весь мозг" in html
 
 
 def test_app_js_switches_views(world):
@@ -255,4 +276,7 @@ def test_server_admin_url_keeps_panel_query():
     assert server.url() == "http://127.0.0.1:8765/"
     assert server.admin_url() == (
         "http://127.0.0.1:8765/?admin=true&owner_id=global"
+    )
+    assert server.admin_url("all") == (
+        "http://127.0.0.1:8765/?admin=true&owner_id=all"
     )

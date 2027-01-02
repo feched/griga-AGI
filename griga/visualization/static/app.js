@@ -442,6 +442,10 @@ document
 document
   .getElementById("view-self")
   .addEventListener("click", () => switchView("self"));
+const allButton = document.getElementById("view-all");
+if (allButton) {
+  allButton.addEventListener("click", () => switchView("all"));
+}
 const liveButton = document.getElementById("view-live");
 if (liveButton) {
   liveButton.addEventListener("click", () => switchView("live"));
