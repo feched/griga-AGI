@@ -10,9 +10,18 @@ from __future__ import annotations
 
 import itertools
 import re
+import warnings
 from typing import Any
 
-import pymorphy2
+# В свежих setuptools импорт pymorphy2 тянет pkg_resources и его
+# DeprecationWarning; фильтр узкий по тексту предупреждения и только на импорт.
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message=r"pkg_resources is deprecated as an API.*",
+        category=DeprecationWarning,
+    )
+    import pymorphy2
 
 
 _NOUN_POS = frozenset({"NOUN"})
@@ -106,17 +115,21 @@ class Morphology:
     """Тонкая обёртка над pymorphy2 с кэшем разборов."""
 
     def __init__(self) -> None:
-        import warnings
-
         # DEBT-111: pymorphy2 0.9.1 использует inspect.getargspec() (Python
-        # 3.10 его ещё поддерживает, но выдаёт DeprecationWarning). Фильтр
-        # узкий: только это предупреждение из pymorphy2 на время init.
+        # 3.10 его ещё поддерживает, но выдаёт DeprecationWarning), а свежий
+        # setuptools может предупредить про pkg_resources при инициализации.
+        # Фильтры узкие: только эти предупреждения на время init.
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
                 message=r"inspect\.getargspec\(\) is deprecated.*",
                 category=DeprecationWarning,
                 module=r"pymorphy2(\..*)?",
+            )
+            warnings.filterwarnings(
+                "ignore",
+                message=r"pkg_resources is deprecated as an API.*",
+                category=DeprecationWarning,
             )
             self._morph = pymorphy2.MorphAnalyzer()
         self._cache: dict[str, Any] = {}
