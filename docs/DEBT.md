@@ -2,7 +2,7 @@
 
 Реестр всего, что **не решено** или решено частично. Обновлён в блоке 0.9 по триажу 0.1 (`bug-reports/phase0-01/13-debt-triage.csv`, артефакт не изменялся): **130 уникальных ID**.
 
-**Ревизия v0.9.1-0.9 (блок 0.9):** закрыты 7 долгов Phase 0.9 (`DEBT-004`, `DEBT-107`, `DEBT-110`, `DEBT-111`, `DEBT-301`, `DEBT-303`, `DEBT-304`) и `DEBT-015`, `DEBT-328`, `DEBT-101`, `DEBT-014`. D-05 (ACL по умолчанию) и приватность create-аудита закрыты кодом протокола 0.9. ADR 0.2–0.8 — отсутствуют, текст пишет пользователь (`bug-reports/phase0-09/12-adr-input.md`).
+**Ревизия v0.9.1-0.9 (блок 0.9):** закрыты 7 долгов Phase 0.9 (`DEBT-004`, `DEBT-107`, `DEBT-110`, `DEBT-111`, `DEBT-301`, `DEBT-303`, `DEBT-304`) и `DEBT-015`, `DEBT-328`, `DEBT-101`, `DEBT-014`. D-05 (ACL по умолчанию) и приватность create-аудита закрыты кодом протокола 0.9. ADR-052…059 созданы 02.01.2027 (accepted).
 
 **Триаж 0.1:** выкинуть — 93 (72 closed + 21 open/partial, не делаем/объединено); Phase 1 — 11; Phase 0.9 — 7; Phase 0.3 — 6; Phase 0.4 — 5; Phase 0.5 — 3; Phase 0.2 — 3; Phase 0.8 — 2.
 
@@ -160,7 +160,7 @@
 | DEBT-301 | ARCHITECTURE §10 «Открытые вопросы» устарел: перечисляет уже accepted ADR | P2 | closed | Phase 0.9 (фаза 0.9) | Закрыто в 0.9: ARCHITECTURE §10 актуализирован. |
 | DEBT-302 | REQUIREMENTS.md, RISKS.md, RESEARCH.md заявлены в VISION, но отсутствуют | P3 | open | выкинуть | не делаем/объединено (триаж 0.1) |
 | DEBT-303 | Полная схема метаданных узлов/рёбер (поля, типы, формат) | P2 | closed | Phase 0.9 (фаза 0.9) | Закрыто в 0.9: схема metadata задокументирована (ARCHITECTURE §2.4). |
-| DEBT-304 | Синхронизация статусов ADR между docs/README.md, ARCHITECTURE.md и adr/README.md | P2 | closed | Phase 0.9 (фаза 0.9) | Закрыто в 0.9: статусы ADR синхронизированы; отсутствующие ADR 0.2–0.8 помечены за пользователем. |
+| DEBT-304 | Синхронизация статусов ADR между docs/README.md, ARCHITECTURE.md и adr/README.md | P2 | closed | Phase 0.9 (фаза 0.9) | Закрыто в 0.9: статусы ADR синхронизированы; ADR-052…059 созданы 02.01.2027 (accepted). |
 
 ## Закрытые долги (архив)
 
@@ -208,7 +208,7 @@
 | DEBT-111 | closed: Закрыто в 0.9: tomli оставлен для Python 3.10; предупреждение pymorphy2 отфильтровано узко в morphology.py. |
 | DEBT-301 | closed: Закрыто в 0.9: ARCHITECTURE §10 актуализирован. |
 | DEBT-303 | closed: Закрыто в 0.9: схема metadata задокументирована (ARCHITECTURE §2.4). |
-| DEBT-304 | closed: Закрыто в 0.9: статусы ADR синхронизированы; отсутствующие ADR 0.2–0.8 помечены за пользователем. |
+| DEBT-304 | closed: Закрыто в 0.9: статусы ADR синхронизированы; ADR-052…059 созданы 02.01.2027 (accepted). |
 | DEBT-015 | closed: Закрыто в 0.9: delete_user_data/UserDirectory.delete_user/scripts/delete_user.py — полный каскад, сирот 0, идемпотентно. |
 | DEBT-328 | closed: Закрыто в 0.9: парсер на NodeType.PATTERN/parser_patterns.json (202 паттерна)/pattern_nodes\|bank\|engine; parser.py/deep_parser.py без русских литералов и re.compile (строгий AST-тест); en/zh-контент — Phase 2. |
 | DEBT-101 | closed: Закрыто в 0.9: ResourceManager.reconcile + scripts/reconcile_slots.py; не-ACID атомарность принята как ограничение single-process. |

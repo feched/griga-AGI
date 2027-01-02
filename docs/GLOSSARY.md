@@ -2,9 +2,10 @@
 
 > Термины, используемые во всех документах проекта.
 > При расхождении определений — приоритет у этого файла.
-> Статус: draft, обновлено под срез **v0.9.1** (24.12.2026).
+> Статус: draft, обновлено под **Phase 0 (блоки 0.1–0.9) и pre-Phase 1**
+> (02.01.2027).
 > Часть определений ниже описывает целевую модель (VISION); что именно
-> реализовано сейчас — см. раздел «Термины реализации v0.9.1» в конце и
+> реализовано сейчас — см. раздел «Термины реализации Phase 0» в конце и
 > [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Гриша (Griga)
@@ -37,9 +38,9 @@
 - **Источник** (интернет, книга) — уверенность средняя, связь заявлена, но не проверена.
 - **Пользователь** — уверенность зависит от уровня доверия.
 
-**v0.9.1:** заземление ограничено. Извлечённые `CAUSES` хранятся как
-рёбра между событиями; песочницы и проверки действием пока нет
-(`DEBT-003`, ADR-013).
+**Phase 0 (02.01.2027):** заземление ограничено. Извлечённые `CAUSES`
+хранятся как рёбра между событиями; песочницы и проверки действием пока
+нет (`DEBT-003`, ADR-013).
 
 ## Причинная связь
 Тип связи между узлами, отражающий причинно-следственную зависимость.
@@ -85,9 +86,10 @@
 - Долговечная — переживает рестарт: узлы и рёбра графа в PostgreSQL;
   события — узлы `EVENT`, отдельной таблицы эпизодов нет.
 
-Критерий перехода скоротечная → долговечная: в коде факты из реплик
-пользователя/инжеста сразу пишутся в граф; идея «рабочая память → сон»
-из ADR-005 реализована лишь частично (обучение/забывание).
+Критерий перехода скоротечная → долговечная (ADR-005) закреплён тестом
+в 0.9: asserted-факт из реплики/инжеста сразу пишется в durable-граф;
+вопрос и эмоция — нет. «Сон» как отдельный перенос рабочей памяти не
+реализован; пост-сессионный пересмотр — рефлексия M51/ADR-057.
 
 ## Самообучение
 Частный случай обучения: Гриша сам обнаруживает пробел, ищет материал и осваивает навык без approval на каждое изменение. Защита — внешние тормоза:
@@ -147,39 +149,167 @@ Safety-проверки живут снаружи агента и не могу�
 ## Transfer (перенос навыка)
 Способность решать задачи в новом домене без отдельного обучения, используя знания из другого домена. Метрика: ≥ 50% задач в новом домене решаются без дообучения.
 
-## Термины реализации v0.9.1
+## Термины реализации Phase 0
 
+- **Символическое ядро без LLM** — текущая парадигма: знания только в
+  графе; мышление — `Spreader` и символический вывод; обучение — изменение
+  графа; ответ строит `Realizer` из плана ответа, Верификатор проверяет
+  его текст. LLM-инфраструктура удалена в блоке 0.5 (ADR-055);
+  `[generator] backend = "realizer"` — единственный допустимый backend.
+- **Декларативный парсер / pattern-узел** — правила восприятия вынесены
+  в данные `griga/perception/parser_patterns.json` (схема
+  `griga.parser_patterns.v1`): **202 паттерна** — `lexicon` 139,
+  `regex` 43, `ontology` 15, `frame` 5; все `language="ru"`, из них 76
+  `lexicon.runtime_*`. Pattern-узлы `NodeType.PATTERN` (`pattern`) живут
+  **только в системном in-memory графе** (`MemoryStorage`,
+  `system_context=True`, `scope="global"`, `origin="system"`,
+  `service=True`, `owner_id=None`); в рабочей БД их 0. `enabled=false`
+  отключает правило; изменение pattern-узла меняет разбор без правки
+  кода. `pattern_engine.py` язык-независим; `parser.py` и
+  `deep_parser.py` не содержат русских не-docstring литералов и
+  `re.compile` (строгий AST-тест).
 - **FastParser / DeepParser** — два парсера восприятия: короткий
-  диалоговый разбор на UDPipe + pymorphy2 и глубокий разбор длинных
-  текстов (придаточные, кореференция, `CAUSES`, составные термины).
+  диалоговый разбор на UDPipe + pymorphy2 (при отсутствии UDPipe-модели —
+  эвристический fallback на pymorphy2) и глубокий разбор длинных текстов
+  (придаточные, кореференция, `CAUSES`, составные термины, ФИО, события).
 - **Deep ingest / обучение в чате (M32)** — длинная реплика (порог
   `_is_learning_text`, M50.1) разбирается `DeepParser` и пишется в граф;
   в trace помечается `TURN_MODE: ingest`.
 - **Статус ребра** — `asserted` / `confirmed` / `negated` / `retracted` /
-  `strange` в `Edge.metadata`; активны только первые два.
-- **Scope** — область видимости ребра: `global`, `user`, `session`;
-  `shared` — заготовка (`DEBT-331`).
+  `strange` / `stale` в `Edge.metadata`; активны только `asserted` и
+  `confirmed`.
+- **Scope / origin и ACL** — `scope`: `global` / `user` / `session` /
+  `self` / `quarantine` (у узлов нет слоя `session`); `origin`: `system` /
+  `legacy` / `user` / `promoted` / `inferred`; `shared` — legacy, новые
+  записи не пишутся (`DEBT-331`). ACL по умолчанию —
+  `KnowledgeGraph(enforce_acl=True)`: запись в `global` без владельца
+  разрешена только при `origin in {system, promoted}` или явном
+  `system_context=True`, иначе `ScopeViolationError`;
+  `system_context=True` с `owner_id` → `ValueError`. Срез чтения —
+  `global` + `user:{я}` + `session:{моя}`; `self`/`quarantine` только
+  явно (`SelfFactsProvider`, `include_*`).
+- **Канон и зеркало (`EdgeService`)** — каноническое ребро живёт в слое
+  владельца субъекта, зеркало — в целевом срезе с
+  `metadata.mirror_of`; `ensure_mirror`/`sync_batch`/`reconcile_mirrors`;
+  зеркало не считается отдельным фактом (дедупликация, trust, ответы).
+  Через сервис идут мутации рёбер, промоушен карантина и аудит.
+- **Trust / TrustManager / trust_sources** — живой `trust` на ребре
+  (`edges.metadata["trust"]`, 0..1) и агрегат источника в 8-й таблице
+  `trust_sources` (`origin:<origin>` и `user:<uuid>`,
+  `confirmation_count`, `conflict_count`). Начальные значения: `system`
+  1.0, `user` 0.5, `legacy` 0.5, `promoted` 0.8, `inferred` 0.5;
+  `TrustManager` (`griga/graph/trust.py`) внутри `EdgeService` — единый
+  рантайм-писатель trust и аудита `trust_change`. `trust ≠ weight`;
+  `Verifier` read-only; полная trust-модель — Phase 2.
+- **SessionMeta / SessionRegistry / ResourceManager / TimeProvider** —
+  контракт сессии (ADR-053): `SessionMeta` (frozen dataclass: `user_id`,
+  `session_id`, `channel`, `timestamp`, `language`, `budget`,
+  `last_activity_at`, `idle_threshold_seconds`; `is_idle` вычисляется);
+  `SessionRegistry` поверх таблицы `sessions` (`register`, `touch`,
+  `get`, `list`, `idle`, `close`; write-through кэш); `ResourceManager`
+  поверх `user_quotas` и `resource_pool` (`acquire`/`release`,
+  `reconcile`); `TimeProvider` (`SystemTimeProvider`,
+  `FakeTimeProvider`) — единственный источник времени, прямые вызовы
+  `datetime.now()`/`time.time()` запрещены.
+- **Относительное время** — `griga/session/relative_time.py`:
+  `resolve_relative`, `describe_relative`, `format_moment`,
+  `RelativeTimeResolver`; «сегодня/вчера/позавчера/завтра/послезавтра»,
+  «через N минут/часов/дней/недель», дни недели, ISO-даты; расчёт от aware
+  `now` через `TimeProvider`. Будущие события как факты парсер пока не
+  разбирает — Phase 1.
 - **Остаточная активация (M50)** — сохранение уровней `Spreader` между
   ходами: `prior * 0.5`, порог `0.02`, глубина `8`; свежие узлы получают
   clamp `1.0` и запускают волну.
-- **Верификатор** — модуль `speech/verifier.py`: Safety → язык → разбор
-  ответа LLM в claim'ы и сверка с активными фактами графа (синонимы,
-  `is_a`-родители, числа, отрицания); жёсткие нарушения вырезаются по
-  предложениям (`partial_drop`), при отказе остаётся шаблон.
-- **LLM-стилист** — локальная Ollama-модель (Saiga для чата, Qwen для
-  `answer_why`), которая только переформулирует проверенные факты; не
-  источник знаний.
-- **Арбитр** — выбор между символическим и проверенным LLM-ответом по
-  `fact_coverage` и `SYMBOLIC_FIRST`.
+- **Realizer / ResponsePlan / эпистемика** — `Realizer`
+  (`griga/speech/realizer.py`) строит `ResponsePlan` (`griga/speech/plan.py`,
+  schema `griga.response_plan.v1`) с `PlanClaim` и статусом
+  `EpistemicStatus` (`know` / `suppose` / `unknown`; пороги
+  `[epistemic] know_threshold = 0.7`, `suppose_threshold = 0.3`).
+  Fallback берётся из данных графа и банка конструкций
+  (`node_template` / `unknown`), строк-шаблонов ответа в `realizer.py`
+  нет. Банк — `griga/speech/constructions.json` (175 конструкций,
+  36 интентов); construction-узлы — только системный in-memory граф.
+- **Верификатор** — модуль `speech/verifier.py`: проверяет **текст
+  realizer'а** в строгом режиме (`mode=None`): Safety → язык → разбор
+  текста в claim'ы и сверка с активными claims/фактами графа (синонимы,
+  `is_a`-родители, числа, отрицания, stale/retracted/self); вердикты
+  `supported`/`soft`/`unsupported`/`contradicted`/`stale`; жёсткие
+  нарушения вырезаются по предложениям (`partial_drop`, claims помечаются
+  `dropped_by_verifier`), при отказе/пустом тексте — fallback
+  realizer'а. `SOFT_MODES` остаются прямым API, в потоке `Dialogue` не
+  используются; Верификатор read-only (trust не меняет).
+- **LLM-стилист / арбитр (историческая пометка)** — существовали до
+  блока 0.5: `LLMStylist` (Ollama, Saiga/Qwen; ADR-042) и арбитр
+  `_choose_response` («symbolic vs LLM» по `fact_coverage`,
+  `SYMBOLIC_FIRST`). **Удалены в блоке 0.5** (ADR-055); в текущем коде
+  `stylist.py`, `[llm]`, `--llm-stylist`, `requests` и LLM-событий логов
+  нет; историческая метка `source="llm"` встречается только в
+  whitelisted-местах perception/verifier/теста.
+- **answer_trace / объяснение** — `answer_trace` (`NodeType.EVENT`,
+  `kind="answer_trace"`, `service=True`, `scope="user"`,
+  `origin="inferred"`, `owner_id`/`session_id`) пишется
+  `AnswerTraceWriter` только для значимых ответов и только при
+  `owner_id is not None`; хранит `claim_hash` (без текста/лемм), id
+  рёбер/узлов, активацию, вердикт, эпистемику и агрегаты;
+  `[tracing] max_trace_claims = 8`, `retention_days = 7`. Трассы сессии
+  удаляются после рефлексии в `close_session`; явный свип —
+  `scripts/sweep_retention.py`. Объяснение без LLM —
+  `griga/tracing/explain.py::format_answer_explanation` по шаблонам
+  `explain_templates.json`; триггеры — `Dialogue.explain_last_answer`,
+  узкая фраза в `Dialogue.turn`, CLI `/why` в `chat`; в граф не пишет,
+  realizer/Verifier/сеть/часы не вызывает.
+- **Рефлексия v0 (M51, ADR-051)** — пост-сессионный пересмотр графа по
+  эпизоду: `repeat`, `conflict_triple`, `conflict_slot`, `reaction`,
+  `is_a_closure`; узел-событие `kind="reflection"`, идемпотентность по
+  `episode_id`.
+- **Рефлексия v1 (ADR-057) / гештальт / сон-реплей** — `гештальт` —
+  обычный узел `NodeType.EVENT` (`kind="gestalt"`, `schema="griga.gestalt.v1"`,
+  `scope="user"`, `origin="inferred"`, `service=False`, opaque-имя,
+  `dedup_key`), открывается по `unsupported`/`contradicted`/`dropped` и
+  `conflict_triple`, закрывается по `supported`/`soft`/подтверждению M51;
+  «зуд» (`itch`) и `decide_priority` влияют только на приоритет
+  триггеров, не на активацию. `MomentReflection` работает в моменте после
+  `answer_trace`; `DreamReplay` (сон-реплей) читает трассы до purge:
+  `gestalt_review`, `reinforce_supported` (×1.05, при ≥2 упоминаниях
+  `asserted → confirmed`), `soften_contradicted` (×0.95),
+  `dream_max_ops = 50`, событие `kind="dream_replay"`; M51-рёбра
+  исключаются. Фон по `is_idle` — только явным вызовом
+  (`maybe_background_reflection` / `BackgroundTrigger.check` / `/reflect
+  background`), без таймеров и потоков. Частная рефлексия пишет
+  `scope="user"`; общая читает только анонимные глобальные агрегаты
+  (`reflection_aggregate`, `general_reflection`) без UUID/имён/текста.
 - **Self-model** — 10 статических фактов о Грише (`is_a`, свойства,
-  `can`, `cannot`) с `seed=self_model`; общие для всех пользователей
-  (`DEBT-257`).
-- **Азбука** — `data/azbuka.json`: типы, определения, несовместимости,
-  служебные слова и контекст `INCLUDES`/`EXCLUDES`; идемпотентный сид.
-- **Профиль / сессия** — `users` (`owner_id`) и `session_id`; в agent CLI
-  `/user` пересоздаёт граф и `Dialogue`, а `/language` меняет язык
-  профиля (`ru`/`en`/`zh`).
-- **trace / graph_events** — трасса хода в `logs/session_*.txt`
-  (`TURN_MODE`, `INTENT`, `LLM_PROMPT`, `VERIFIER_RESULT`, `ARBITER` и
-  др.) и аудит-журнал изменений графа в PostgreSQL.
+  `can`, `cannot`) с `seed=self_model`, `scope="global"`,
+  `origin="system"`; общие для всех пользователей (`DEBT-257`);
+  динамические self-факты — `scope="self"` через `SelfFactsProvider`.
+- **Азбука** — `data/azbuka.json`: ~100 фактов — типы, определения,
+  несовместимости, служебные слова, мета-лексика и контекст
+  `INCLUDES`/`EXCLUDES`; идемпотентный `load_azbuka`; type-check M48
+  пишет несовместимые `is_a` как `strange`.
+- **Синонимы** — `data/synonyms.json` (265 пар + азбука): двусторонние
+  рёбра `synonym_of`, загружаются `scripts/load_synonyms.py`; LLM и
+  pymorphy2 их не генерируют.
+- **Профиль / сессия** — `users` (`owner_id`) и `session_id`; `Channel`
+  (`cli`/`agent`/`api`/`telegram`/`test`); в agent CLI `/user`
+  пересоздаёт граф и `Dialogue`, а `/language` меняет язык профиля
+  (`ru`/`en`/`zh`); `chat --resume`/`--session` возобновляет открытую
+  CLI-сессию из эпизода (активация прошлых ходов не восстанавливается).
+- **delete_user / retention / reconcile** — `scripts/delete_user.py`
+  (`delete_user_data`, `UserDirectory.delete_user`): dry-run по
+  умолчанию, `--apply` явно, полный каскад узлов/рёбер/гештальтов/
+  `answer_trace`/событий/`trust_sources user:<id>`/сессий/квот/пула и
+  строки `users`, сирот 0, идемпотентно; `origin:*` и анонимные глобальные
+  агрегаты сохраняются. `scripts/sweep_retention.py` — явный свип
+  истёкших `answer_trace` (`--dry-run` по умолчанию, `--apply`,
+  `--now`, `--retention-days`). `scripts/reconcile_slots.py` —
+  `ResourceManager.reconcile`: сверка `user_quotas` с открытыми сессиями,
+  освобождение подвисших слотов/диска и пересчёт пула (dry-run по
+  умолчанию, `--apply`).
+- **trace / graph_events** — технический trace хода: `logs/session_*.txt`
+  (полные тексты, git-ignore) + JSONL `logs/session_*.jsonl` (schema
+  `griga.trace.v1`: `seq`, `ts`, `session_id`, `channel`, `turn`,
+  `event`, `dt_ms`, `data`; `include_text=false` по умолчанию,
+  `max_event_chars=8192`), **не в графе**. `graph_events` — аудит-журнал
+  изменений графа в PostgreSQL (`create` — белый список/хэши/короткий
+  source; `promote`/`unpromote`/`trust_change` и др.).
 
