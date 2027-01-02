@@ -35,6 +35,9 @@ data/*
 !data/synonyms.json
 !data/azbuka.json
 reports/
+# Локальные отчёты/бэклог и документация — не публикуются в репозитории
+bug-reports/
+docs/
 *.log
 *.jsonl
 
