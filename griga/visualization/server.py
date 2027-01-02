@@ -255,8 +255,8 @@ class VisualizerServer:
         return f"http://{self.host}:{self.port}/"
 
     def admin_url(self) -> str:
-        """URL с включённой админ-панелью (`?admin=true`, M28)."""
-        return f"{self.url()}?admin=true"
+        """URL с админ-панелью и принудительно общим миром (`owner_id=global`)."""
+        return f"{self.url()}?admin=true&owner_id=global"
 
     def serve_forever(
         self, *, open_browser: bool = True, admin: bool = False
@@ -399,7 +399,9 @@ class _Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _scope(query: str) -> str | None:
         raw = parse_qs(query).get("owner_id", [""])[0].strip()
-        return raw or None
+        if raw in ("", "global"):
+            return None
+        return raw
 
     # --- responses -----------------------------------------------------
 

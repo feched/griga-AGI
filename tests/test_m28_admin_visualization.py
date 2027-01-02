@@ -138,6 +138,15 @@ def test_default_graph_is_global_world_only(world):
     assert len(payload["edges"]) == 2
 
 
+def test_global_alias_returns_global_world(world):
+    _, base, _, _, _ = world
+
+    _, payload = get_json(f"{base}/api/graph?owner_id=global")
+
+    assert payload["meta"]["scope"] == "global"
+    assert names(payload) == {"трава", "растение", "Гриша", "разговорчивый"}
+
+
 def test_owner_graph_is_personal_subgraph(world):
     _, base, sasha, _, _ = world
 
@@ -244,4 +253,6 @@ def test_server_admin_url_keeps_panel_query():
     server = VisualizerServer(graph, Config(), host="127.0.0.1", port=8765)
 
     assert server.url() == "http://127.0.0.1:8765/"
-    assert server.admin_url() == "http://127.0.0.1:8765/?admin=true"
+    assert server.admin_url() == (
+        "http://127.0.0.1:8765/?admin=true&owner_id=global"
+    )
