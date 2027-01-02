@@ -11,7 +11,12 @@ from griga.speech.verifier import (
     Verifier,
 )
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(perception=PerceptionConfig(udpipe_model=MODEL))
 
 

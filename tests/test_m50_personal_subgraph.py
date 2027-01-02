@@ -28,7 +28,12 @@ from griga.speech.intents import (
 from griga.storage.memory import MemoryStorage
 from griga.thinking.spreader import ActivatedNode, WorkingMemory
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(
     memory=MemoryConfig(top_k=8),
     perception=PerceptionConfig(udpipe_model=MODEL),

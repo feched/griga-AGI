@@ -18,7 +18,12 @@ from griga.perception.materialize import apply_parse
 from griga.perception.models import Polarity
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[1]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 
 
 @pytest.fixture(scope="module")

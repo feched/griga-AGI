@@ -520,7 +520,12 @@ def _apply(conn, dsn: str, cursor_factory) -> dict[str, Any]:
     }
 
 
-def _check(conn, cursor_factory) -> tuple[bool, list[str], dict[str, Any]]:
+def _check(
+    conn,
+    cursor_factory,
+    *,
+    allow_test_db: bool = False,
+) -> tuple[bool, list[str], dict[str, Any]]:
     violations: list[str] = []
     info: dict[str, Any] = {}
     with conn.cursor(cursor_factory=cursor_factory) as cur:
@@ -541,7 +546,9 @@ def _check(conn, cursor_factory) -> tuple[bool, list[str], dict[str, Any]]:
             "edges": 0,
         }
         info["user_profile"] = _profile_counts(cur, "user")
-        if info["dasha"]["nodes"] != 18 or info["dasha"]["edges"] != 6:
+        if not allow_test_db and (
+            info["dasha"]["nodes"] != 18 or info["dasha"]["edges"] != 6
+        ):
             violations.append(
                 "dasha counts changed: "
                 f"nodes={info['dasha']['nodes']} edges={info['dasha']['edges']}"
@@ -609,7 +616,7 @@ def _check(conn, cursor_factory) -> tuple[bool, list[str], dict[str, Any]]:
                 for origin in ORIGINS
                 if f"origin:{origin}" not in keys
             ]
-            if missing_origins:
+            if missing_origins and not allow_test_db:
                 violations.append(
                     "trust_sources missing origin keys: "
                     f"{len(missing_origins)}"
@@ -626,7 +633,7 @@ def _check(conn, cursor_factory) -> tuple[bool, list[str], dict[str, Any]]:
                 if f"user:{user_id}" not in keys
             ]
             info["missing_user_sources"] = len(missing_users)
-            if missing_users:
+            if missing_users and not allow_test_db:
                 violations.append(
                     "trust_sources missing user keys: "
                     f"{len(missing_users)}"
@@ -668,6 +675,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--allow-test-db",
+        action="store_true",
+        help="не требовать рабочие профили (Даша 18/6) и origin/user-ключи trust_sources в тестовой БД",
+    )
     parser.add_argument("--backup-file", default=None)
     args = parser.parse_args(argv)
     if not any((args.dry_run, args.backup, args.apply, args.check)):
@@ -735,7 +747,9 @@ def main(argv: list[str] | None = None) -> int:
             conn, cursor_factory = _connect(dsn)
             result = _apply(conn, dsn, cursor_factory)
             result["backup_manifest"] = backup_manifest
-            ok_check, violations, info = _check(conn, cursor_factory)
+            ok_check, violations, info = _check(
+                conn, cursor_factory, allow_test_db=args.allow_test_db
+            )
             result["check"] = {
                 "ok": ok_check,
                 "violations": violations,
@@ -746,7 +760,9 @@ def main(argv: list[str] | None = None) -> int:
             if not ok_check:
                 return 1
         if args.check:
-            ok, violations, info = _check(conn, cursor_factory)
+            ok, violations, info = _check(
+                conn, cursor_factory, allow_test_db=args.allow_test_db
+            )
             print(
                 json.dumps(
                     {"ok": ok, "violations": violations, "info": info},

@@ -13,7 +13,12 @@ from griga.interfaces.cli import _run_reflect, build_parser
 from griga.learning.episode import load_episode
 from griga.storage.memory import MemoryStorage
 
-MODEL = "H:/GRISHA/griga-v01/data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+from pathlib import Path
+
+MODEL = str(
+    Path(__file__).resolve().parents[2]
+    / "data/models/russian-syntagrus-ud-2.5-191206.udpipe"
+)
 CONFIG = Config(perception=PerceptionConfig(udpipe_model=MODEL))
 
 

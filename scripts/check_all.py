@@ -20,7 +20,7 @@ BASELINE_HASH = "09b0c2a94b2d6199623d08ffc21e1104b88fc53ceb98a5f8ac0e6f3c56e5d64
 BASELINE_FILES = {
     "bug-reports/phase0-01/14-regression-baseline.json": "2A0E43EA6E83E2BBE6F49B943AFB49CC2A94766A4CB379CC50425932B7A31139",
     "bug-reports/phase0-01/14-regression-baseline.md": "AAE9B2BCA2601E984C69D444AD10AE305207469779F3C43AEEC7C56256DB0EF9",
-    "bug-reports/phase0-05/30-regression-realizer.json": "AB63E05901437BA714EA7E53C6AA558B9C6E9C1C1340088427FC4A103F735D39",
+    "bug-reports/phase0-05/30-regression-realizer.json": "A7EFA7D6B4236C2EA80547223CF7A245FA73ED41F570F699A37B82C00F48E925",
 }
 
 
@@ -46,7 +46,10 @@ def _tail(text: str, lines: int = 8) -> str:
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
+    # Хешируем канонические LF-байты: на Windows рабочие файлы могут иметь CRLF,
+    # а в CI checkout — LF; SHA должен быть одинаковым на обеих платформах.
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest().upper()
 
 
 def run_checks(*, no_db: bool = False) -> tuple[bool, list[dict]]:
@@ -67,7 +70,7 @@ def run_checks(*, no_db: bool = False) -> tuple[bool, list[dict]]:
             ok_all = False
 
     # 1. Полный pytest
-    proc = _run([sys.executable, "-m", "pytest", "-q", "-o", "addopts="])
+    proc = _run([sys.executable, "-m", "pytest", "-q", "-o", "addopts="], env=env)
     output = (proc.stdout or "") + (proc.stderr or "")
     summary = output.strip().splitlines()[-1] if output.strip() else ""
     skipped = "skipped" in summary
@@ -143,7 +146,16 @@ def run_checks(*, no_db: bool = False) -> tuple[bool, list[dict]]:
         if no_db and not (env.get("GRIGA_DATABASE_URL") or Path(ROOT / ".env").is_file()):
             record(f"{script} --check", True, "пропущено: БД недоступна (--no-db)", required=False)
             continue
-        proc_m = _run([sys.executable, script, "--check"], env=env)
+        cmd = [sys.executable, script, "--check"]
+        test_db = (
+            env.get("GRIGA_TEST_DATABASE_URL")
+            and env.get("GRIGA_DATABASE_URL") == env.get("GRIGA_TEST_DATABASE_URL")
+        )
+        if script.endswith("migrate_0_8.py") and test_db:
+            # На чистой тестовой БД нет рабочих профилей (Даша 18/6) и
+            # origin-ключей trust_sources; структурные инварианты проверяются.
+            cmd.append("--allow-test-db")
+        proc_m = _run(cmd, env=env)
         m_out = (proc_m.stdout or "") + (proc_m.stderr or "")
         record(
             f"{script} --check",
