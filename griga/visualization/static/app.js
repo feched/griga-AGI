@@ -463,7 +463,7 @@ measure();
 const initialOwner = new URLSearchParams(window.location.search).get(
   "owner_id"
 );
-if (initialOwner) {
+if (initialOwner && initialOwner !== "global") {
   currentScope = initialOwner;
 }
 updateViewButtons();

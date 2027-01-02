@@ -35,7 +35,7 @@ New-GrigaShortcut -Name 'Griga Chat.lnk' `
 # --- Griga Graph (admin) -----------------------------------------------
 New-GrigaShortcut -Name 'Griga Graph (admin).lnk' `
     -Script 'interfaces\start-graph.ps1' `
-    -Description 'Griga AGI - live D3 graph with admin panel'
+    -Description 'Griga AGI - general graph view (admin panel)'
 
 # --- Griga Docs (Obsidian vault) --------------------------------------
 $docs = Join-Path $root 'docs'
